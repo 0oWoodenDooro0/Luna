@@ -9,7 +9,9 @@ import kotlinx.coroutines.runBlocking
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.RoverStatus
 import luna.factory.domain.ShopSku
+import luna.factory.domain.Vec2
 import luna.factory.lua.MachineExecutionState
+import luna.factory.lua.MachineKind
 import luna.factory.storage.FactoryGameDatabase
 import luna.factory.storage.FactoryGameRepository
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -161,7 +163,7 @@ class FactoryGameServiceTest {
                                 """
                                 while true do
                                   local res = rover.scanner.scan()
-                                  if res.ok then
+                                  if res.status == "ok" then
                                     rover.nav.setTarget(12, 34)
                                   end
                                 end
@@ -191,6 +193,42 @@ class FactoryGameServiceTest {
             assertNotNull(resumed.rover.target)
             assertEquals(12.0, resumed.rover.target!!.x, 1e-6)
             assertEquals(34.0, resumed.rover.target!!.y, 1e-6)
+        }
+    }
+
+    @Test
+    fun `station is included in dashboard and ticks station firmware to charge rover`() {
+        val repo = openRepo("svc_station_tick_test")
+        FactoryGameService(repo, Clock.fixed(baseTime, ZoneOffset.UTC)).use { service ->
+            val created = service.startHomestead("g1", "u1")
+            repo.save(
+                created.state.copy(
+                    rover = created.state.rover.copy(position = Vec2.ORIGIN, batteryWh = 20.0),
+                ),
+            )
+        }
+
+        FactoryGameService(repo, Clock.fixed(baseTime, ZoneOffset.UTC)).use { service ->
+            val snapshot = service.getDashboardSnapshot("g1", "u1")!!
+            assertTrue(
+                snapshot.machines.any { it.machineId == FactoryConstants.STATION_MACHINE_ID && it.kind == MachineKind.STATION },
+                "Dashboard snapshot must include programmable station",
+            )
+            assertEquals("", service.getFirmware("g1", "u1", FactoryConstants.STATION_MACHINE_ID))
+
+            val update =
+                service.updateFirmware(
+                    "g1",
+                    "u1",
+                    FactoryConstants.STATION_MACHINE_ID,
+                    "while true do station.charger.charge() end",
+                )
+            assertTrue(update.ok, "Station firmware update should succeed")
+
+            service.stepAllTicks(baseTime.plusSeconds(5))
+            val afterTick = service.getHomestead("g1", "u1")!!
+            val expectedTransfer = FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN * FactoryConstants.TICK_MINUTES
+            assertEquals(20.0 + expectedTransfer, afterTick.rover.batteryWh, 1e-6)
         }
     }
 }

@@ -178,7 +178,10 @@ class FactoryInteractionHandlerTest {
                     ?.content
                     ?.value
                     .orEmpty()
-            assertTrue(page2Content.contains("## Example"), "Page 2 of rover doc should show Example section")
+            assertTrue(
+                page2Content.contains("### `rover.battery`"),
+                "Page 2 of rover doc should show rover.battery section",
+            )
             val page2Buttons =
                 captured.modify
                     ?.request

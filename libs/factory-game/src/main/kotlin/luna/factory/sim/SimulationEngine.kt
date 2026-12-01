@@ -11,10 +11,11 @@ import luna.factory.domain.TimedActionType
 import luna.factory.domain.Vec2
 import kotlin.math.min
 
-/** Result of advancing one simulation tick, including any completed Timed Hardware Action. */
+/** Result of advancing one simulation tick, including any completed Timed Hardware Actions. */
 data class TickStepResult(
     val state: HomesteadState,
     val completedAction: TimedActionResult? = null,
+    val completedStationAction: TimedActionResult? = null,
     val autoRescanTriggered: Boolean = false,
 )
 
@@ -35,11 +36,8 @@ object SimulationEngine {
     fun netGridFlowWhPerMin(state: HomesteadState): Double = totalSolarOutputWhPerMin(state) - FactoryConstants.BASE_IDLE_DRAIN_WH_PER_MIN
 
     fun chargerTransferRateWhPerMin(state: HomesteadState): Double {
-        val rover = state.rover
-        if (rover.status == RoverStatus.STRANDED) return 0.0
-        if (rover.position.distanceTo(Vec2.ORIGIN) > FactoryConstants.CHARGER_RADIUS_M) return 0.0
-        if (rover.batteryWh >= FactoryConstants.ROVER_BATTERY_CAPACITY_WH) return 0.0
-        if (state.grid.batteryWh <= 0.0) return 0.0
+        if (state.station.activeAction?.type != TimedActionType.CHARGE) return 0.0
+        if (RoverActionProcessor.chargePreconditionFailure(state.rover, state.grid.batteryWh) != null) return 0.0
         return FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN
     }
 
@@ -109,29 +107,21 @@ object SimulationEngine {
             rover = advanceRoverMovement(rover, dtMinutes)
         }
 
-        // 3. Charging station transfer
-        if (rover.status != RoverStatus.STRANDED &&
-            rover.position.distanceTo(Vec2.ORIGIN) <= FactoryConstants.CHARGER_RADIUS_M
-        ) {
-            val deficit = (FactoryConstants.ROVER_BATTERY_CAPACITY_WH - rover.batteryWh).coerceAtLeast(0.0)
-            val maxTransfer = FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN * dtMinutes
-            val transfer = min(deficit, min(maxTransfer, baseBatteryWh))
-            if (transfer > 0.0) {
-                baseBatteryWh -= transfer
-                val newRoverBat =
-                    (rover.batteryWh + transfer).coerceAtMost(FactoryConstants.ROVER_BATTERY_CAPACITY_WH)
-                val nextStatus =
-                    if (newRoverBat >= FactoryConstants.ROVER_BATTERY_CAPACITY_WH - 1e-9) {
-                        RoverStatus.RUNNING
-                    } else {
-                        RoverStatus.CHARGING
-                    }
-                rover = rover.copy(batteryWh = newRoverBat, status = nextStatus)
-            } else if (rover.batteryWh >= FactoryConstants.ROVER_BATTERY_CAPACITY_WH - 1e-9) {
-                rover = rover.copy(status = RoverStatus.RUNNING)
+        // 3. Explicit Charging Station action (passive auto-charging removed per ADR 0033)
+        var station = state.station
+        var completedStationAction: TimedActionResult? = null
+        val stationAction = station.activeAction
+        if (stationAction != null) {
+            val nextTicks = stationAction.remainingTicks - 1
+            if (nextTicks <= 0) {
+                val resolvedCharge = resolveStationCharge(rover, baseBatteryWh, dtMinutes)
+                rover = resolvedCharge.rover
+                baseBatteryWh = resolvedCharge.baseBatteryWh
+                station = station.copy(activeAction = null)
+                completedStationAction = resolvedCharge.result
+            } else {
+                station = station.copy(activeAction = stationAction.copy(remainingTicks = nextTicks))
             }
-        } else if (rover.status == RoverStatus.CHARGING) {
-            rover = rover.copy(status = RoverStatus.RUNNING)
         }
 
         if (rover.activeAction == null && rover.batteryWh <= 0.0 && rover.status != RoverStatus.STRANDED) {
@@ -149,6 +139,7 @@ object SimulationEngine {
             state.copy(
                 gameMinutes = nextGameMinutes,
                 rover = rover,
+                station = station,
                 grid = state.grid.copy(batteryWh = baseBatteryWh),
                 storage = storage,
                 veins = veins,
@@ -164,6 +155,7 @@ object SimulationEngine {
         return TickStepResult(
             state = nextState,
             completedAction = completedAction,
+            completedStationAction = completedStationAction,
             autoRescanTriggered = autoRescanTriggered,
         )
     }
@@ -221,6 +213,38 @@ object SimulationEngine {
         }
     }
 
+    private data class ResolvedCharge(
+        val rover: RoverState,
+        val baseBatteryWh: Double,
+        val result: TimedActionResult.ChargeCompleted,
+    )
+
+    private fun resolveStationCharge(
+        rover: RoverState,
+        baseBatteryWh: Double,
+        dtMinutes: Double,
+    ): ResolvedCharge {
+        val failure = RoverActionProcessor.chargePreconditionFailure(rover, baseBatteryWh)
+        if (failure != null) {
+            return ResolvedCharge(
+                rover = rover,
+                baseBatteryWh = baseBatteryWh,
+                result = TimedActionResult.ChargeCompleted(status = failure),
+            )
+        }
+        val deficit = (FactoryConstants.ROVER_BATTERY_CAPACITY_WH - rover.batteryWh).coerceAtLeast(0.0)
+        val maxTransfer = FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN * dtMinutes
+        val transfer = min(deficit, min(maxTransfer, baseBatteryWh))
+        val nextBaseBattery = baseBatteryWh - transfer
+        val nextRoverBattery =
+            (rover.batteryWh + transfer).coerceAtMost(FactoryConstants.ROVER_BATTERY_CAPACITY_WH)
+        return ResolvedCharge(
+            rover = rover.copy(batteryWh = nextRoverBattery, status = RoverStatus.RUNNING),
+            baseBatteryWh = nextBaseBattery,
+            result = TimedActionResult.ChargeCompleted(status = ActionStartOutcome.STATUS_OK, transferred = transfer),
+        )
+    }
+
     private data class ResolvedAction(
         val rover: RoverState,
         val veins: List<OreVein>,
@@ -253,7 +277,7 @@ object SimulationEngine {
                     rover = rover.copy(activeAction = null),
                     veins = updatedVeins,
                     storage = storage,
-                    result = TimedActionResult.ScanCompleted(ok = true, revealed = newlyRevealed),
+                    result = TimedActionResult.ScanCompleted(status = ActionStartOutcome.STATUS_OK, revealed = newlyRevealed),
                 )
             }
 
@@ -265,7 +289,7 @@ object SimulationEngine {
                         rover = rover.copy(activeAction = null),
                         veins = veins,
                         storage = storage,
-                        result = TimedActionResult.MineCompleted(ok = false, error = "Target vein no longer available"),
+                        result = TimedActionResult.MineCompleted(status = "no_vein"),
                     )
                 } else {
                     val freeCargo = rover.cargo.freeSpace
@@ -284,7 +308,7 @@ object SimulationEngine {
                         rover = rover.copy(cargo = updatedCargo, activeAction = null),
                         veins = updatedVeins,
                         storage = storage,
-                        result = TimedActionResult.MineCompleted(ok = true, item = vein.oreType, mined = mined),
+                        result = TimedActionResult.MineCompleted(status = ActionStartOutcome.STATUS_OK, item = vein.oreType, mined = mined),
                     )
                 }
             }
@@ -297,7 +321,7 @@ object SimulationEngine {
                         rover = rover.copy(activeAction = null),
                         veins = veins,
                         storage = storage,
-                        result = TimedActionResult.UnloadCompleted(ok = false, error = "Cargo is empty"),
+                        result = TimedActionResult.UnloadCompleted(status = "cargo_empty"),
                     )
                 } else {
                     val (nextStorage, deposited) = StorageProcessor.deposit(storage, cargoItem, cargoCount)
@@ -314,12 +338,16 @@ object SimulationEngine {
                         storage = nextStorage,
                         result =
                             if (deposited > 0) {
-                                TimedActionResult.UnloadCompleted(ok = true, unloaded = deposited)
+                                TimedActionResult.UnloadCompleted(status = ActionStartOutcome.STATUS_OK, unloaded = deposited)
                             } else {
-                                TimedActionResult.UnloadCompleted(ok = false, error = "Base storage is full")
+                                TimedActionResult.UnloadCompleted(status = "storage_full")
                             },
                     )
                 }
+            }
+
+            TimedActionType.CHARGE -> {
+                error("TimedActionType.CHARGE must be resolved via station.activeAction")
             }
         }
 }

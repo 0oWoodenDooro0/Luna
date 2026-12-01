@@ -2,28 +2,59 @@ package luna.factory.lua
 
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.OreType
-import luna.factory.domain.Vec2
 import luna.factory.sim.EconomyProcessor
-import luna.factory.sim.RoverActionProcessor
 import luna.factory.sim.SimulationEngine
 import luna.factory.sim.WeeklyExchangeSchedule
 import party.iroiro.luajava.JFunction
 import party.iroiro.luajava.Lua
 
-/** Registers read-only base telemetry & station modules (`grid`, `station`, `base`, `market`). */
+/** Registers global `getComponent(id)` returning read-only `Component Proxy` tables. */
 internal object LuaBaseTelemetryBindings {
-    fun register(
+    fun registerGetComponent(
         lua: Lua,
-        kind: MachineKind,
         ctxProvider: () -> MachineExecutionContext,
     ) {
-        registerGrid(lua, ctxProvider)
-        registerStation(lua, kind, ctxProvider)
-        registerBaseStorage(lua, ctxProvider)
-        registerMarket(lua, ctxProvider)
+        LuaStackHelpers.registerGlobalFunction(
+            lua,
+            "getComponent",
+            JFunction { l ->
+                val id = LuaStackHelpers.requireString(l, 1, "id")
+                when (id) {
+                    FactoryConstants.ROVER_MACHINE_ID -> {
+                        LuaMachineBindings.pushRoverTable(l, ctxProvider, readOnly = true)
+                    }
+
+                    FactoryConstants.STATION_MACHINE_ID -> {
+                        LuaMachineBindings.pushStationTable(l, ctxProvider, readOnly = true)
+                    }
+
+                    "grid" -> {
+                        pushGridTable(l, ctxProvider)
+                    }
+
+                    "base" -> {
+                        pushBaseTable(l, ctxProvider)
+                    }
+
+                    "market" -> {
+                        pushMarketTable(l, ctxProvider)
+                    }
+
+                    else -> {
+                        val hasPanel = ctxProvider().state.solarPanels.any { it.id == id }
+                        if (hasPanel) {
+                            LuaMachineBindings.pushSolarPanelTable(l, id, ctxProvider, readOnly = true)
+                        } else {
+                            l.pushNil()
+                        }
+                    }
+                }
+                1
+            },
+        )
     }
 
-    private fun registerGrid(
+    private fun pushGridTable(
         lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
     ) {
@@ -70,79 +101,9 @@ internal object LuaBaseTelemetryBindings {
             },
         )
         lua.setField(-2, "battery")
-        lua.setGlobal("grid")
     }
 
-    private fun registerStation(
-        lua: Lua,
-        kind: MachineKind,
-        ctxProvider: () -> MachineExecutionContext,
-    ) {
-        lua.createTable(0, 2) // station
-
-        lua.createTable(0, 2) // station.charger
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "isRoverInRange",
-            JFunction { l ->
-                val dist =
-                    ctxProvider()
-                        .state.rover.position
-                        .distanceTo(Vec2.ORIGIN)
-                l.push(dist <= FactoryConstants.CHARGER_RADIUS_M)
-                1
-            },
-        )
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "getTransferRate",
-            JFunction { l ->
-                l.push(SimulationEngine.chargerTransferRateWhPerMin(ctxProvider().state))
-                1
-            },
-        )
-        lua.setField(-2, "charger")
-
-        lua.createTable(0, 2) // station.rescue
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "canDispatch",
-            JFunction { l ->
-                l.push(RoverActionProcessor.canDispatchRescue(ctxProvider().state))
-                1
-            },
-        )
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "dispatch",
-            JFunction { l ->
-                if (kind == MachineKind.ROVER) {
-                    LuaStackHelpers.pushActionError(l, "Rescue drone must be dispatched from base")
-                    return@JFunction 1
-                }
-                val ctx = ctxProvider()
-                ctx.recordHardwareCall()
-                val outcome = RoverActionProcessor.dispatchRescue(ctx.state)
-                if (outcome.ok) {
-                    ctx.state = outcome.state
-                    l.createTable(0, 1)
-                    l.push(true)
-                    l.setField(-2, "ok")
-                } else {
-                    LuaStackHelpers.pushActionError(l, outcome.error ?: "Rescue dispatch failed")
-                }
-                1
-            },
-        )
-        lua.setField(-2, "rescue")
-        lua.setGlobal("station")
-    }
-
-    private fun registerBaseStorage(
+    private fun pushBaseTable(
         lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
     ) {
@@ -167,8 +128,8 @@ internal object LuaBaseTelemetryBindings {
             -1,
             "count",
             JFunction { l ->
-                val itemId = if (l.isString(1)) l.toString(1) else null
-                val ore = itemId?.let { OreType.fromId(it) }
+                val itemId = LuaStackHelpers.requireString(l, 1, "item")
+                val ore = OreType.fromId(itemId)
                 val count = if (ore != null) ctxProvider().state.storage.countOf(ore) else 0
                 l.push(count.toLong())
                 1
@@ -188,10 +149,9 @@ internal object LuaBaseTelemetryBindings {
             },
         )
         lua.setField(-2, "storage")
-        lua.setGlobal("base")
     }
 
-    private fun registerMarket(
+    private fun pushMarketTable(
         lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
     ) {
@@ -237,6 +197,5 @@ internal object LuaBaseTelemetryBindings {
                 1
             },
         )
-        lua.setGlobal("market")
     }
 }

@@ -103,7 +103,7 @@ object FactoryDashboardFormatter {
         truncate(
             if (outcome.created) {
                 "🚀 已建立你的行星開荒基地！\n" +
-                    "初始配置：探測車 `rover`、太陽能板 `solar-panel-1`、小型電池 `1` 座、倉庫 `20` 格與 `12` 處未知礦脈。\n" +
+                    "初始配置：探測車 `rover`、充電救援站 `station`、太陽能板 `solar-panel-1`、小型電池 `1` 座、倉庫 `20` 格與 `12` 處未知礦脈。\n" +
                     "使用 `/factory dashboard` 查看狀態，或 `/factory edit machine:rover` 撰寫第一支控制腳本！"
             } else {
                 "ℹ️ 你的基地已存在（目前信用點數：**${outcome.state.credits} Cr**）。請使用 `/factory dashboard` 查看基地狀態。"

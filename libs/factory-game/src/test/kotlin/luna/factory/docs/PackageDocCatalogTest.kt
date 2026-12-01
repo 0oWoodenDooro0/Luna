@@ -2,6 +2,7 @@ package luna.factory.docs
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -78,25 +79,73 @@ class PackageDocCatalogTest {
     }
 
     @Test
-    fun `paginateForDiscord splits rover doc cleanly across pages without losing example section`() {
+    fun `paginateForDiscord splits docs cleanly across pages without dropping content`() {
         val rover = assertNotNull(PackageDocCatalog.findByIdOrAlias("rover"))
-        val pages = PackageDocCatalog.paginateForDiscord(rover)
+        val rawRover = PackageDocCatalog.loadMarkdown(rover)
+        val pages = PackageDocCatalog.paginateMarkdown(rawRover, maxLength = 500)
 
-        assertTrue(pages.size >= 2, "Rover doc (>2000 chars) should split into multiple pages")
+        assertTrue(pages.size >= 2, "Rover doc should split into multiple pages under 500-char limit")
         pages.forEachIndexed { idx, page ->
             assertTrue(page.isNotBlank(), "Page $idx must not be blank")
             assertTrue(
-                page.length <= PackageDocCatalog.DISCORD_MESSAGE_LIMIT,
-                "Page $idx length ${page.length} must fit within Discord's 2000-char limit",
+                page.length <= 500,
+                "Page $idx length ${page.length} must fit within 500-char limit",
             )
         }
         val combined = pages.joinToString("\n\n")
-        assertTrue(combined.contains("## Example"), "Paginated rover doc must preserve the Example section")
-        assertTrue(combined.contains("rover.drill.mine()"), "Paginated rover doc must preserve code inside Example")
+        assertTrue(combined.contains("rover.drill.mine()"), "Paginated rover doc must preserve rover.drill.mine()")
 
         val solar = assertNotNull(PackageDocCatalog.findByIdOrAlias("solar"))
         assertEquals(1, PackageDocCatalog.paginateForDiscord(solar).size, "Short package doc should stay single-page")
         assertEquals(1, PackageDocCatalog.paginateLuaBasicsForDiscord().size, "Lua basics doc should stay single-page")
+    }
+
+    @Test
+    fun `player docs omit examples, legacy ok-error fields, canDispatch, shop prices, and internal formulas`() {
+        val luaBasics = PackageDocCatalog.loadLuaBasicsMarkdown()
+        assertTrue(luaBasics.contains("getComponent("), "lua-basics must document getComponent(id)")
+        assertTrue(luaBasics.contains("status"), "lua-basics must document action status contract")
+        assertFalse(luaBasics.contains("## Example"), "lua-basics must not contain ## Example")
+        assertFalse(luaBasics.contains("rover."), "lua-basics must not contain rover.* gameplay API examples")
+        assertFalse(luaBasics.contains("station."), "lua-basics must not contain station.* gameplay API examples")
+
+        for (doc in PackageDocCatalog.all) {
+            val raw = PackageDocCatalog.loadMarkdown(doc)
+            assertFalse(raw.contains("## Example"), "Package '${doc.id}' must not contain ## Example")
+            assertFalse(raw.contains("canDispatch"), "Package '${doc.id}' must not reference removed canDispatch()")
+            assertFalse(raw.contains("{ ok"), "Package '${doc.id}' must not use legacy '{ ok' return shape")
+            assertFalse(raw.contains("ok: boolean"), "Package '${doc.id}' must not use legacy 'ok: boolean' return shape")
+            assertFalse(raw.contains("80 Cr"), "Package '${doc.id}' must not expose shop prices")
+            assertFalse(raw.contains("120 Cr"), "Package '${doc.id}' must not expose shop prices")
+            assertFalse(raw.contains("whPerMeter"), "Package '${doc.id}' must not expose internal formulas")
+            assertTrue(raw.contains("getComponent("), "Package '${doc.id}' must reflect getComponent(id) access")
+        }
+    }
+
+    @Test
+    fun `rover and station docs specify exact status codes and station charger charge`() {
+        val roverRaw = PackageDocCatalog.loadMarkdown(assertNotNull(PackageDocCatalog.findByIdOrAlias("rover")))
+        for (code in listOf(
+            "stranded",
+            "busy",
+            "low_battery",
+            "out_of_range",
+            "no_vein",
+            "vein_unscanned",
+            "cargo_full",
+            "cargo_mismatch",
+            "cargo_empty",
+            "storage_full",
+        )) {
+            assertTrue(roverRaw.contains("\"$code\""), "Rover doc must document status code \"$code\"")
+        }
+
+        val stationRaw = PackageDocCatalog.loadMarkdown(assertNotNull(PackageDocCatalog.findByIdOrAlias("station")))
+        assertTrue(stationRaw.contains("station.charger.charge()"), "Station doc must document station.charger.charge()")
+        assertTrue(stationRaw.contains("station.rescue.dispatch()"), "Station doc must document station.rescue.dispatch()")
+        for (code in listOf("busy", "no_rover_in_range", "rover_stranded", "rover_full", "low_grid_battery", "rover_not_stranded")) {
+            assertTrue(stationRaw.contains("\"$code\""), "Station doc must document status code \"$code\"")
+        }
     }
 
     @Test

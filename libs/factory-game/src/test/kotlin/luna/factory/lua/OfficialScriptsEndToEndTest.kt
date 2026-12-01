@@ -7,6 +7,7 @@ import luna.factory.domain.HomesteadState
 import luna.factory.domain.OreType
 import luna.factory.domain.OreVein
 import luna.factory.domain.RoverState
+import luna.factory.domain.RoverStatus
 import luna.factory.domain.SolarPanelState
 import luna.factory.domain.TimedActionResult
 import luna.factory.domain.Vec2
@@ -126,6 +127,54 @@ class OfficialScriptsEndToEndTest {
                 )
                 assertTrue(sawNightReset, "Solar panel script should reset angle to 15 degrees at night")
             }
+        }
+    }
+
+    @Test
+    fun `station firmware reads getComponent rover and grid to rescue and charge rover across ticks`() {
+        val stationScript =
+            """
+            while true do
+              local r = getComponent("rover")
+              local g = getComponent("grid")
+              if r.battery.getStatus() == "stranded" and g.battery.getLevel() >= 20 then
+                local res = station.rescue.dispatch()
+                assert(res.status == "ok")
+              elseif station.charger.isRoverInRange() and r.battery.getLevel() < r.battery.getCapacity() then
+                local chargeRes = station.charger.charge()
+                assert(chargeRes.status == "ok" and chargeRes.transferred > 0)
+              end
+            end
+            """.trimIndent()
+
+        val initialState =
+            HomesteadState(
+                id = HomesteadId("guild-1", "user-1"),
+                gameMinutes = 5.0,
+                rover = RoverState(position = Vec2(40.0, 0.0), batteryWh = 0.0, status = RoverStatus.STRANDED),
+                solarPanels = listOf(SolarPanelState(id = "solar-panel-1")),
+                grid = BaseGridState(batteryCount = 2, batteryWh = 60.0),
+            )
+        val ctx = MachineExecutionContext(initialState, fixedNow)
+
+        MachineLuaRuntime(FactoryConstants.STATION_MACHINE_ID, MachineKind.STATION, stationScript).use { stationRuntime ->
+            var pendingStationAction: TimedActionResult? = null
+            repeat(4) {
+                stationRuntime.step(ctx, pendingStationAction)
+                pendingStationAction = null
+                assertNull(stationRuntime.lastError, "Station script errored: ${stationRuntime.lastError}")
+
+                val stepResult = SimulationEngine.stepTick(ctx.state)
+                ctx.state = stepResult.state
+                pendingStationAction = stepResult.completedStationAction
+            }
+
+            assertEquals(RoverStatus.RUNNING, ctx.state.rover.status)
+            assertEquals(Vec2.ORIGIN, ctx.state.rover.position)
+            assertTrue(
+                ctx.state.rover.batteryWh > FactoryConstants.RESCUE_INJECT_WH,
+                "Station firmware should rescue stranded rover and charge it above RESCUE_INJECT_WH",
+            )
         }
     }
 }

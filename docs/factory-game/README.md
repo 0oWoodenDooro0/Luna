@@ -45,7 +45,7 @@ Phase 1 收斂為**「單圖開荒探測車 × 追日太陽能 × 每週交易�
 | `rover` | 探測車（Rover） | ✅ 一機一檔 | [rover.md](packages/rover.md) |
 | `solar` | 太陽能發電板（Solar Panel） | ✅ 每台獨立一檔 | [solar.md](packages/solar.md) |
 | `grid` | 基地電網與小型蓄電池（Small Battery） | ❌ 唯讀遙測 | [grid.md](packages/grid.md) |
-| `station` | 充電站與救援無人機（Charging Station） | ⚙️ 遙測／基地救援 API | [station.md](packages/station.md) |
+| `station` | 充電站與救援無人機（Charging Station） | ✅ 一機一檔 | [station.md](packages/station.md) |
 | `base` | 基地倉庫（Base Storage） | ❌ 唯讀遙測 | [base.md](packages/base.md) |
 | `market` | 每週交易所與商店（Exchange & Shop） | ❌ 唯讀遙測 | [market.md](packages/market.md) |
 

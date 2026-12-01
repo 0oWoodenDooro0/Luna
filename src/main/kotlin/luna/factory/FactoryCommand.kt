@@ -32,7 +32,7 @@ class FactoryCommand(
             subCommand(SUBCOMMAND_START, "初始化你的行星開荒基地")
             subCommand(SUBCOMMAND_DASHBOARD, "開啟基地互動式儀表板（電力、探測車、韌體、倉庫與市場）")
             subCommand(SUBCOMMAND_EDIT, "編輯機器 Lua 韌體（開啟表單或上傳 .lua 檔案）") {
-                string(OPTION_MACHINE, "機器 ID（例如 rover、solar-panel-1）") {
+                string(OPTION_MACHINE, "機器 ID（例如 rover、station、solar-panel-1）") {
                     required = true
                 }
                 attachment(OPTION_FILE, "選填：上傳 .lua 或 .txt 韌體檔案（UTF-8，上限 64 KB）") {

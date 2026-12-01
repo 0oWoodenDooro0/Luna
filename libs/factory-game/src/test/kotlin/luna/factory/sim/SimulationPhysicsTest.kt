@@ -100,7 +100,7 @@ class SimulationPhysicsTest {
     }
 
     @Test
-    fun `charging station charges rover within 5m and transitions charging to running at 50 Wh`() {
+    fun `charging station does not passively auto-charge and charges only on explicit charge action`() {
         var state = HomesteadGenerator.create(HomesteadId("g1", "u1"), seed = 1L)
         state =
             state.copy(
@@ -111,23 +111,39 @@ class SimulationPhysicsTest {
                         status = RoverStatus.RUNNING,
                     ),
             )
-        // 1 tick = 5/60 min * 10 Wh/min = 0.8333 Wh max, capped to 0.5 Wh needed to reach 50.0 Wh
+        // Without station.charger.charge(), rover battery must remain unchanged
         state = SimulationEngine.stepTick(state).state
-        assertEquals(50.0, state.rover.batteryWh, 1e-6)
+        assertEquals(49.5, state.rover.batteryWh, 1e-6)
         assertEquals(RoverStatus.RUNNING, state.rover.status)
 
-        // Partially discharged rover within 5m enters CHARGING while < 50 Wh
-        state =
-            state.copy(
+        // Explicit charge action transfers up to 0.8333 Wh, capped to 0.5 Wh needed to reach 50.0 Wh
+        val started = RoverActionProcessor.startCharge(state)
+        assertEquals("ok", started.status)
+        state = SimulationEngine.stepTick(started.state).state
+        assertEquals(50.0, state.rover.batteryWh, 1e-6)
+        assertEquals(RoverStatus.RUNNING, state.rover.status)
+    }
+
+    @Test
+    fun `chargerTransferRateWhPerMin is zero when idle in range and max rate only during active charge`() {
+        val base = HomesteadGenerator.create(HomesteadId("g1", "u1"), seed = 1L)
+        val idleInRange =
+            base.copy(
                 rover =
-                    state.rover.copy(
-                        position = Vec2(3.0, 0.0),
+                    base.rover.copy(
+                        position = Vec2(2.0, 0.0),
                         batteryWh = 20.0,
                         status = RoverStatus.RUNNING,
                     ),
             )
-        state = SimulationEngine.stepTick(state).state
-        assertTrue(state.rover.batteryWh > 20.0, "Rover within 5m should charge from base grid")
-        assertEquals(RoverStatus.CHARGING, state.rover.status)
+        assertEquals(0.0, SimulationEngine.chargerTransferRateWhPerMin(idleInRange), 1e-6)
+
+        val started = RoverActionProcessor.startCharge(idleInRange)
+        assertEquals("ok", started.status)
+        assertEquals(
+            FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN,
+            SimulationEngine.chargerTransferRateWhPerMin(started.state),
+            1e-6,
+        )
     }
 }

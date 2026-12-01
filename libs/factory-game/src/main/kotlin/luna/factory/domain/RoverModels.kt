@@ -27,7 +27,7 @@ data class CargoSlot(
     val freeSpace: Int get() = (max - count).coerceAtLeast(0)
 }
 
-/** Types of multi-tick Timed Hardware Actions supported by the Rover. */
+/** Types of multi-tick Timed Hardware Actions supported by programmable machines. */
 enum class TimedActionType(
     val id: String,
     val durationTicks: Int,
@@ -36,6 +36,7 @@ enum class TimedActionType(
     SCAN("scan", FactoryConstants.ROVER_SCAN_TICKS, FactoryConstants.ROVER_SCAN_COST_WH),
     MINE("mine", FactoryConstants.ROVER_MINE_TICKS, FactoryConstants.ROVER_MINE_COST_WH),
     UNLOAD("unload", FactoryConstants.ROVER_UNLOAD_TICKS, FactoryConstants.ROVER_UNLOAD_COST_WH),
+    CHARGE("charge", FactoryConstants.STATION_CHARGE_TICKS, 0.0),
     ;
 
     companion object {
@@ -54,23 +55,27 @@ data class TimedActionState(
 
 /** Structured result returned when a Timed Hardware Action completes or fails preconditions. */
 sealed class TimedActionResult {
+    abstract val status: String
+
     data class ScanCompleted(
-        val ok: Boolean,
+        override val status: String,
         val revealed: List<OreVein> = emptyList(),
-        val error: String? = null,
     ) : TimedActionResult()
 
     data class MineCompleted(
-        val ok: Boolean,
+        override val status: String,
         val item: OreType? = null,
         val mined: Int = 0,
-        val error: String? = null,
     ) : TimedActionResult()
 
     data class UnloadCompleted(
-        val ok: Boolean,
+        override val status: String,
         val unloaded: Int = 0,
-        val error: String? = null,
+    ) : TimedActionResult()
+
+    data class ChargeCompleted(
+        override val status: String,
+        val transferred: Double = 0.0,
     ) : TimedActionResult()
 }
 

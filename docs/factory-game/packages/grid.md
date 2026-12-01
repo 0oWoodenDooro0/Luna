@@ -1,11 +1,10 @@
 # package `grid`
 
-基地電網與小型蓄電池（Small Battery）唯讀遙測套件（所有可程式化機器皆可存取）。
+基地電網與小型蓄電池（Small Battery）唯讀遙測套件（透過 `getComponent("grid")` 取得）。
 
 ## Constants & Limits
 - 單座蓄電池容量：`80 Wh`（總容量 = `unitCount * 80 Wh`，開局 1 座、初始 `50 Wh`）
 - 基地待機耗電：`2 Wh/min`（10 分鐘黑夜至少消耗 `20 Wh`）
-- 商店售價：`80 Cr` / 座
 
 ## Index
 - `grid.battery.getLevel() -> number`

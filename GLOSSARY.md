@@ -333,8 +333,12 @@ The single-source-of-truth registry of `Factory Game` Lua 5.4 basics (`docs/fact
 _Avoid_: Help text, command manual, wiki dump
 
 **Timed Hardware Action**:
-A `Machine Module` Lua call with world side effects (such as `rover.scanner.scan`, `rover.drill.mine`, or `rover.cargo.unload`) that validates preconditions immediately and, when valid, transparently yields the machine's Lua coroutine across one or more simulation ticks until the physical action finishes.
-_Avoid_: Blocking sleep, explicit yield, instant action
+A `Machine Module` action with world side effects (such as `rover.scanner.scan`, `rover.drill.mine`, `rover.cargo.unload`, `station.charger.charge`, or `station.rescue.dispatch`) that never exposes a separate execution-precondition gate, transparently yields the owning machine's Lua coroutine across one or more simulation ticks when physically executable, and always reports its outcome via a `status` field.
+_Avoid_: Blocking sleep, explicit yield, instant action, `canX()` gate
+
+**Component Proxy**:
+A read-only view of another `Machine` or base facility obtained via `getComponent(id)` inside `Machine Firmware`. It exposes only telemetry getters and omits all action and setter functions so mutations remain strictly owned by each machine's own firmware.
+_Avoid_: Shared global, remote RPC handle, mutable reference
 
 **Sector Rescan**:
 The ore-vein replenishment mechanism in `Factory Game` that prunes depleted veins and populates unoccupied 2D coordinates with fresh unknown veins up to the map cap—running automatically once per game week (7 game days), with player-programmable triggering planned for a future phase.

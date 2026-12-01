@@ -18,12 +18,28 @@ internal object LuaStackHelpers {
         fn: JFunction,
     ) {
         val absTableIndex = if (tableIndex < 0) lua.top + tableIndex + 1 else tableIndex
+        pushWrappedApiFunction(lua, fn)
+        lua.setField(absTableIndex, name)
+    }
+
+    fun registerGlobalFunction(
+        lua: Lua,
+        name: String,
+        fn: JFunction,
+    ) {
+        pushWrappedApiFunction(lua, fn)
+        lua.setGlobal(name)
+    }
+
+    private fun pushWrappedApiFunction(
+        lua: Lua,
+        fn: JFunction,
+    ) {
         lua.getField(lua.luaNatives.getRegistryIndex(), LuaSandbox.HOST_HARNESS_REGISTRY_KEY)
         lua.getField(-1, "wrapApi")
         lua.remove(-2)
         lua.push(fn)
         lua.pCall(1, 1)
-        lua.setField(absTableIndex, name)
     }
 
     fun pushVec2(
@@ -107,20 +123,18 @@ internal object LuaStackHelpers {
         lua.setField(-2, "orders")
     }
 
-    fun pushActionError(
+    fun pushActionStatus(
         lua: Lua,
-        error: String,
+        status: String,
         includeEmptyRevealed: Boolean = false,
     ) {
-        lua.createTable(0, 3)
-        lua.push(false)
-        lua.setField(-2, "ok")
+        lua.createTable(0, 2)
+        lua.push(status)
+        lua.setField(-2, "status")
         if (includeEmptyRevealed) {
             lua.createTable(0, 0)
             lua.setField(-2, "revealed")
         }
-        lua.push(error)
-        lua.setField(-2, "error")
     }
 
     fun pushTimedActionResult(
@@ -129,49 +143,56 @@ internal object LuaStackHelpers {
     ) {
         when (result) {
             is TimedActionResult.ScanCompleted -> {
-                lua.createTable(0, 3)
-                lua.push(result.ok)
-                lua.setField(-2, "ok")
+                lua.createTable(0, 2)
+                lua.push(result.status)
+                lua.setField(-2, "status")
                 lua.createTable(result.revealed.size, 0)
                 result.revealed.forEachIndexed { idx, vein ->
                     pushVein(lua, vein)
                     lua.rawSetI(-2, idx + 1)
                 }
                 lua.setField(-2, "revealed")
-                if (result.error != null) {
-                    lua.push(result.error)
-                    lua.setField(-2, "error")
-                }
             }
 
             is TimedActionResult.MineCompleted -> {
-                lua.createTable(0, 4)
-                lua.push(result.ok)
-                lua.setField(-2, "ok")
+                lua.createTable(0, 3)
+                lua.push(result.status)
+                lua.setField(-2, "status")
                 if (result.item != null) {
                     lua.push(result.item.id)
                     lua.setField(-2, "item")
                 }
                 lua.push(result.mined.toLong())
                 lua.setField(-2, "mined")
-                if (result.error != null) {
-                    lua.push(result.error)
-                    lua.setField(-2, "error")
-                }
             }
 
             is TimedActionResult.UnloadCompleted -> {
-                lua.createTable(0, 3)
-                lua.push(result.ok)
-                lua.setField(-2, "ok")
+                lua.createTable(0, 2)
+                lua.push(result.status)
+                lua.setField(-2, "status")
                 lua.push(result.unloaded.toLong())
                 lua.setField(-2, "unloaded")
-                if (result.error != null) {
-                    lua.push(result.error)
-                    lua.setField(-2, "error")
-                }
+            }
+
+            is TimedActionResult.ChargeCompleted -> {
+                lua.createTable(0, 2)
+                lua.push(result.status)
+                lua.setField(-2, "status")
+                lua.push(result.transferred)
+                lua.setField(-2, "transferred")
             }
         }
+    }
+
+    fun requireString(
+        lua: Lua,
+        index: Int,
+        argName: String,
+    ): String {
+        if (lua.type(index) != Lua.LuaType.STRING) {
+            lua.error("Expected string for '$argName'")
+        }
+        return lua.toString(index) ?: ""
     }
 
     fun requireFiniteNumber(
@@ -179,7 +200,7 @@ internal object LuaStackHelpers {
         index: Int,
         argName: String,
     ): Double {
-        if (!lua.isNumber(index)) {
+        if (lua.type(index) != Lua.LuaType.NUMBER) {
             lua.error("Expected finite number for '$argName'")
         }
         val value = lua.toNumber(index)
