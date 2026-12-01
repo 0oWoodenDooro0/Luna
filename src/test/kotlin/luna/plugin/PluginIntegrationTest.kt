@@ -56,7 +56,13 @@ class PluginIntegrationTest {
                             kord = mockKord,
                             routing = this,
                             database = testDb,
-                            env = EnvReader.of(mapOf("TEST_GREETING" to "Integration Greetings from Config")),
+                            env =
+                                EnvReader.of(
+                                    mapOf(
+                                        "TEST_GREETING" to "Integration Greetings from Config",
+                                        "PLUGINS_TEST_PLUGIN_ENABLED" to "true",
+                                    ),
+                                ),
                         )
 
                     runBlocking {

@@ -59,6 +59,7 @@ class LunaHostTest {
                             "DISCORD_TOKEN" to "dummy_token",
                             "DISCORD_CLIENT_ID" to "dummy_client_id",
                             "DISCORD_CLIENT_SECRET" to "dummy_client_secret",
+                            "PLUGINS_TEST_PLUGIN_ENABLED" to "true",
                         ),
                     customDatabase = testDb,
                     pluginLoader = loader,

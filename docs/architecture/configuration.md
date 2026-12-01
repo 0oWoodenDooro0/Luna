@@ -42,7 +42,7 @@ In unit tests, `EnvReader.of(mapOf(...))` provides an isolated in-memory reader 
 - **Responsibilities**:
   - Loads via `EnvReader.load(...)`, validates required credentials (`DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`) and `PORT` (`1..65535`, default `8080`), and throws `ConfigValidationException` on invalid values.
   - Injects the shared `EnvReader` into `PluginContext.env` for plugin consumption.
-  - `PluginLoader` enables/disables each `LunaPlugin` solely via `PLUGINS_<NAME>_ENABLED` (default `true`).
+  - `PluginLoader` enables/disables each `LunaPlugin` solely via `PLUGINS_<NAME>_ENABLED` (default `false`; opt-in via `=true`).
 
 ### 3. Standalone MCP Server (`:mcp-server`)
 - **Config Definition**: [`McpServerConfig`](../../mcp-server/src/main/kotlin/luna/mcp/server/McpServerConfig.kt)
