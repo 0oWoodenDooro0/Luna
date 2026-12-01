@@ -9,9 +9,13 @@ dependencies {
     implementation(libs.exposed.core)
     implementation(libs.exposed.jdbc)
     implementation(libs.sqlite.jdbc)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.luajava.lua54)
+    runtimeOnly(variantOf(libs.luajava.lua54.platform) { classifier("natives-desktop") })
 
     testImplementation(kotlin("test"))
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 kotlin {

@@ -21,6 +21,20 @@ object RoverActionProcessor {
         val guardError = commonActionGuard(rover.status, rover.activeAction, rover.batteryWh, TimedActionType.SCAN)
         if (guardError != null) return ActionStartOutcome(ok = false, state = state, error = guardError)
 
+        val hasUnscannedInRange =
+            state.veins.any { vein ->
+                !vein.scanned &&
+                    !vein.isDepleted &&
+                    vein.position.distanceTo(rover.position) <= FactoryConstants.ROVER_SCAN_RADIUS_M
+            }
+        if (!hasUnscannedInRange) {
+            return ActionStartOutcome(
+                ok = false,
+                state = state,
+                error = "No unscanned vein within ${FactoryConstants.ROVER_SCAN_RADIUS_M}m",
+            )
+        }
+
         val updatedRover =
             rover.copy(
                 batteryWh = rover.batteryWh - TimedActionType.SCAN.energyCostWh,
