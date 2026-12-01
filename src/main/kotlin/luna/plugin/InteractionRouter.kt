@@ -92,6 +92,14 @@ class InteractionRouter {
      * Attaches Kord event listeners once so all registered plugin routes receive live Discord interactions.
      */
     fun attachTo(kord: Kord) {
+        val hasValidContext =
+            runCatching {
+                kord.coroutineContext.fold(true) { acc, _ -> acc }
+            }.getOrDefault(false)
+        if (!hasValidContext) {
+            logger.debug("Skipping InteractionRouter Kord listener attachment: Kord coroutineContext is unavailable")
+            return
+        }
         if (!attached.compareAndSet(false, true)) {
             logger.warn("InteractionRouter is already attached to a Kord instance; ignoring duplicate attachTo call")
             return
