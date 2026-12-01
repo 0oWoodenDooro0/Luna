@@ -7,11 +7,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import luna.factory.domain.FactoryConstants
-import luna.factory.domain.OreType
 import luna.factory.domain.RoverStatus
 import luna.factory.domain.ShopSku
 import luna.factory.lua.MachineExecutionState
-import luna.factory.sim.WeeklyExchangeSchedule
 import luna.factory.storage.FactoryGameDatabase
 import luna.factory.storage.FactoryGameRepository
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -124,16 +122,11 @@ class FactoryGameServiceTest {
     }
 
     @Test
-    fun `tradeOre, dispatchRescue, manualRescan, and startLoop work cleanly`() =
+    fun `dispatchRescue, manualRescan, and startLoop work cleanly`() =
         runBlocking {
             val repo = openRepo("svc_loop_test")
             FactoryGameService(repo, Clock.fixed(baseTime, ZoneOffset.UTC)).use { service ->
                 service.startHomestead("g1", "u1")
-                val demand = WeeklyExchangeSchedule.demandFor("g1", baseTime)
-                val listedOre = demand.prices.keys.first()
-
-                val tradeFail = service.tradeOre("g1", "u1", listedOre, 1, baseTime)
-                assertFalse(tradeFail.ok, "Trading without ore in storage should fail")
 
                 val rescueFail = service.dispatchRescue("g1", "u1")
                 assertFalse(rescueFail.ok, "Dispatching rescue when rover is not stranded should fail")

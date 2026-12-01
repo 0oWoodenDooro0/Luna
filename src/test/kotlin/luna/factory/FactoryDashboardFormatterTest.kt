@@ -16,23 +16,23 @@ import luna.factory.domain.TimedActionState
 import luna.factory.domain.TimedActionType
 import luna.factory.domain.Vec2
 import luna.factory.domain.WeeklyExchangeDemand
+import luna.factory.domain.WeeklyExchangeOrder
 import luna.factory.lua.MachineExecutionState
 import luna.factory.lua.MachineKind
 import luna.factory.service.DashboardSnapshot
 import luna.factory.service.FirmwareUpdateOutcome
 import luna.factory.service.MachineRuntimeStatus
 import luna.factory.service.StartHomesteadOutcome
-import luna.factory.sim.ActionStartOutcome
 import luna.factory.sim.PurchaseOutcome
-import luna.factory.sim.RescanOutcome
-import luna.factory.sim.TradeOutcome
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FactoryDashboardFormatterTest {
     @Test
-    fun `dashboard embed renders day-night, grid flow, rover telemetry, machines, storage, and weekly prices`() {
+    fun `dashboard embed renders emoji-free template, rover telemetry, machines, storage, and 6 weekly orders`() {
         val state =
             HomesteadState(
                 id = HomesteadId("g1", "u1"),
@@ -60,6 +60,15 @@ class FactoryDashboardFormatterTest {
                         OreVein("v2", Vec2(40.0, 20.0), OreType.COPPER, remaining = 0, maxReserves = 25, scanned = true),
                     ),
             )
+        val orders =
+            listOf(
+                WeeklyExchangeOrder(1, OreType.IRON, 15, 260L),
+                WeeklyExchangeOrder(2, OreType.COPPER, 10, 210L),
+                WeeklyExchangeOrder(3, OreType.COAL, 20, 300L),
+                WeeklyExchangeOrder(4, OreType.QUARTZ, 8, 290L),
+                WeeklyExchangeOrder(5, OreType.IRON, 25, 410L),
+                WeeklyExchangeOrder(6, OreType.COPPER, 12, 240L),
+            )
         val snapshot =
             DashboardSnapshot(
                 state = state,
@@ -70,8 +79,8 @@ class FactoryDashboardFormatterTest {
                 totalSolarOutputWhPerMin = 12.4,
                 netGridFlowWhPerMin = 10.4,
                 chargerTransferRateWhPerMin = 0.0,
-                canDispatchRescue = false,
-                weeklyDemand = WeeklyExchangeDemand("g1", 202648L, mapOf(OreType.IRON to 22L, OreType.COPPER to 18L, OreType.QUARTZ to 40L)),
+                canDispatchRescue = true,
+                weeklyDemand = WeeklyExchangeDemand("g1", 202648L, orders),
                 machines =
                     listOf(
                         MachineRuntimeStatus("rover", MachineKind.ROVER, MachineExecutionState.WAITING_ACTION, null, 120),
@@ -83,22 +92,31 @@ class FactoryDashboardFormatterTest {
         FactoryDashboardFormatter.populateDashboardEmbed(embed, snapshot)
         val request = embed.toRequest()
 
-        assertTrue(request.title.value?.contains("Factory") == true, "Embed title should mention Factory")
+        assertEquals("Factory Game 基地儀表板", request.title.value)
+        assertNull(request.footer.value, "Dashboard embed should omit footer")
+
+        val fields = request.fields.value.orEmpty()
+        assertEquals(
+            listOf("基地電網與儲能", "探測車遙測 (rover)", "機器與韌體狀態", "基地倉庫 & 礦脈", "本週交易所 (Week 202648)"),
+            fields.map { it.name },
+        )
+
         val allText =
             buildString {
                 append(request.description.value.orEmpty())
-                request.fields.value.orEmpty().forEach { field ->
+                fields.forEach { field ->
                     append('\n').append(field.name).append('\n').append(field.value)
                 }
             }
-        assertTrue(allText.contains("150"), "Embed should show credits")
-        assertTrue(allText.contains("75.0"), "Embed should show sun angle")
+        assertTrue(allText.contains("信用點數：**150 Cr**"), "Embed should show emoji-free credits")
+        assertTrue(allText.contains("白天（太陽角度 75.0°）"), "Embed should show emoji-free day phase")
         assertTrue(allText.contains("95.0"), "Embed should show base battery Wh")
         assertTrue(allText.contains("12.5"), "Embed should show rover X position")
-        assertTrue(allText.contains("solar-panel-1"), "Embed should show solar-panel-1 status")
-        assertTrue(allText.contains("line 3: bad arg"), "Embed should show firmware error")
-        assertTrue(allText.contains("Iron"), "Embed should show storage/weekly exchange ore")
-        assertTrue(allText.contains("22"), "Embed should show weekly exchange price")
+        assertFalse(allText.contains("可呼叫救援"), "Embed must not show manual rescue prompt")
+        assertTrue(allText.contains("`rover` WAITING (120 chars)"), "Embed should show emoji-free WAITING badge")
+        assertTrue(allText.contains("`solar-panel-1` ERROR (45 chars · 角度 60.0°) — `line 3: bad arg`"), "Embed should show solar-panel-1 error")
+        assertTrue(allText.contains("#1 Iron Ore × 15 → **260 Cr**"), "Embed should show weekly order #1")
+        assertTrue(allText.contains("#6 Copper Ore × 12 → **240 Cr**"), "Embed should show weekly order #6")
     }
 
     @Test
@@ -109,17 +127,8 @@ class FactoryDashboardFormatterTest {
         assertTrue(startNew.contains("已建立"), "New homestead message should indicate creation")
         assertTrue(startExisting.contains("已存在"), "Existing homestead message should indicate already exists")
 
-        val tradeFail = FactoryDashboardFormatter.formatTradeOutcome(TradeOutcome(ok = false, state = state, error = "Not in demand"))
-        assertTrue(tradeFail.contains("Not in demand"), "Trade failure should surface error")
-
         val buyOk = FactoryDashboardFormatter.formatPurchaseOutcome(PurchaseOutcome(ok = true, state = state, createdMachineId = "solar-panel-2"))
         assertTrue(buyOk.contains("solar-panel-2"), "Purchase success should show created machine ID")
-
-        val rescueFail = FactoryDashboardFormatter.formatRescueOutcome(ActionStartOutcome(ok = false, state = state, error = "Rover not stranded"))
-        assertTrue(rescueFail.contains("Rover not stranded"), "Rescue failure should surface error")
-
-        val rescanOk = FactoryDashboardFormatter.formatRescanOutcome(RescanOutcome(ok = true, state = state, prunedCount = 12, addedCount = 12))
-        assertTrue(rescanOk.contains("12"), "Rescan success should report added veins")
 
         val fwFail = FactoryDashboardFormatter.formatFirmwareOutcome(FirmwareUpdateOutcome(ok = false, machineId = "rover", error = "line 2: syntax error"))
         assertTrue(fwFail.contains("line 2: syntax error"), "Firmware failure should surface syntax error")

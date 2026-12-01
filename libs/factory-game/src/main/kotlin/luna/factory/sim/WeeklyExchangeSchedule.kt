@@ -3,6 +3,7 @@ package luna.factory.sim
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.OreType
 import luna.factory.domain.WeeklyExchangeDemand
+import luna.factory.domain.WeeklyExchangeOrder
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneOffset
@@ -18,8 +19,8 @@ object WeeklyExchangeSchedule {
         java.time.ZonedDateTime
             .of(2024, 1, 1, 0, 0, 0, 0, UTC_PLUS_8)
 
-    private const val MIN_PRICE_MULTIPLIER: Double = 0.85
-    private const val MAX_PRICE_MULTIPLIER: Double = 1.25
+    private const val MIN_REWARD_MULTIPLIER: Double = 0.85
+    private const val MAX_REWARD_MULTIPLIER: Double = 1.35
 
     fun weekIndex(now: Instant): Long {
         val zoned = now.atZone(UTC_PLUS_8)
@@ -37,13 +38,25 @@ object WeeklyExchangeSchedule {
         val week = weekIndex(now)
         val seed = seedFor(guildId, week)
         val random = Random(seed)
-        val selected = OreType.entries.shuffled(random).take(FactoryConstants.EXCHANGE_ORE_SELECTION_COUNT)
-        val prices =
-            selected.associateWith { ore ->
-                val multiplier = random.nextDouble(MIN_PRICE_MULTIPLIER, MAX_PRICE_MULTIPLIER)
-                (ore.basePriceCr * multiplier).roundToLong().coerceAtLeast(1L)
+        val ores = OreType.entries
+        val orders =
+            (1..FactoryConstants.EXCHANGE_ORDER_COUNT).map { orderId ->
+                val ore = ores[random.nextInt(ores.size)]
+                val required =
+                    random.nextInt(
+                        FactoryConstants.EXCHANGE_ORDER_MIN_QUANTITY,
+                        FactoryConstants.EXCHANGE_ORDER_MAX_QUANTITY + 1,
+                    )
+                val multiplier = random.nextDouble(MIN_REWARD_MULTIPLIER, MAX_REWARD_MULTIPLIER)
+                val rewardCr = (ore.basePriceCr * required * multiplier).roundToLong().coerceAtLeast(1L)
+                WeeklyExchangeOrder(
+                    id = orderId,
+                    ore = ore,
+                    required = required,
+                    rewardCr = rewardCr,
+                )
             }
-        return WeeklyExchangeDemand(guildId = guildId, week = week, prices = prices)
+        return WeeklyExchangeDemand(guildId = guildId, week = week, orders = orders)
     }
 
     private fun seedFor(

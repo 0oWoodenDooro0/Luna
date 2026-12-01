@@ -5,25 +5,23 @@ import dev.kord.core.behavior.interaction.response.respond
 import dev.kord.core.entity.interaction.ChatInputCommandInteraction
 import dev.kord.core.entity.interaction.SubCommand
 import dev.kord.rest.builder.interaction.attachment
-import dev.kord.rest.builder.interaction.integer
 import dev.kord.rest.builder.interaction.string
 import dev.kord.rest.builder.interaction.subCommand
 import luna.core.Command
 import luna.factory.docs.MachineDocCatalog
-import luna.factory.domain.OreType
 import luna.factory.domain.ShopSku
 import luna.factory.service.FactoryGameService
 
 /**
  * Slash command entrypoint (`/factory`) for Factory Game.
- * Exposes `start`, `dashboard`, `edit`, `trade`, `shop`, `rescue`, `rescan`, and `docs`.
+ * Exposes `start`, `dashboard`, `edit`, `shop`, and `docs`.
  */
 class FactoryCommand(
     private var serviceProvider: () -> FactoryGameService? = { null },
     private val attachmentLoader: FirmwareAttachmentLoader = FirmwareAttachmentLoader(),
 ) : Command {
     override val name: String = COMMAND_NAME
-    override val description: String = "行星開荒自動工廠（Factory Game）指令與機器文件"
+    override val description: String = "行星開荒自動工廠（Factory Game）指令與文件"
 
     internal fun bindService(service: FactoryGameService) {
         serviceProvider = { service }
@@ -41,18 +39,6 @@ class FactoryCommand(
                     required = false
                 }
             }
-            subCommand(SUBCOMMAND_TRADE, "查看本週交易所需求或出售倉庫內的礦石") {
-                string(OPTION_ORE, "欲出售的礦石種類") {
-                    required = false
-                    OreType.entries.forEach { ore ->
-                        choice(ore.displayName, ore.id)
-                    }
-                }
-                integer(OPTION_AMOUNT, "出售數量（正整數）") {
-                    required = false
-                    minValue = 1L
-                }
-            }
             subCommand(SUBCOMMAND_SHOP, "查看商店目錄或購買基地擴充設備") {
                 string(OPTION_ITEM, "欲購買的設備") {
                     required = false
@@ -61,10 +47,8 @@ class FactoryCommand(
                     }
                 }
             }
-            subCommand(SUBCOMMAND_RESCUE, "呼叫救援無人機拖回耗盡電力的探測車")
-            subCommand(SUBCOMMAND_RESCAN, "當所有礦脈枯竭時執行緊急全區掃描")
-            subCommand(SUBCOMMAND_DOCS, "查詢各機器與基地設施的規格與 Lua 模組 API 文件") {
-                string(OPTION_MACHINE, "機器名稱或 ID（留空顯示所有機器清單）") {
+            subCommand(SUBCOMMAND_DOCS, "查詢 Lua 5.4 基礎語法介紹或各套件 API 文件") {
+                string(OPTION_PACKAGE, "套件名稱（留空顯示 Lua 基礎語法介紹）") {
                     required = false
                     MachineDocCatalog.all.forEach { doc ->
                         choice(doc.displayName, doc.id)
@@ -79,7 +63,7 @@ class FactoryCommand(
         if (subCommand?.name == SUBCOMMAND_DOCS) {
             val response = interaction.deferEphemeralResponse()
             response.respond {
-                content = resolveDocsResponse(subCommand.strings[OPTION_MACHINE])
+                content = resolveDocsResponse(subCommand.strings[OPTION_PACKAGE])
             }
             return
         }
@@ -119,25 +103,13 @@ class FactoryCommand(
                 handleEdit(interaction, subCommand, service, guildId, userId)
             }
 
-            SUBCOMMAND_TRADE -> {
-                handleTrade(interaction, subCommand, service, guildId, userId)
-            }
-
             SUBCOMMAND_SHOP -> {
                 handleShop(interaction, subCommand, service, guildId, userId)
             }
 
-            SUBCOMMAND_RESCUE -> {
-                handleRescue(interaction, service, guildId, userId)
-            }
-
-            SUBCOMMAND_RESCAN -> {
-                handleRescan(interaction, service, guildId, userId)
-            }
-
             else -> {
                 interaction.deferEphemeralResponse().respond {
-                    content = "未知的子指令，請使用 `/factory docs` 查看機器文件。"
+                    content = "未知的子指令，請使用 `/factory docs` 查看 Lua 基礎語法與套件文件。"
                 }
             }
         }
@@ -218,48 +190,6 @@ class FactoryCommand(
         }
     }
 
-    private suspend fun handleTrade(
-        interaction: ChatInputCommandInteraction,
-        subCommand: SubCommand,
-        service: FactoryGameService,
-        guildId: String,
-        userId: String,
-    ) {
-        val response = interaction.deferEphemeralResponse()
-        val snapshot = service.getDashboardSnapshot(guildId, userId)
-        if (snapshot == null) {
-            response.respond { content = FactoryInteractionHandler.HOMESTEAD_NOT_FOUND_ERROR }
-            return
-        }
-
-        val oreQuery = subCommand.strings[OPTION_ORE]?.trim()
-        val amount = subCommand.integers[OPTION_AMOUNT]
-        if (oreQuery == null && amount == null) {
-            response.respond {
-                content =
-                    FactoryDashboardFormatter.formatTradeOverview(
-                        snapshot.weeklyDemand,
-                        snapshot.state.storage,
-                    )
-            }
-            return
-        }
-        if (oreQuery == null || amount == null) {
-            response.respond { content = "⚠️ 出售礦石時請同時指定 `ore` 與 `amount`。" }
-            return
-        }
-
-        val ore = OreType.fromId(oreQuery)
-        if (ore == null) {
-            response.respond { content = "❌ 未知的礦石種類 `$oreQuery`。" }
-            return
-        }
-        val outcome = service.tradeOre(guildId, userId, ore, amount.toInt())
-        response.respond {
-            content = FactoryDashboardFormatter.formatTradeOutcome(outcome)
-        }
-    }
-
     private suspend fun handleShop(
         interaction: ChatInputCommandInteraction,
         subCommand: SubCommand,
@@ -293,41 +223,15 @@ class FactoryCommand(
         }
     }
 
-    private suspend fun handleRescue(
-        interaction: ChatInputCommandInteraction,
-        service: FactoryGameService,
-        guildId: String,
-        userId: String,
-    ) {
-        val response = interaction.deferEphemeralResponse()
-        val outcome = service.dispatchRescue(guildId, userId)
-        response.respond {
-            content = FactoryDashboardFormatter.formatRescueOutcome(outcome)
-        }
-    }
-
-    private suspend fun handleRescan(
-        interaction: ChatInputCommandInteraction,
-        service: FactoryGameService,
-        guildId: String,
-        userId: String,
-    ) {
-        val response = interaction.deferEphemeralResponse()
-        val outcome = service.manualRescan(guildId, userId)
-        response.respond {
-            content = FactoryDashboardFormatter.formatRescanOutcome(outcome)
-        }
-    }
-
-    internal fun resolveDocsResponse(machineQuery: String?): String {
-        val query = machineQuery?.trim().orEmpty()
+    internal fun resolveDocsResponse(packageQuery: String?): String {
+        val query = packageQuery?.trim().orEmpty()
         if (query.isEmpty()) {
-            return MachineDocCatalog.listOverviewForDiscord()
+            return MachineDocCatalog.formatLuaBasicsForDiscord()
         }
         val doc = MachineDocCatalog.findByIdOrAlias(query)
         if (doc == null) {
             val validIds = MachineDocCatalog.all.joinToString("、") { "`${it.id}`" }
-            return "找不到機器「$query」。可查詢的機器 ID：$validIds。"
+            return "找不到套件「$query」。可查詢的套件：$validIds。"
         }
         return MachineDocCatalog.formatForDiscord(doc)
     }
@@ -337,16 +241,12 @@ class FactoryCommand(
         const val SUBCOMMAND_START: String = "start"
         const val SUBCOMMAND_DASHBOARD: String = "dashboard"
         const val SUBCOMMAND_EDIT: String = "edit"
-        const val SUBCOMMAND_TRADE: String = "trade"
         const val SUBCOMMAND_SHOP: String = "shop"
-        const val SUBCOMMAND_RESCUE: String = "rescue"
-        const val SUBCOMMAND_RESCAN: String = "rescan"
         const val SUBCOMMAND_DOCS: String = "docs"
 
         const val OPTION_MACHINE: String = "machine"
         const val OPTION_FILE: String = "file"
-        const val OPTION_ORE: String = "ore"
-        const val OPTION_AMOUNT: String = "amount"
         const val OPTION_ITEM: String = "item"
+        const val OPTION_PACKAGE: String = "package"
     }
 }

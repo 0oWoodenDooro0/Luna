@@ -2,7 +2,6 @@ package luna.factory
 
 import dev.kord.common.Color
 import dev.kord.rest.builder.message.EmbedBuilder
-import luna.factory.domain.BaseStorage
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.OreType
 import luna.factory.domain.WeeklyExchangeDemand
@@ -11,11 +10,8 @@ import luna.factory.service.DashboardSnapshot
 import luna.factory.service.FirmwareUpdateOutcome
 import luna.factory.service.MachineRuntimeStatus
 import luna.factory.service.StartHomesteadOutcome
-import luna.factory.sim.ActionStartOutcome
 import luna.factory.sim.EconomyProcessor
 import luna.factory.sim.PurchaseOutcome
-import luna.factory.sim.RescanOutcome
-import luna.factory.sim.TradeOutcome
 import java.util.Locale
 
 /** Pure Discord Embed & message formatting helpers for Factory Game commands. */
@@ -30,19 +26,19 @@ object FactoryDashboardFormatter {
         val state = snapshot.state
         val phaseLabel =
             if (snapshot.isDay) {
-                "☀️ 白天（太陽角度 ${formatOneDecimal(snapshot.sunAngleDegrees ?: 0.0)}°）"
+                "白天（太陽角度 ${formatOneDecimal(snapshot.sunAngleDegrees ?: 0.0)}°）"
             } else {
-                "🌙 夜晚（太陽能無輸出）"
+                "夜晚（太陽能無輸出）"
             }
 
-        embed.title = "🏭 Factory Game 基地儀表板"
+        embed.title = "Factory Game 基地儀表板"
         embed.color = if (snapshot.isDay) Color(0xF5A623) else Color(0x3B5998)
         embed.description =
             "第 **${snapshot.dayNumber}** 天 · `${formatOneDecimal(snapshot.cycleMinute)} / 20.0 min` · $phaseLabel\n" +
-            "💰 信用點數：**${state.credits} Cr**"
+            "信用點數：**${state.credits} Cr**"
 
         embed.field {
-            name = "⚡ 基地電網與儲能"
+            name = "基地電網與儲能"
             inline = true
             value =
                 truncate(
@@ -60,7 +56,7 @@ object FactoryDashboardFormatter {
         }
 
         embed.field {
-            name = "🤖 探測車遙測 (rover)"
+            name = "探測車遙測 (rover)"
             inline = true
             value =
                 truncate(
@@ -68,7 +64,7 @@ object FactoryDashboardFormatter {
                         val rover = state.rover
                         appendLine("座標：`(${formatOneDecimal(rover.position.x)}, ${formatOneDecimal(rover.position.y)})`")
                         appendLine("電量：`${formatOneDecimal(rover.batteryWh)} / ${formatOneDecimal(FactoryConstants.ROVER_BATTERY_CAPACITY_WH)} Wh`")
-                        appendLine("狀態：`${rover.status.id}`" + if (snapshot.canDispatchRescue) " ⚠️ 可呼叫救援" else "")
+                        appendLine("狀態：`${rover.status.id}`")
                         val cargoText =
                             if (rover.cargo.isEmpty) {
                                 "空"
@@ -85,25 +81,21 @@ object FactoryDashboardFormatter {
         }
 
         embed.field {
-            name = "🖥️ 機器與韌體狀態"
+            name = "機器與韌體狀態"
             inline = false
             value = truncate(formatMachinesField(snapshot), EMBED_FIELD_LIMIT)
         }
 
         embed.field {
-            name = "📦 基地倉庫 & 礦脈"
+            name = "基地倉庫 & 礦脈"
             inline = true
             value = truncate(formatStorageAndVeinsField(snapshot), EMBED_FIELD_LIMIT)
         }
 
         embed.field {
-            name = "📈 本週交易所 (Week ${snapshot.weeklyDemand.week})"
+            name = "本週交易所 (Week ${snapshot.weeklyDemand.week})"
             inline = true
-            value = truncate(formatWeeklyPricesField(snapshot.weeklyDemand), EMBED_FIELD_LIMIT)
-        }
-
-        embed.footer {
-            text = "選擇下方機器可開啟韌體編輯器，或使用 /factory edit machine:<id> file:<.lua>"
+            value = truncate(formatWeeklyOrdersField(snapshot.weeklyDemand), EMBED_FIELD_LIMIT)
         }
     }
 
@@ -115,30 +107,6 @@ object FactoryDashboardFormatter {
                     "使用 `/factory dashboard` 查看狀態，或 `/factory edit machine:rover` 撰寫第一支控制腳本！"
             } else {
                 "ℹ️ 你的基地已存在（目前信用點數：**${outcome.state.credits} Cr**）。請使用 `/factory dashboard` 查看基地狀態。"
-            },
-        )
-
-    fun formatTradeOverview(
-        demand: WeeklyExchangeDemand,
-        storage: BaseStorage,
-    ): String =
-        truncate(
-            buildString {
-                appendLine("📈 **本週交易所需求（Week ${demand.week}，每週一 00:00 UTC+8 輪替）**")
-                demand.prices.forEach { (ore, price) ->
-                    val inStock = storage.countOf(ore)
-                    appendLine("- **${ore.displayName}** (`${ore.id}`): **$price Cr/個**（倉庫庫存：$inStock）")
-                }
-                append("使用 `/factory trade ore:<礦種> amount:<數量>` 出售倉庫內的礦石。")
-            },
-        )
-
-    fun formatTradeOutcome(outcome: TradeOutcome): String =
-        truncate(
-            if (outcome.ok) {
-                "✅ 交易完成！售出 **${outcome.soldQuantity}** 個礦石，獲得 **${outcome.earnedCredits} Cr**（目前餘額：**${outcome.state.credits} Cr**）。"
-            } else {
-                "❌ 交易失敗：${outcome.error ?: "未知錯誤"}"
             },
         )
 
@@ -160,24 +128,6 @@ object FactoryDashboardFormatter {
                 "✅ 購買成功$extra！（剩餘信用點數：**${outcome.state.credits} Cr**）"
             } else {
                 "❌ 購買失敗：${outcome.error ?: "未知錯誤"}"
-            },
-        )
-
-    fun formatRescueOutcome(outcome: ActionStartOutcome): String =
-        truncate(
-            if (outcome.ok) {
-                "🚁 救援無人機已出動！已將 `rover` 拖回 `(0, 0)` 並注入 `10 Wh` 緊急電力（基地電池扣除 `20 Wh`）。"
-            } else {
-                "❌ 無法出動救援無人機：${outcome.error ?: "不符合救援條件"}"
-            },
-        )
-
-    fun formatRescanOutcome(outcome: RescanOutcome): String =
-        truncate(
-            if (outcome.ok) {
-                "🛰️ 全區重新掃描（Sector Rescan）完成！清除 `${outcome.prunedCount}` 處枯竭礦脈，補充 `${outcome.addedCount}` 處新礦脈。"
-            } else {
-                "❌ 無法執行重新掃描：${outcome.error ?: "仍有剩餘礦脈"}"
             },
         )
 
@@ -212,11 +162,11 @@ object FactoryDashboardFormatter {
     ): String {
         val badge =
             when (machine.status) {
-                MachineExecutionState.IDLE -> "⚪ IDLE"
-                MachineExecutionState.RUNNING -> "🟢 RUNNING"
-                MachineExecutionState.WAITING_ACTION -> "🟡 WAITING"
-                MachineExecutionState.THROTTLED -> "🟠 THROTTLED"
-                MachineExecutionState.ERROR -> "🔴 ERROR"
+                MachineExecutionState.IDLE -> "IDLE"
+                MachineExecutionState.RUNNING -> "RUNNING"
+                MachineExecutionState.WAITING_ACTION -> "WAITING"
+                MachineExecutionState.THROTTLED -> "THROTTLED"
+                MachineExecutionState.ERROR -> "ERROR"
             }
         val angleInfo = angleDegrees?.let { " · 角度 ${formatOneDecimal(it)}°" }.orEmpty()
         val errorInfo = machine.lastError?.let { " — `$it`" }.orEmpty()
@@ -240,9 +190,9 @@ object FactoryDashboardFormatter {
             "礦脈：`$activeVeins` 處活躍（已掃描 `$scannedVeins`）"
     }
 
-    private fun formatWeeklyPricesField(demand: WeeklyExchangeDemand): String =
-        demand.prices.entries.joinToString("\n") { (ore, price) ->
-            "• ${ore.displayName} (`${ore.id}`): **$price Cr**"
+    private fun formatWeeklyOrdersField(demand: WeeklyExchangeDemand): String =
+        demand.orders.joinToString("\n") { order ->
+            "• #${order.id} ${order.ore.displayName} × ${order.required} → **${order.rewardCr} Cr**"
         }
 
     private fun formatOneDecimal(value: Double): String = String.format(Locale.US, "%.1f", value)

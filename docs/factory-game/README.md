@@ -11,7 +11,7 @@ Phase 1 收斂為**「單圖開荒探測車 × 追日太陽能 × 每週交易�
 - **連續 2D 座標地圖**：範圍 `[-120, 120] × [-120, 120]`（非格狀），基地固定於 `(0, 0)`。
 - **未知礦脈節點**：地圖預先散布礦脈座標（鐵、銅、煤、石英或空脈），初期僅可見座標、礦種未知，須由探測車開至半徑 `25m` 內掃描揭露。礦脈蘊藏量有限、開採完即枯竭，並可透過基地重探／週期補給發現新礦脈避免死局。
 - **等長晝夜循環**：白天 `10 分鐘`（太陽角度自 `15°` 漸變至 `150°`）與黑夜 `10 分鐘`（無日照、太陽能發電歸零），每 `20 分鐘` 為 1 遊戲日。
-- **全服共用每週交易所**：所有玩家共用同一張每週收購清單與價格，賣出當週收購礦物賺取信用點（`Cr`），並於商店擴充小型蓄電池與太陽能發電板。
+- **全服共用每週交易所**：所有玩家共用同一份每週 `6` 筆隨機礦石訂單（單筆指定礦種、隨機需求數量與隨機信用點獎勵；訂單交付留待後續程式化控制），並於商店擴充小型蓄電池與太陽能發電板。
 
 ---
 
@@ -36,18 +36,20 @@ Phase 1 收斂為**「單圖開荒探測車 × 追日太陽能 × 每週交易�
 
 ---
 
-## 4. 機器與設施規格文件
+## 4. Lua 基礎入門與套件文件（Package Docs）
 
-| ID | 機器／設施 | 可程式化 | 文件連結 |
+- **Lua 5.4 基礎語法與沙盒入門**：[lua-basics.md](lua-basics.md)（Discord `/factory docs` 預設顯示）
+
+| Package | 對應機器／設施 | 可程式化 | 文件連結 |
 | --- | --- | --- | --- |
-| `rover` | 探測車（Rover） | ✅ 一機一檔 | [rover.md](machines/rover.md) |
-| `solar-panel` | 太陽能發電板（Solar Panel） | ✅ 每台獨立一檔 | [solar-panel.md](machines/solar-panel.md) |
-| `small-battery` | 小型蓄電池（Small Battery） | ❌ 被動儲能設施 | [small-battery.md](machines/small-battery.md) |
-| `charging-station` | 充電站與救援無人機（Charging Station） | ⚙️ 基地自動化／手動救援 | [charging-station.md](machines/charging-station.md) |
-| `base-storage` | 基地倉庫（Base Storage） | ❌ 被動儲存設施 | [base-storage.md](machines/base-storage.md) |
-| `exchange-shop` | 每週交易所與商店（Exchange & Shop） | ❌ 經濟設施 | [exchange-shop.md](machines/exchange-shop.md) |
+| `rover` | 探測車（Rover） | ✅ 一機一檔 | [rover.md](packages/rover.md) |
+| `solar` | 太陽能發電板（Solar Panel） | ✅ 每台獨立一檔 | [solar.md](packages/solar.md) |
+| `grid` | 基地電網與小型蓄電池（Small Battery） | ❌ 唯讀遙測 | [grid.md](packages/grid.md) |
+| `station` | 充電站與救援無人機（Charging Station） | ⚙️ 遙測／基地救援 API | [station.md](packages/station.md) |
+| `base` | 基地倉庫（Base Storage） | ❌ 唯讀遙測 | [base.md](packages/base.md) |
+| `market` | 每週交易所與商店（Exchange & Shop） | ❌ 唯讀遙測 | [market.md](packages/market.md) |
 
-> 在 Discord 中亦可使用 `/factory docs` 或 `/factory docs machine:<id>` 即時查閱對應機器摘要與 Lua 模組 API。
+> 在 Discord 中使用 `/factory docs` 查看 Lua 基礎語法，或 `/factory docs package:<名稱>` 查閱對應套件的 package doc。
 
 ---
 

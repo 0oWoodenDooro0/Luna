@@ -27,7 +27,10 @@ tasks.test {
 }
 
 tasks.processResources {
-    from(rootProject.file("docs/factory-game/machines")) {
-        into("factory-game/machines")
+    from(rootProject.file("docs/factory-game/lua-basics.md")) {
+        into("factory-game")
+    }
+    from(rootProject.file("docs/factory-game/packages")) {
+        into("factory-game/packages")
     }
 }

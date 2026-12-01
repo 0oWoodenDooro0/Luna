@@ -85,7 +85,7 @@ class FactoryGamePluginTest {
             // Verify factory: button, select menu, and modal prefixes are registered
             val btnIx =
                 mockk<ButtonInteraction>(relaxed = true) {
-                    every { componentId } returns "factory:btn:rescue"
+                    every { componentId } returns "factory:btn:refresh"
                     every { data.guildId.value } returns null
                 }
             assertTrue(router.dispatchButton(btnIx), "factory:btn: prefix should be registered on InteractionRouter")
@@ -158,13 +158,12 @@ class FactoryGamePluginTest {
         }
 
     @Test
-    fun `factory docs command resolves overview, specific machine doc, and unknown machine error`() {
+    fun `factory docs command resolves lua basics, specific package doc, and unknown package error`() {
         val command = FactoryCommand()
 
-        val overview = command.resolveDocsResponse(null)
-        assertTrue(overview.contains("rover"), "Overview should list rover")
-        assertTrue(overview.contains("solar-panel"), "Overview should list solar-panel")
-        assertTrue(overview.contains("exchange-shop"), "Overview should list exchange-shop")
+        val luaBasics = command.resolveDocsResponse(null)
+        assertTrue(luaBasics.contains("Lua 5.4"), "Default /factory docs should introduce Lua 5.4")
+        assertTrue(luaBasics.contains("rover"), "Default /factory docs should mention available packages")
 
         val roverDoc = command.resolveDocsResponse("rover")
         assertTrue(roverDoc.contains("rover.nav"), "Rover doc should include rover.nav namespace")
@@ -172,7 +171,7 @@ class FactoryGamePluginTest {
         assertTrue(roverDoc.contains("rover.nav.setThrottle(throttle)"), "Rover doc should include setThrottle")
 
         val unknownDoc = command.resolveDocsResponse("warp-drive")
-        assertTrue(unknownDoc.contains("找不到機器"), "Unknown machine query should return a clear error")
-        assertTrue(unknownDoc.contains("`rover`"), "Unknown machine error should list valid machine IDs")
+        assertTrue(unknownDoc.contains("找不到套件"), "Unknown package query should return a clear error")
+        assertTrue(unknownDoc.contains("`rover`"), "Unknown package error should list valid package IDs")
     }
 }

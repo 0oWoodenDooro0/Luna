@@ -8,53 +8,63 @@ import kotlin.test.assertTrue
 
 class MachineDocCatalogTest {
     @Test
-    fun `catalog loads bundled markdown for all six phase 1 machines within discord 2000 char limit`() {
+    fun `catalog loads bundled lua basics and all six package docs within discord 2000 char limit`() {
         val ids = MachineDocCatalog.all.map { it.id }
         assertEquals(
-            listOf("rover", "solar-panel", "small-battery", "charging-station", "base-storage", "exchange-shop"),
+            listOf("rover", "solar", "grid", "station", "base", "market"),
             ids,
         )
 
-        val overview = MachineDocCatalog.listOverviewForDiscord()
+        val luaBasicsRaw = MachineDocCatalog.loadLuaBasicsMarkdown()
+        assertTrue(luaBasicsRaw.isNotBlank(), "Bundled Lua basics doc must not be blank")
+        assertTrue(luaBasicsRaw.contains("Lua 5.4"), "Lua basics doc must introduce Lua 5.4")
+        val luaBasicsDiscord = MachineDocCatalog.formatLuaBasicsForDiscord()
         assertTrue(
-            overview.length <= MachineDocCatalog.DISCORD_MESSAGE_LIMIT,
-            "Overview must fit within Discord's 2000-char limit",
+            luaBasicsDiscord.length <= MachineDocCatalog.DISCORD_MESSAGE_LIMIT,
+            "Lua basics doc must fit within Discord's 2000-char limit",
         )
+        assertEquals(luaBasicsRaw, luaBasicsDiscord, "Lua basics doc should not be truncated at default Discord limit")
+
         for (doc in MachineDocCatalog.all) {
             val rawMarkdown = MachineDocCatalog.loadMarkdown(doc)
             assertTrue(rawMarkdown.isNotBlank(), "Bundled markdown for '${doc.id}' must not be blank")
-            assertTrue(rawMarkdown.contains("`${doc.id}`"), "Bundled markdown should include machine id '${doc.id}'")
+            assertTrue(rawMarkdown.contains("package `${doc.id}`"), "Package doc should declare 'package `${doc.id}`'")
+            assertTrue(rawMarkdown.contains("## Index"), "Package doc '${doc.id}' should include an Index section")
+            assertTrue(rawMarkdown.contains("## Functions"), "Package doc '${doc.id}' should include a Functions section")
 
             val formatted = MachineDocCatalog.formatForDiscord(doc)
             assertTrue(
                 formatted.length <= MachineDocCatalog.DISCORD_MESSAGE_LIMIT,
-                "Machine doc '${doc.id}' must fit within Discord's 2000-char limit",
+                "Package doc '${doc.id}' must fit within Discord's 2000-char limit",
             )
-            assertTrue(formatted.contains(doc.id), "Formatted doc should include machine id '${doc.id}'")
+            assertTrue(formatted.contains(doc.id), "Formatted doc should include package id '${doc.id}'")
         }
     }
 
     @Test
-    fun `rover doc exposes nav sub-module setTarget and setThrottle without yield or moveTo`() {
+    fun `rover package doc exposes nav sub-module setTarget and setThrottle without yield or moveTo`() {
         val rover = assertNotNull(MachineDocCatalog.findByIdOrAlias("rover"))
-        val formatted = MachineDocCatalog.formatForDiscord(rover)
+        val raw = MachineDocCatalog.loadMarkdown(rover)
 
-        assertTrue(formatted.contains("rover.nav"), "Rover doc must document the rover.nav module namespace")
-        assertTrue(formatted.contains("rover.nav.setTarget(x, y)"), "Rover doc must document rover.nav.setTarget(x, y)")
-        assertTrue(formatted.contains("rover.nav.setThrottle(throttle)"), "Rover doc must document rover.nav.setThrottle")
+        assertTrue(raw.contains("rover.nav"), "Rover doc must document the rover.nav module namespace")
+        assertTrue(raw.contains("rover.nav.setTarget(x, y)"), "Rover doc must document rover.nav.setTarget(x, y)")
+        assertTrue(raw.contains("rover.nav.setThrottle(throttle)"), "Rover doc must document rover.nav.setThrottle")
         assertTrue(
-            formatted.contains("不提供") && formatted.contains("`yield`") && formatted.contains("`moveTo`"),
+            raw.contains("不提供") && raw.contains("`yield`") && raw.contains("`moveTo`"),
             "Rover doc must explicitly note absence of yield/wait/step/moveTo",
         )
     }
 
     @Test
-    fun `lookup resolves case-insensitive ids and aliases and rejects unknown queries`() {
+    fun `lookup resolves case-insensitive package ids and legacy aliases and rejects unknown queries`() {
         assertEquals("rover", MachineDocCatalog.findByIdOrAlias("ROVER")?.id)
         assertEquals("rover", MachineDocCatalog.findByIdOrAlias("探測車")?.id)
-        assertEquals("solar-panel", MachineDocCatalog.findByIdOrAlias("solar")?.id)
-        assertEquals("exchange-shop", MachineDocCatalog.findByIdOrAlias("交易所")?.id)
-        assertNull(MachineDocCatalog.findByIdOrAlias("nonexistent-machine"))
+        assertEquals("solar", MachineDocCatalog.findByIdOrAlias("solar-panel")?.id)
+        assertEquals("grid", MachineDocCatalog.findByIdOrAlias("battery")?.id)
+        assertEquals("station", MachineDocCatalog.findByIdOrAlias("charging-station")?.id)
+        assertEquals("base", MachineDocCatalog.findByIdOrAlias("storage")?.id)
+        assertEquals("market", MachineDocCatalog.findByIdOrAlias("交易所")?.id)
+        assertNull(MachineDocCatalog.findByIdOrAlias("nonexistent-package"))
         assertNull(MachineDocCatalog.findByIdOrAlias("   "))
     }
 
