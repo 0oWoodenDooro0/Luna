@@ -69,7 +69,7 @@ An isolated, self-contained business module implementing the plugin lifecycle, e
 _Avoid_: Bot addon, extension script, sub-feature
 
 **Plugin Context**:
-The unified runtime boundary injected by Luna Host into each plugin during initialization, providing managed access to Kord, Ktor Routing, the database, and type-safe plugin configurations.
+The unified runtime boundary injected by Luna Host into each plugin during initialization, providing managed access to Kord, Ktor Routing, the shared database, a plugin-scoped coroutine lifecycle, an `Interaction Router`, a persistent data directory, and type-safe plugin configurations.
 _Avoid_: Global state, service locator, environment container
 
 **Shared Library**:
@@ -307,4 +307,29 @@ _Avoid_: Spam penalty, reply limit, chatter throttle, backoff timer
 **Direct Interaction**:
 An incoming Discord message in `Chatter Pipeline` explicitly addressed to Luna—either an `@Luna` mention or a ping-off Discord reply to a non-summary Luna message—that bypasses ambient channel cooldowns and `Participation Decision` while still routing `COOL` or `DISLIKED` users through `Selective Mention Disengagement`.
 _Avoid_: Bot ping, forced trigger, direct chat, mention-only trigger
+
+**Interaction Router**:
+The centralized Discord interaction dispatcher provided via `Plugin Context` that routes Slash Commands by root command name and Button, Select Menu, and Modal Submit interactions by custom-ID prefix to their owning `Luna Plugin`.
+_Avoid_: Event bus, command registry, Discord handler map
+
+**Factory Game**:
+Luna's programmable automation minigame where players write per-machine Lua firmware to operate a continuous-2D planetary homestead—exploring and mining ore veins, tracking sunlight for power, and trading through a server-wide weekly exchange.
+_Avoid_: Bot RPG, idle game, crafting plugin
+
+**Machine**:
+An individually addressable controllable hardware entity or base facility in `Factory Game` (such as a Rover, Solar Panel, Small Battery, Charging Station, Base Storage, or Exchange/Shop) governed by deterministic simulation rules and, when programmable, bound to its own `Machine Firmware`.
+_Avoid_: Unit, building, device, actor
+
+**Machine Module**:
+A named hardware sub-component installed on a programmable `Machine` that exposes a scoped Lua API namespace (for example, `rover.nav` for navigation target and throttle control rather than flat top-level rover methods).
+_Avoid_: Machine API, sub-object, hardware skill, flat command
+
+**Machine Firmware**:
+The standalone Lua script bound one-to-one to a single programmable `Machine`—starting blank until written by the player—that controls the machine through its `Machine Module` APIs without exposing manual coroutine `yield`, `wait`, or `step` primitives.
+_Avoid_: Bot script, macro, shared array script, behavior tree
+
+**Machine Documentation Catalog**:
+The single-source-of-truth registry of `Factory Game` machine specifications and Lua module APIs shared between repository Markdown documentation and Discord's `/factory docs` command.
+_Avoid_: Help text, command manual, wiki dump
+
 

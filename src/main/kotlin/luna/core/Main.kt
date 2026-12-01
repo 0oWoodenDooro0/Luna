@@ -141,7 +141,9 @@ class LunaHost(
         ownerErrorNotifier.bindKord(kordClient)
         registerReadyListener(kordClient)
 
-        // 3. Build DefaultPluginContext providing kord, routing, database, AI trace recorder, and EnvReader
+        // 3. Build DefaultPluginContext providing kord, routing, database, interaction router, data dir, and EnvReader
+        val interactionRouter = luna.plugin.InteractionRouter()
+        interactionRouter.attachTo(kordClient)
         val context =
             DefaultPluginContext(
                 kord = kordClient,
@@ -149,6 +151,10 @@ class LunaHost(
                 database = database,
                 aiTraceRecorder = aiTraceRecorder,
                 env = env,
+                interactionRouter = interactionRouter,
+                dataDir =
+                    java.nio.file.Path
+                        .of(".data"),
             )
         this.pluginContext = context
 
