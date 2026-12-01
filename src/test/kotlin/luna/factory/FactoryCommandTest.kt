@@ -144,6 +144,26 @@ class FactoryCommandTest {
                     ?.value
                     .orEmpty()
             assertTrue(docsMsg.contains("rover.nav"), "DM /factory docs package:rover should return rover package doc")
+            val docsButtons =
+                docsCaptured.modify
+                    ?.request
+                    ?.components
+                    ?.value
+                    ?.firstOrNull()
+                    ?.components
+                    ?.value
+                    .orEmpty()
+            assertEquals(3, docsButtons.size, "Multi-page rover doc should render prev/page/next buttons")
+            assertEquals("上一頁", docsButtons[0].label.value)
+            assertEquals("下一頁", docsButtons[2].label.value)
+
+            val defaultComponents =
+                docsDefaultCaptured.modify
+                    ?.request
+                    ?.components
+                    ?.value
+                    .orEmpty()
+            assertTrue(defaultComponents.isEmpty(), "Single-page Lua basics doc should not render pagination buttons")
         }
 
     @Test

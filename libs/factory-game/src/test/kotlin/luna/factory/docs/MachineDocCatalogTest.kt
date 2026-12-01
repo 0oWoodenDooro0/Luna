@@ -76,4 +76,43 @@ class MachineDocCatalogTest {
         assertEquals(80, truncated.length)
         assertTrue(truncated.endsWith("..."), "Truncated Discord payload must end with ellipsis")
     }
+
+    @Test
+    fun `paginateForDiscord splits rover doc cleanly across pages without losing example section`() {
+        val rover = assertNotNull(MachineDocCatalog.findByIdOrAlias("rover"))
+        val pages = MachineDocCatalog.paginateForDiscord(rover)
+
+        assertTrue(pages.size >= 2, "Rover doc (>2000 chars) should split into multiple pages")
+        pages.forEachIndexed { idx, page ->
+            assertTrue(page.isNotBlank(), "Page $idx must not be blank")
+            assertTrue(
+                page.length <= MachineDocCatalog.DISCORD_MESSAGE_LIMIT,
+                "Page $idx length ${page.length} must fit within Discord's 2000-char limit",
+            )
+        }
+        val combined = pages.joinToString("\n\n")
+        assertTrue(combined.contains("## Example"), "Paginated rover doc must preserve the Example section")
+        assertTrue(combined.contains("rover.drill.mine()"), "Paginated rover doc must preserve code inside Example")
+
+        val solar = assertNotNull(MachineDocCatalog.findByIdOrAlias("solar"))
+        assertEquals(1, MachineDocCatalog.paginateForDiscord(solar).size, "Short package doc should stay single-page")
+        assertEquals(1, MachineDocCatalog.paginateLuaBasicsForDiscord().size, "Lua basics doc should stay single-page")
+    }
+
+    @Test
+    fun `paginateMarkdown handles oversized blocks, oversized lines, blank input, and invalid maxLength`() {
+        val error =
+            runCatching { MachineDocCatalog.paginateMarkdown("hello", maxLength = 3) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException, "maxLength < 4 must throw IllegalArgumentException")
+
+        assertEquals(listOf(""), MachineDocCatalog.paginateMarkdown("   "))
+
+        val oversizedLine = "a".repeat(25)
+        val linePages = MachineDocCatalog.paginateMarkdown(oversizedLine, maxLength = 10)
+        assertEquals(listOf("aaaaaaaaaa", "aaaaaaaaaa", "aaaaa"), linePages)
+
+        val oversizedBlock = "line1\nline2\nline3\nline4"
+        val blockPages = MachineDocCatalog.paginateMarkdown(oversizedBlock, maxLength = 11)
+        assertEquals(listOf("line1\nline2", "line3\nline4"), blockPages)
+    }
 }

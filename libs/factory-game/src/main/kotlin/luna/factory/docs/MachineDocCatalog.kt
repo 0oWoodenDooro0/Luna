@@ -95,6 +95,8 @@ object MachineDocCatalog {
 
     fun formatLuaBasicsForDiscord(maxLength: Int = DISCORD_MESSAGE_LIMIT): String = truncate(loadLuaBasicsMarkdown(), maxLength)
 
+    fun paginateLuaBasicsForDiscord(maxLength: Int = DISCORD_MESSAGE_LIMIT): List<String> = paginateMarkdown(loadLuaBasicsMarkdown(), maxLength)
+
     fun loadMarkdown(doc: MachineDoc): String =
         loadBundledMarkdown(
             resourcePath = "$RESOURCE_DIR/${doc.id}.md",
@@ -108,6 +110,115 @@ object MachineDocCatalog {
     ): String {
         val markdown = loadMarkdown(doc)
         return truncate(markdown, maxLength)
+    }
+
+    fun paginateForDiscord(
+        doc: MachineDoc,
+        maxLength: Int = DISCORD_MESSAGE_LIMIT,
+    ): List<String> = paginateMarkdown(loadMarkdown(doc), maxLength)
+
+    fun paginateMarkdown(
+        markdown: String,
+        maxLength: Int = DISCORD_MESSAGE_LIMIT,
+    ): List<String> {
+        require(maxLength >= 4) { "maxLength must be at least 4" }
+        val trimmed = markdown.trim()
+        if (trimmed.length <= maxLength) return listOf(trimmed)
+
+        val blocks = splitMarkdownBlocks(trimmed)
+        val pages = mutableListOf<String>()
+        val current = StringBuilder()
+
+        fun flushCurrent() {
+            if (current.isNotEmpty()) {
+                pages += current.toString().trimEnd()
+                current.clear()
+            }
+        }
+
+        for (block in blocks) {
+            if (block.length > maxLength) {
+                flushCurrent()
+                pages += splitOversizedBlock(block, maxLength)
+                continue
+            }
+            val separatorLen = if (current.isEmpty()) 0 else 2
+            if (current.length + separatorLen + block.length > maxLength) {
+                flushCurrent()
+            }
+            if (current.isNotEmpty()) {
+                current.append("\n\n")
+            }
+            current.append(block)
+        }
+        flushCurrent()
+        return pages
+    }
+
+    private fun splitMarkdownBlocks(markdown: String): List<String> {
+        val blocks = mutableListOf<String>()
+        val current = StringBuilder()
+        var inFence = false
+
+        for (line in markdown.lines()) {
+            val isFenceToggle = line.trimStart().startsWith("```")
+            if (!inFence && line.isBlank()) {
+                if (current.isNotEmpty()) {
+                    blocks += current.toString().trimEnd()
+                    current.clear()
+                }
+                continue
+            }
+            if (current.isNotEmpty()) {
+                current.append('\n')
+            }
+            current.append(line)
+            if (isFenceToggle) {
+                inFence = !inFence
+            }
+        }
+        if (current.isNotEmpty()) {
+            blocks += current.toString().trimEnd()
+        }
+        return blocks
+    }
+
+    private fun splitOversizedBlock(
+        block: String,
+        maxLength: Int,
+    ): List<String> {
+        val chunks = mutableListOf<String>()
+        val current = StringBuilder()
+
+        fun flush() {
+            if (current.isNotEmpty()) {
+                chunks += current.toString().trimEnd()
+                current.clear()
+            }
+        }
+
+        for (line in block.lines()) {
+            if (line.length > maxLength) {
+                flush()
+                var offset = 0
+                while (offset < line.length) {
+                    val end = (offset + maxLength).coerceAtMost(line.length)
+                    chunks += line.substring(offset, end)
+                    offset = end
+                }
+                continue
+            }
+            val separatorLen = if (current.isEmpty()) 0 else 1
+            if (current.length + separatorLen + line.length > maxLength) {
+                flush()
+            }
+            if (current.isNotEmpty()) {
+                current.append('\n')
+            }
+            current.append(line)
+        }
+        flush()
+        return chunks
     }
 
     private fun loadBundledMarkdown(
