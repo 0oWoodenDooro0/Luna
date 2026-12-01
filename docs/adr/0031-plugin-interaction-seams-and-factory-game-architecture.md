@@ -13,13 +13,13 @@ Meanwhile, `Dockerfile` constrains the JVM to `-Xmx384m -XX:+UseSerialGC`, so th
 ## Decision
 1. **Backward-Compatible `PluginContext` Seams (`luna.plugin`)**:
    - Extend `PluginContext` with three default-backed capabilities so existing plugins remain source- and binary-compatible while new plugins adopt them immediately:
-     - `interactionRouter: InteractionRouter`: centralized registration for Slash Commands (by root command name) and `Button`, `SelectMenu`, and `ModalSubmit` interactions (by `customId` prefix), attached once by `LunaBot` to `Kord` with duplicate-route collision detection.
+     - `interactionRouter: InteractionRouter`: centralized registration for Slash Commands (by root command name) and `Button`, `SelectMenu`, and `ModalSubmit` interactions (by `customId` prefix), attached once by `LunaHost` to `Kord` with duplicate-route collision detection.
      - `pluginScope: CoroutineScope`: a `SupervisorJob`-backed scope owned per plugin by `PluginLoader` and automatically cancelled during `shutdownPlugins()`.
      - `dataDir: Path`: the resolved persistent data directory (defaulting to `./.data`, matching the existing `./.data:/app/.data` mount) so plugins can open isolated SQLite files cleanly.
    - Track migrating the six existing plugins onto these seams in a dedicated follow-up GitHub issue rather than bundling unrelated plugin rewrites here.
 
 2. **Isolated `:libs:factory-game` Module & Thin `FactoryGamePlugin`**:
-   - Place all `Factory Game` domain models, simulation rules, `Machine Documentation Catalog`, and independent SQLite persistence (`./.data/factory-game.db`) in a framework-independent Gradle subproject `:libs:factory-game` (zero Kord and zero Ktor dependencies), mirroring ADR 0030 (`:libs:ledger`).
+   - Place all `Factory Game` domain models, simulation rules, `Machine Documentation Catalog`, and independent SQLite persistence (`./.data/factory-game.db`, overridable via `FACTORY_GAME_DB_PATH`) in a framework-independent Gradle subproject `:libs:factory-game` (zero Kord and zero Ktor dependencies), mirroring ADR 0030 (`:libs:ledger`).
    - Register a thin `FactoryGamePlugin` (`name = "factory-game"`) in the root app using `ServiceLoader`, gated by `PLUGINS_FACTORY_GAME_ENABLED` (default `false` in `.env.example` while Phase 1 gameplay is staged).
    - Expose `/factory` as the top-level slash command namespace, starting with `/factory docs <machine>` backed directly by `:libs:factory-game`'s `Machine Documentation Catalog` so Discord output and `docs/factory-game/machines/*.md` share one source of truth.
 

@@ -43,9 +43,4 @@ class FactoryGamePlugin(
             context.dataDir.resolve(FactoryGameDatabase.DEFAULT_DB_FILENAME)
         }
     }
-
-    companion object {
-        const val PLUGIN_NAME: String = "factory-game"
-        const val ENV_DB_PATH: String = "FACTORY_GAME_DB_PATH"
-    }
 }

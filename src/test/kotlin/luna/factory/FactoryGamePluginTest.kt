@@ -87,8 +87,8 @@ class FactoryGamePluginTest {
 
         val roverDoc = command.resolveDocsResponse("rover")
         assertTrue(roverDoc.contains("rover.nav"), "Rover doc should include rover.nav namespace")
-        assertTrue(roverDoc.contains("setTarget(x, y)"), "Rover doc should include setTarget")
-        assertTrue(roverDoc.contains("setThrottle(0..1)"), "Rover doc should include setThrottle")
+        assertTrue(roverDoc.contains("rover.nav.setTarget(x, y)"), "Rover doc should include setTarget")
+        assertTrue(roverDoc.contains("rover.nav.setThrottle(throttle)"), "Rover doc should include setThrottle")
 
         val unknownDoc = command.resolveDocsResponse("warp-drive")
         assertTrue(unknownDoc.contains("找不到機器"), "Unknown machine query should return a clear error")

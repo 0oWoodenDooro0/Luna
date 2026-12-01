@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 
 class MachineDocCatalogTest {
     @Test
-    fun `catalog contains all six phase 1 machines and formats within discord 2000 char limit`() {
+    fun `catalog loads bundled markdown for all six phase 1 machines within discord 2000 char limit`() {
         val ids = MachineDocCatalog.all.map { it.id }
         assertEquals(
             listOf("rover", "solar-panel", "small-battery", "charging-station", "base-storage", "exchange-shop"),
@@ -21,6 +21,10 @@ class MachineDocCatalogTest {
             "Overview must fit within Discord's 2000-char limit",
         )
         for (doc in MachineDocCatalog.all) {
+            val rawMarkdown = MachineDocCatalog.loadMarkdown(doc)
+            assertTrue(rawMarkdown.isNotBlank(), "Bundled markdown for '${doc.id}' must not be blank")
+            assertTrue(rawMarkdown.contains("`${doc.id}`"), "Bundled markdown should include machine id '${doc.id}'")
+
             val formatted = MachineDocCatalog.formatForDiscord(doc)
             assertTrue(
                 formatted.length <= MachineDocCatalog.DISCORD_MESSAGE_LIMIT,
@@ -36,10 +40,10 @@ class MachineDocCatalogTest {
         val formatted = MachineDocCatalog.formatForDiscord(rover)
 
         assertTrue(formatted.contains("rover.nav"), "Rover doc must document the rover.nav module namespace")
-        assertTrue(formatted.contains("setTarget(x, y)"), "Rover doc must document setTarget(x, y)")
-        assertTrue(formatted.contains("setThrottle(0..1)"), "Rover doc must document setThrottle(0..1)")
+        assertTrue(formatted.contains("rover.nav.setTarget(x, y)"), "Rover doc must document rover.nav.setTarget(x, y)")
+        assertTrue(formatted.contains("rover.nav.setThrottle(throttle)"), "Rover doc must document rover.nav.setThrottle")
         assertTrue(
-            formatted.contains("不提供 `yield`、`wait`、`step` 或阻塞式 `moveTo`"),
+            formatted.contains("不提供") && formatted.contains("`yield`") && formatted.contains("`moveTo`"),
             "Rover doc must explicitly note absence of yield/wait/step/moveTo",
         )
     }

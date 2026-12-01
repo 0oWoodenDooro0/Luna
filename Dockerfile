@@ -31,6 +31,7 @@ RUN ./gradlew dependencies --no-daemon || true
 COPY src ./src
 COPY libs ./libs
 COPY mcp-server ./mcp-server
+COPY docs/factory-game ./docs/factory-game
 COPY .env.example ./.env.example
 
 # Build the fat jar and mcp-server distribution

@@ -21,3 +21,9 @@ kotlin {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.processResources {
+    from(rootProject.file("docs/factory-game/machines")) {
+        into("factory-game/machines")
+    }
+}
