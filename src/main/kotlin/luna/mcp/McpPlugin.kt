@@ -1,7 +1,6 @@
 package luna.mcp
 
 import luna.core.Command
-import luna.core.JsonLogger
 import luna.mcp.data.McpClientRepository
 import luna.mcp.data.McpWebhookRepository
 import luna.plugin.LunaPlugin
@@ -39,33 +38,6 @@ class McpPlugin(
         clientCommand = mcpCommand
         mcpCommand.register(context.kord)
 
-        context.interactionRouter.registerSlashCommand(mcpCommand.name) { interaction ->
-            try {
-                mcpCommand.handle(interaction)
-                JsonLogger.log(
-                    layer = "COMMAND",
-                    component = mcpCommand.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to interaction.user.id.toString(),
-                            "command" to mcpCommand.name,
-                        ),
-                )
-            } catch (e: Exception) {
-                JsonLogger.error(
-                    layer = "COMMAND",
-                    component = mcpCommand.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to interaction.user.id.toString(),
-                            "command" to mcpCommand.name,
-                        ),
-                    errorMessage = e.message,
-                )
-                throw e
-            }
-        }
+        context.interactionRouter.registerCommand(mcpCommand)
     }
 }

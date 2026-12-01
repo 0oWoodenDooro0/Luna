@@ -9,7 +9,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.toList
 import luna.chatter.ChatterConfig
 import luna.chatter.ChatterNoiseFilter
-import luna.core.JsonLogger
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.GeminiEmbeddingClient
 import luna.core.ai.GeminiInteractionClient
@@ -55,33 +54,7 @@ class ChatterMemoryService internal constructor(
             logger.warn("Could not register /memory command to Kord: {}", e.message)
         }
 
-        interactionRouter.registerSlashCommand(memoryCommand.name) { interaction ->
-            try {
-                memoryCommand.handle(interaction)
-                JsonLogger.log(
-                    layer = "COMMAND",
-                    component = memoryCommand.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to interaction.user.id.toString(),
-                            "command" to memoryCommand.name,
-                        ),
-                )
-            } catch (e: Exception) {
-                JsonLogger.error(
-                    layer = "COMMAND",
-                    component = memoryCommand.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to interaction.user.id.toString(),
-                            "command" to memoryCommand.name,
-                        ),
-                    errorMessage = e.message,
-                )
-            }
-        }
+        interactionRouter.registerCommand(memoryCommand)
 
         val activeDistiller = distiller
         if (!chatterEnabled || activeDistiller == null) return

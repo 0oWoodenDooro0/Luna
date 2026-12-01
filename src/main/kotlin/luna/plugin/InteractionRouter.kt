@@ -10,6 +10,8 @@ import dev.kord.core.event.interaction.ChatInputCommandInteractionCreateEvent
 import dev.kord.core.event.interaction.ModalSubmitInteractionCreateEvent
 import dev.kord.core.event.interaction.SelectMenuInteractionCreateEvent
 import dev.kord.core.on
+import kotlinx.coroutines.CancellationException
+import luna.core.Command
 import luna.core.JsonLogger
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
@@ -37,6 +39,47 @@ class InteractionRouter {
         require(normalized.isNotEmpty()) { "Slash command name must not be blank" }
         val existing = slashCommands.putIfAbsent(normalized, handler)
         require(existing == null) { "Duplicate slash command registration for '$normalized'" }
+    }
+
+    /**
+     * Registers a [Command] slash command route with standardized `COMMAND`-layer [JsonLogger]
+     * success/error telemetry and exception propagation.
+     */
+    fun registerCommand(
+        command: Command,
+        component: String = command.javaClass.simpleName.ifBlank { command.name },
+        includeOptions: Boolean = false,
+    ) {
+        registerSlashCommand(command.name) { interaction ->
+            val data =
+                buildMap<String, Any> {
+                    put("userId", interaction.user.id.toString())
+                    put("command", command.name)
+                    if (includeOptions) {
+                        put("options", interaction.command.options.mapValues { it.value.toString() })
+                    }
+                }
+            try {
+                command.handle(interaction)
+                JsonLogger.log(
+                    layer = "COMMAND",
+                    component = component,
+                    operation = "handle",
+                    data = data,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                JsonLogger.error(
+                    layer = "COMMAND",
+                    component = component,
+                    operation = "handle",
+                    data = data,
+                    errorMessage = e.message,
+                )
+                throw e
+            }
+        }
     }
 
     fun registerButtonPrefix(
@@ -148,6 +191,8 @@ class InteractionRouter {
     ) {
         try {
             block()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             JsonLogger.error(
                 layer = "PLUGIN",

@@ -4,8 +4,6 @@ import dev.kord.common.entity.Snowflake
 import dev.kord.core.behavior.interaction.response.respond
 import dev.kord.core.entity.interaction.SelectMenuInteraction
 import luna.core.Command
-import luna.core.JsonLogger
-import luna.plugin.InteractionRouter
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
 import luna.undercover.command.RevealCommand
@@ -27,50 +25,12 @@ class UndercoverPlugin(
         undercoverCommand.register(kord)
         revealCommand.register(kord)
 
-        registerSlashCommandRoute(context.interactionRouter, undercoverCommand)
-        registerSlashCommandRoute(context.interactionRouter, revealCommand)
+        context.interactionRouter.registerCommand(undercoverCommand, includeOptions = true)
+        context.interactionRouter.registerCommand(revealCommand, includeOptions = true)
 
         context.interactionRouter.registerSelectMenuPrefix(VOTE_COMPONENT_ID) { interaction ->
             if (interaction.componentId == VOTE_COMPONENT_ID) {
                 handleVoteInteraction(interaction)
-            }
-        }
-    }
-
-    private fun registerSlashCommandRoute(
-        router: InteractionRouter,
-        command: Command,
-    ) {
-        router.registerSlashCommand(command.name) { interaction ->
-            val userId = interaction.user.id.toString()
-            val options = interaction.command.options.mapValues { it.value.toString() }
-            try {
-                command.handle(interaction)
-                JsonLogger.log(
-                    layer = "COMMAND",
-                    component = command.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to userId,
-                            "command" to command.name,
-                            "options" to options,
-                        ),
-                )
-            } catch (e: Exception) {
-                JsonLogger.error(
-                    layer = "COMMAND",
-                    component = command.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to userId,
-                            "command" to command.name,
-                            "options" to options,
-                        ),
-                    errorMessage = e.message,
-                )
-                throw e
             }
         }
     }

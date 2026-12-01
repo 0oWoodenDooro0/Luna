@@ -11,7 +11,6 @@ import luna.curtly.adapter.curtlyRouting
 import luna.curtly.engine.CurtlyService
 import luna.curtly.engine.ExposedUrlStorage
 import luna.curtly.engine.UrlStorage
-import luna.plugin.InteractionRouter
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
 
@@ -63,8 +62,8 @@ class CurtlyPlugin(
             )
         }
 
-        registerSlashCommandRoute(context.interactionRouter, shortenCommand, "ShortenCommand")
-        registerSlashCommandRoute(context.interactionRouter, myUrlsCommand, "MyUrlsCommand")
+        context.interactionRouter.registerCommand(shortenCommand, component = "ShortenCommand", includeOptions = true)
+        context.interactionRouter.registerCommand(myUrlsCommand, component = "MyUrlsCommand", includeOptions = true)
 
         // 3. Mount Ktor routing (/s/{key} redirect, /api/shorten, dashboard, OAuth) via context.routing
         context.routing.curtlyRouting(
@@ -73,44 +72,5 @@ class CurtlyPlugin(
             baseUrl = baseUrl,
             redirectUri = redirectUri,
         )
-    }
-
-    private fun registerSlashCommandRoute(
-        router: InteractionRouter,
-        command: Command,
-        componentName: String,
-    ) {
-        router.registerSlashCommand(command.name) { interaction ->
-            val userId = interaction.user.id.toString()
-            val options = interaction.command.options.mapValues { it.value.toString() }
-            try {
-                command.handle(interaction)
-                JsonLogger.log(
-                    layer = "COMMAND",
-                    component = componentName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to userId,
-                            "command" to command.name,
-                            "options" to options,
-                        ),
-                )
-            } catch (e: Exception) {
-                JsonLogger.error(
-                    layer = "COMMAND",
-                    component = componentName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to userId,
-                            "command" to command.name,
-                            "options" to options,
-                        ),
-                    errorMessage = e.message,
-                )
-                throw e
-            }
-        }
     }
 }
