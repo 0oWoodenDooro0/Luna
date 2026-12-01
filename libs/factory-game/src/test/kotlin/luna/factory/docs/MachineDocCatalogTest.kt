@@ -98,4 +98,21 @@ class MachineDocCatalogTest {
         assertEquals(1, MachineDocCatalog.paginateForDiscord(solar).size, "Short package doc should stay single-page")
         assertEquals(1, MachineDocCatalog.paginateLuaBasicsForDiscord().size, "Lua basics doc should stay single-page")
     }
+
+    @Test
+    fun `paginateMarkdown handles oversized blocks, oversized lines, blank input, and invalid maxLength`() {
+        val error =
+            runCatching { MachineDocCatalog.paginateMarkdown("hello", maxLength = 3) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException, "maxLength < 4 must throw IllegalArgumentException")
+
+        assertEquals(listOf(""), MachineDocCatalog.paginateMarkdown("   "))
+
+        val oversizedLine = "a".repeat(25)
+        val linePages = MachineDocCatalog.paginateMarkdown(oversizedLine, maxLength = 10)
+        assertEquals(listOf("aaaaaaaaaa", "aaaaaaaaaa", "aaaaa"), linePages)
+
+        val oversizedBlock = "line1\nline2\nline3\nline4"
+        val blockPages = MachineDocCatalog.paginateMarkdown(oversizedBlock, maxLength = 11)
+        assertEquals(listOf("line1\nline2", "line3\nline4"), blockPages)
+    }
 }

@@ -206,6 +206,26 @@ class FactoryInteractionHandlerTest {
                     ?.value
                     .orEmpty()
             assertTrue(page1Content.contains("# package `rover`"), "Page 1 of rover doc should show package header")
+
+            val (_, deferred, invalidCaptured) = setupMockRest()
+            val badBtn =
+                mockk<ButtonInteraction>(relaxed = true) {
+                    every { this@mockk.kord } returns kord
+                    every { user } returns mockUser
+                    every { componentId } returns "${FactoryInteractionHandler.BTN_DOCS_PREFIX}next:unknown:notanumber"
+                    every { data.guildId.value } returns null
+                    coEvery { deferEphemeralResponse() } returns deferred
+                }
+            assertTrue(router.dispatchButton(badBtn), "Malformed docs button should still route to handler")
+            assertTrue(
+                invalidCaptured.modify
+                    ?.request
+                    ?.content
+                    ?.value
+                    .orEmpty()
+                    .contains("無效的文件分頁操作"),
+                "Malformed docs pagination button should report invalid operation error",
+            )
         }
 
     @Test

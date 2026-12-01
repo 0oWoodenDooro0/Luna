@@ -78,7 +78,7 @@ class FactoryCommand(
             val doc = MachineDocCatalog.findByIdOrAlias(query)
             if (doc == null) {
                 response.respond {
-                    content = resolveDocsResponse(query)
+                    content = unknownPackageMessage(query)
                 }
                 return
             }
@@ -249,12 +249,13 @@ class FactoryCommand(
         if (query.isEmpty()) {
             return MachineDocCatalog.formatLuaBasicsForDiscord()
         }
-        val doc = MachineDocCatalog.findByIdOrAlias(query)
-        if (doc == null) {
-            val validIds = MachineDocCatalog.all.joinToString("、") { "`${it.id}`" }
-            return "找不到套件「$query」。可查詢的套件：$validIds。"
-        }
+        val doc = MachineDocCatalog.findByIdOrAlias(query) ?: return unknownPackageMessage(query)
         return MachineDocCatalog.formatForDiscord(doc)
+    }
+
+    private fun unknownPackageMessage(query: String): String {
+        val validIds = MachineDocCatalog.all.joinToString("、") { "`${it.id}`" }
+        return "找不到套件「$query」。可查詢的套件：$validIds。"
     }
 
     companion object {
