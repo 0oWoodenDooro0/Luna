@@ -44,6 +44,11 @@ class FactoryGameRepositoryTest {
                         activeAction = TimedActionState(TimedActionType.MINE, remainingTicks = 2, targetVeinId = "vein-1"),
                         firmware = "while true do rover.nav.setThrottle(0.5) end",
                     ),
+                station =
+                    base.station.copy(
+                        activeAction = TimedActionState(TimedActionType.CHARGE, remainingTicks = 1),
+                        firmware = "while true do station.charger.charge() end",
+                    ),
                 solarPanels =
                     listOf(
                         SolarPanelState("solar-panel-1", angleDegrees = 45.0, firmware = "-- p1"),
@@ -88,5 +93,57 @@ class FactoryGameRepositoryTest {
         val all = repo.loadAll()
         assertEquals(2, all.size)
         assertEquals(setOf(h1.id, h2.id), all.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `backfills blank station firmware when loading legacy homestead table without station columns`(
+        @TempDir tempDir: Path,
+    ) {
+        val dbPath = tempDir.resolve("factory-legacy.db")
+        val db = FactoryGameDatabase.open(dbPath)
+        org.jetbrains.exposed.v1.jdbc.transactions.transaction(db) {
+            exec(
+                """
+                CREATE TABLE factory_homesteads (
+                    guild_id VARCHAR(64) NOT NULL,
+                    user_id VARCHAR(64) NOT NULL,
+                    game_minutes DOUBLE NOT NULL,
+                    last_rescan_game_minutes DOUBLE NOT NULL,
+                    credits BIGINT NOT NULL,
+                    battery_count INTEGER NOT NULL,
+                    base_battery_wh DOUBLE NOT NULL,
+                    next_vein_seq INTEGER NOT NULL,
+                    rover_x DOUBLE NOT NULL,
+                    rover_y DOUBLE NOT NULL,
+                    rover_target_x DOUBLE NULL,
+                    rover_target_y DOUBLE NULL,
+                    rover_throttle DOUBLE NOT NULL,
+                    rover_battery_wh DOUBLE NOT NULL,
+                    rover_status VARCHAR(16) NOT NULL,
+                    rover_cargo_item VARCHAR(16) NULL,
+                    rover_cargo_count INTEGER NOT NULL,
+                    rover_action_type VARCHAR(16) NULL,
+                    rover_action_ticks INTEGER NULL,
+                    rover_action_vein_id VARCHAR(64) NULL,
+                    rover_firmware TEXT NOT NULL,
+                    PRIMARY KEY (guild_id, user_id)
+                )
+                """.trimIndent(),
+            )
+            exec(
+                """
+                INSERT INTO factory_homesteads VALUES (
+                    'g-legacy', 'u-legacy', 10.0, 0.0, 50, 1, 40.0, 1,
+                    0.0, 0.0, NULL, NULL, 0.0, 50.0, 'running', NULL, 0, NULL, NULL, NULL, ''
+                )
+                """.trimIndent(),
+            )
+        }
+
+        val repo = FactoryGameRepository(db)
+        val loaded = repo.load(HomesteadId("g-legacy", "u-legacy"))
+        assertNotNull(loaded, "Legacy homestead should load successfully")
+        assertEquals("", loaded.station.firmware)
+        assertNull(loaded.station.activeAction)
     }
 }

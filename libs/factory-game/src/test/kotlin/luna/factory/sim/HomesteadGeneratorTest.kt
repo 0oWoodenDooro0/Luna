@@ -37,6 +37,10 @@ class HomesteadGeneratorTest {
         assertEquals(FactoryConstants.SOLAR_DEFAULT_ANGLE_DEG, panel.angleDegrees)
         assertEquals("", panel.firmware)
 
+        // Programmable station with blank firmware
+        assertEquals("", homestead.station.firmware)
+        assertNull(homestead.station.activeAction)
+
         // 1 Small battery (50 / 80 Wh)
         assertEquals(1, homestead.grid.batteryCount)
         assertEquals(FactoryConstants.SMALL_BATTERY_INITIAL_WH, homestead.grid.batteryWh)

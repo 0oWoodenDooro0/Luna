@@ -11,6 +11,7 @@ import luna.factory.domain.OreVein
 import luna.factory.domain.RoverState
 import luna.factory.domain.RoverStatus
 import luna.factory.domain.SolarPanelState
+import luna.factory.domain.StationState
 import luna.factory.domain.StorageSlot
 import luna.factory.domain.TimedActionState
 import luna.factory.domain.TimedActionType
@@ -39,6 +40,7 @@ class FactoryGameRepository(
                 FactoryVeinsTable,
                 FactoryStorageSlotsTable,
             )
+            ensureStationColumnsInTx()
         }
     }
 
@@ -116,6 +118,12 @@ class FactoryGameRepository(
             row[roverActionTicks] = state.rover.activeAction?.remainingTicks
             row[roverActionVeinId] = state.rover.activeAction?.targetVeinId
             row[roverFirmware] = state.rover.firmware
+            row[stationActionType] =
+                state.station.activeAction
+                    ?.type
+                    ?.id
+            row[stationActionTicks] = state.station.activeAction?.remainingTicks
+            row[stationFirmware] = state.station.firmware
         }
 
         FactorySolarPanelsTable.deleteWhere {
@@ -255,12 +263,30 @@ class FactoryGameRepository(
                 firmware = row[FactoryHomesteadsTable.roverFirmware],
             )
 
+        val stationActionType = row[FactoryHomesteadsTable.stationActionType]?.let { TimedActionType.fromId(it) }
+        val stationActionTicks = row[FactoryHomesteadsTable.stationActionTicks]
+        val stationActiveAction =
+            if (stationActionType != null && stationActionTicks != null) {
+                TimedActionState(
+                    type = stationActionType,
+                    remainingTicks = stationActionTicks,
+                )
+            } else {
+                null
+            }
+        val station =
+            StationState(
+                activeAction = stationActiveAction,
+                firmware = row[FactoryHomesteadsTable.stationFirmware],
+            )
+
         return HomesteadState(
             id = HomesteadId(row[FactoryHomesteadsTable.guildId], row[FactoryHomesteadsTable.userId]),
             gameMinutes = row[FactoryHomesteadsTable.gameMinutes],
             lastRescanGameMinutes = row[FactoryHomesteadsTable.lastRescanGameMinutes],
             credits = row[FactoryHomesteadsTable.credits],
             rover = rover,
+            station = station,
             solarPanels = panels,
             grid =
                 BaseGridState(
@@ -271,5 +297,27 @@ class FactoryGameRepository(
             veins = veins,
             nextVeinSeq = row[FactoryHomesteadsTable.nextVeinSeq],
         )
+    }
+
+    private fun ensureStationColumnsInTx() {
+        val existingColumns = mutableSetOf<String>()
+        org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager.current().exec("PRAGMA table_info(factory_homesteads)") { rs ->
+            while (rs.next()) {
+                existingColumns.add(rs.getString("name").lowercase())
+            }
+        }
+        val missingAlterStatements =
+            listOf(
+                "station_action_type" to "ALTER TABLE factory_homesteads ADD COLUMN station_action_type VARCHAR(16) NULL",
+                "station_action_ticks" to "ALTER TABLE factory_homesteads ADD COLUMN station_action_ticks INTEGER NULL",
+                "station_firmware" to "ALTER TABLE factory_homesteads ADD COLUMN station_firmware TEXT NOT NULL DEFAULT ''",
+            )
+        for ((columnName, sql) in missingAlterStatements) {
+            if (columnName !in existingColumns) {
+                org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
+                    .current()
+                    .exec(sql)
+            }
+        }
     }
 }

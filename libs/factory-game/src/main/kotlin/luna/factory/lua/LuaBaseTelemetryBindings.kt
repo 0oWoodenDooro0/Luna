@@ -4,7 +4,6 @@ import luna.factory.domain.FactoryConstants
 import luna.factory.domain.OreType
 import luna.factory.domain.Vec2
 import luna.factory.sim.EconomyProcessor
-import luna.factory.sim.RoverActionProcessor
 import luna.factory.sim.SimulationEngine
 import luna.factory.sim.WeeklyExchangeSchedule
 import party.iroiro.luajava.JFunction
@@ -18,7 +17,9 @@ internal object LuaBaseTelemetryBindings {
         ctxProvider: () -> MachineExecutionContext,
     ) {
         registerGrid(lua, ctxProvider)
-        registerStation(lua, kind, ctxProvider)
+        if (kind != MachineKind.STATION) {
+            registerStation(lua, ctxProvider)
+        }
         registerBaseStorage(lua, ctxProvider)
         registerMarket(lua, ctxProvider)
     }
@@ -75,10 +76,9 @@ internal object LuaBaseTelemetryBindings {
 
     private fun registerStation(
         lua: Lua,
-        kind: MachineKind,
         ctxProvider: () -> MachineExecutionContext,
     ) {
-        lua.createTable(0, 2) // station
+        lua.createTable(0, 1) // station
 
         lua.createTable(0, 2) // station.charger
         LuaStackHelpers.registerFunction(
@@ -104,41 +104,6 @@ internal object LuaBaseTelemetryBindings {
             },
         )
         lua.setField(-2, "charger")
-
-        lua.createTable(0, 2) // station.rescue
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "canDispatch",
-            JFunction { l ->
-                l.push(RoverActionProcessor.canDispatchRescue(ctxProvider().state))
-                1
-            },
-        )
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "dispatch",
-            JFunction { l ->
-                if (kind == MachineKind.ROVER) {
-                    LuaStackHelpers.pushActionError(l, "Rescue drone must be dispatched from base")
-                    return@JFunction 1
-                }
-                val ctx = ctxProvider()
-                ctx.recordHardwareCall()
-                val outcome = RoverActionProcessor.dispatchRescue(ctx.state)
-                if (outcome.ok) {
-                    ctx.state = outcome.state
-                    l.createTable(0, 1)
-                    l.push(true)
-                    l.setField(-2, "ok")
-                } else {
-                    LuaStackHelpers.pushActionError(l, outcome.error ?: "Rescue dispatch failed")
-                }
-                1
-            },
-        )
-        lua.setField(-2, "rescue")
         lua.setGlobal("station")
     }
 

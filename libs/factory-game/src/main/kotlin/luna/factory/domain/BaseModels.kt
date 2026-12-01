@@ -7,6 +7,12 @@ data class SolarPanelState(
     val firmware: String = "",
 )
 
+/** State of the singleton programmable Charging & Rescue Station (`station`). */
+data class StationState(
+    val activeAction: TimedActionState? = null,
+    val firmware: String = "",
+)
+
 /** State of a finite mineral vein on the homestead 2D map. */
 data class OreVein(
     val id: String,

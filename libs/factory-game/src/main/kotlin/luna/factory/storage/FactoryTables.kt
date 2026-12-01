@@ -24,6 +24,9 @@ internal object FactoryHomesteadsTable : Table("factory_homesteads") {
     val roverActionTicks = integer("rover_action_ticks").nullable()
     val roverActionVeinId = varchar("rover_action_vein_id", 64).nullable()
     val roverFirmware = text("rover_firmware")
+    val stationActionType = varchar("station_action_type", 16).nullable()
+    val stationActionTicks = integer("station_action_ticks").nullable()
+    val stationFirmware = text("station_firmware").default("")
 
     override val primaryKey = PrimaryKey(guildId, userId)
 }

@@ -125,7 +125,7 @@ class MachineLuaRuntimeTest {
             """
             local m = rover.drill.mine()
             local u = rover.cargo.unload()
-            if (not m.ok) and (not u.ok) and m.error ~= nil and u.error ~= nil then
+            if m.status == "no_vein" and u.status == "out_of_range" and m.ok == nil and m.error == nil then
                 rover.nav.setTarget(10, 20)
             end
             """.trimIndent()
@@ -158,11 +158,11 @@ class MachineLuaRuntimeTest {
         val script =
             """
             local s = rover.scanner.scan()
-            if s.ok and #s.revealed == 1 then
+            if s.status == "ok" and s.ok == nil and #s.revealed == 1 then
                 local m = rover.drill.mine()
-                if m.ok and m.mined == 4 and m.item == "iron" then
+                if m.status == "ok" and m.mined == 4 and m.item == "iron" then
                     local u = rover.cargo.unload()
-                    if u.ok and u.unloaded == 4 then
+                    if u.status == "ok" and u.unloaded == 4 then
                         rover.nav.setTarget(42, 42)
                     end
                 end
@@ -218,7 +218,7 @@ class MachineLuaRuntimeTest {
     }
 
     @Test
-    fun `exposes read-only base telemetry, station rescue, market, and solar modules`() {
+    fun `exposes read-only base telemetry, market, and solar modules`() {
         val state =
             testState(
                 rover = RoverState(position = Vec2(40.0, 0.0), batteryWh = 0.0, status = RoverStatus.STRANDED, cargo = CargoSlot(OreType.IRON, 2)),
@@ -246,9 +246,8 @@ class MachineLuaRuntimeTest {
             local catalog = market.shop.getCatalog()
             assert(#catalog == 2)
             assert(station.charger.isRoverInRange() == false)
-            assert(station.rescue.canDispatch() == true)
-            local res = station.rescue.dispatch()
-            assert(res.ok == true)
+            assert(station.charger.charge == nil)
+            assert(station.rescue == nil)
             assert(solar.sensor.isDay() == true)
             local sun = solar.sensor.getSunAngle()
             solar.panel.setAngle(sun)
@@ -264,9 +263,56 @@ class MachineLuaRuntimeTest {
         ).use { runtime ->
             runtime.step(ctx)
             assertNull(runtime.lastError, "Telemetry script failed: ${runtime.lastError}")
-            assertEquals(RoverStatus.CHARGING, ctx.state.rover.status)
+        }
+    }
+
+    @Test
+    fun `station runtime executes charger charge across 1 tick and rescue dispatch without canDispatch`() {
+        val state =
+            testState(
+                rover = RoverState(position = Vec2(40.0, 0.0), batteryWh = 0.0, status = RoverStatus.STRANDED),
+                grid = BaseGridState(batteryCount = 2, batteryWh = 60.0),
+            )
+        val ctx = MachineExecutionContext(state, fixedNow)
+        val script =
+            """
+            assert(station.rescue.canDispatch == nil)
+            local rescueRes = station.rescue.dispatch()
+            assert(rescueRes.status == "ok" and rescueRes.ok == nil)
+            local notStrandedRes = station.rescue.dispatch()
+            assert(notStrandedRes.status == "rover_not_stranded")
+            local chargeRes = station.charger.charge()
+            assert(chargeRes.status == "ok" and chargeRes.transferred > 0)
+            """.trimIndent()
+
+        MachineLuaRuntime(
+            machineId = FactoryConstants.STATION_MACHINE_ID,
+            kind = MachineKind.STATION,
+            firmware = script,
+        ).use { runtime ->
+            // Tick 1: rescues rover, starts 1-tick charge(), yields
+            runtime.step(ctx)
+            assertNull(runtime.lastError, "Station script failed on tick 1: ${runtime.lastError}")
+            assertEquals(MachineExecutionState.WAITING_ACTION, runtime.status)
+            assertEquals(RoverStatus.RUNNING, ctx.state.rover.status)
             assertEquals(Vec2.ORIGIN, ctx.state.rover.position)
-            assertEquals(40.0, ctx.state.grid.batteryWh, 1e-9)
+            assertNotNull(ctx.state.station.activeAction)
+
+            val tick1 = SimulationEngine.stepTick(ctx.state)
+            ctx.state = tick1.state
+            assertTrue(
+                tick1.completedStationAction is TimedActionResult.ChargeCompleted,
+                "Station charge should complete after 1 tick",
+            )
+
+            // Tick 2: resumes with ChargeCompleted and finishes script cleanly
+            runtime.step(ctx, tick1.completedStationAction)
+            assertNull(runtime.lastError, "Station script failed on tick 2: ${runtime.lastError}")
+            assertEquals(MachineExecutionState.IDLE, runtime.status)
+            assertTrue(
+                ctx.state.rover.batteryWh > FactoryConstants.RESCUE_INJECT_WH,
+                "Rover battery should increase after station.charger.charge()",
+            )
         }
     }
 
@@ -282,11 +328,6 @@ class MachineLuaRuntimeTest {
             """
             while true do
                 rover.nav.setTarget(10, 20)
-                local can = station.rescue.canDispatch()
-                local res = station.rescue.dispatch()
-                if res.ok then
-                    rover.nav.setTarget(99, 99)
-                end
             end
             """.trimIndent()
 
@@ -303,7 +344,7 @@ class MachineLuaRuntimeTest {
             assertEquals(0, strandedCtx.hardwareCallCount)
         }
 
-        // Even while RUNNING, a ROVER script calling station.rescue.dispatch() is rejected
+        // Even while RUNNING, a ROVER script cannot access station.rescue or station.charger.charge
         val runningState =
             testState(
                 rover = RoverState(position = Vec2(40.0, 0.0), batteryWh = 20.0, status = RoverStatus.RUNNING),
@@ -312,10 +353,8 @@ class MachineLuaRuntimeTest {
         val runningCtx = MachineExecutionContext(runningState, fixedNow)
         val selfRescueScript =
             """
-            assert(station.rescue.canDispatch() == false)
-            local res = station.rescue.dispatch()
-            assert(res.ok == false)
-            assert(type(res.error) == "string")
+            assert(station.rescue == nil)
+            assert(station.charger.charge == nil)
             rover.nav.setTarget(12, 34)
             """.trimIndent()
 

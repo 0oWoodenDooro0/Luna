@@ -45,7 +45,7 @@ class TimedActionsAndRescueTest {
         assertEquals(Vec2(10.0, 0.0), state.rover.position)
         assertNull(state.rover.activeAction)
         val result = tick.completedAction as TimedActionResult.ScanCompleted
-        assertTrue(result.ok, "Scan should complete successfully")
+        assertEquals("ok", result.status)
         assertEquals(1, result.revealed.size)
         assertEquals("v-near", result.revealed.first().id)
         assertTrue(state.veins.first { it.id == "v-near" }.scanned, "Near vein should be marked scanned")
@@ -58,9 +58,10 @@ class TimedActionsAndRescueTest {
         val unscannedVein = OreVein("v1", Vec2(12.0, 0.0), OreType.IRON, 10, 30, scanned = false)
         var state = base.copy(veins = listOf(unscannedVein), rover = base.rover.copy(position = Vec2(10.0, 0.0)))
 
-        // Unscanned vein -> reject with 0 energy spent
+        // Unscanned vein -> reject with 0 energy spent and status = "vein_unscanned"
         val failUnscanned = RoverActionProcessor.startMine(state)
         assertFalse(failUnscanned.ok, "Mining unscanned vein must be rejected")
+        assertEquals("vein_unscanned", failUnscanned.status)
         assertEquals(50.0, failUnscanned.state.rover.batteryWh, 1e-6)
         assertNull(failUnscanned.state.rover.activeAction)
 
@@ -79,7 +80,7 @@ class TimedActionsAndRescueTest {
         // Tick 2: completes with 4 iron
         val tick2 = SimulationEngine.stepTick(tick1.state)
         val mineRes = tick2.completedAction as TimedActionResult.MineCompleted
-        assertTrue(mineRes.ok, "Mine should complete on tick 2")
+        assertEquals("ok", mineRes.status)
         assertEquals(OreType.IRON, mineRes.item)
         assertEquals(4, mineRes.mined)
         assertEquals(4, tick2.state.rover.cargo.count)
@@ -95,6 +96,7 @@ class TimedActionsAndRescueTest {
         val mismatchState = tick2.state.copy(veins = listOf(copperVein))
         val failMismatch = RoverActionProcessor.startMine(mismatchState)
         assertFalse(failMismatch.ok, "Mining different ore than cargo must be rejected")
+        assertEquals("cargo_mismatch", failMismatch.status)
         assertEquals(45.0, failMismatch.state.rover.batteryWh, 1e-6)
     }
 
@@ -111,6 +113,7 @@ class TimedActionsAndRescueTest {
 
         val rejected = RoverActionProcessor.startUnload(fullState)
         assertFalse(rejected.ok, "Unload into full storage must reject")
+        assertEquals("storage_full", rejected.status)
         assertEquals(6, rejected.state.rover.cargo.count)
 
         // With empty storage, unload completes in 1 tick
@@ -119,7 +122,7 @@ class TimedActionsAndRescueTest {
         assertTrue(started.ok, "Unload into empty storage within 5m should start")
         val tick = SimulationEngine.stepTick(started.state)
         val unloadRes = tick.completedAction as TimedActionResult.UnloadCompleted
-        assertTrue(unloadRes.ok, "Unload should succeed")
+        assertEquals("ok", unloadRes.status)
         assertEquals(6, unloadRes.unloaded)
         assertTrue(tick.state.rover.cargo.isEmpty, "Rover cargo should be empty after full unload")
         assertEquals(6, tick.state.storage.countOf(OreType.IRON))
@@ -131,6 +134,7 @@ class TimedActionsAndRescueTest {
         // Not stranded -> reject
         val notStranded = RoverActionProcessor.dispatchRescue(base)
         assertFalse(notStranded.ok, "Rescue must reject when rover is not stranded")
+        assertEquals("rover_not_stranded", notStranded.status)
 
         // Stranded but base battery < 20 Wh -> reject
         val strandedLowGrid =
@@ -146,15 +150,16 @@ class TimedActionsAndRescueTest {
             )
         val lowGridRes = RoverActionProcessor.dispatchRescue(strandedLowGrid)
         assertFalse(lowGridRes.ok, "Rescue must reject when base battery < 20 Wh")
+        assertEquals("low_grid_battery", lowGridRes.status)
 
         // Stranded and base battery >= 20 Wh -> rescue succeeds
         val strandedOk = strandedLowGrid.copy(grid = base.grid.copy(batteryWh = 40.0))
         val rescued = RoverActionProcessor.dispatchRescue(strandedOk)
-        assertTrue(rescued.ok, "Rescue should succeed when stranded and grid >= 20 Wh")
+        assertEquals("ok", rescued.status)
         assertEquals(20.0, rescued.state.grid.batteryWh, 1e-6)
         assertEquals(Vec2.ORIGIN, rescued.state.rover.position)
         assertEquals(10.0, rescued.state.rover.batteryWh, 1e-6)
-        assertEquals(RoverStatus.CHARGING, rescued.state.rover.status)
+        assertEquals(RoverStatus.RUNNING, rescued.state.rover.status)
         assertEquals(OreType.QUARTZ, rescued.state.rover.cargo.item)
         assertEquals(5, rescued.state.rover.cargo.count)
     }
@@ -187,7 +192,7 @@ class TimedActionsAndRescueTest {
 
         val rescued = RoverActionProcessor.dispatchRescue(tick.state)
         assertTrue(rescued.ok, "Stranded rover after scan should be rescuable")
-        assertEquals(RoverStatus.CHARGING, rescued.state.rover.status)
+        assertEquals(RoverStatus.RUNNING, rescued.state.rover.status)
         assertEquals(Vec2.ORIGIN, rescued.state.rover.position)
     }
 
@@ -226,7 +231,46 @@ class TimedActionsAndRescueTest {
 
         val rescued = RoverActionProcessor.dispatchRescue(tick2.state)
         assertTrue(rescued.ok, "Stranded rover after mine should be rescuable")
-        assertEquals(RoverStatus.CHARGING, rescued.state.rover.status)
+        assertEquals(RoverStatus.RUNNING, rescued.state.rover.status)
         assertEquals(4, rescued.state.rover.cargo.count)
+    }
+
+    @Test
+    fun `station charge transfers energy over 1 tick and enforces boundary status codes`() {
+        val base = HomesteadGenerator.create(HomesteadId("g1", "u1"), seed = 1L)
+
+        // Rover full -> rover_full
+        val fullRes = RoverActionProcessor.startCharge(base)
+        assertEquals("rover_full", fullRes.status)
+
+        // Rover out of range -> no_rover_in_range
+        val farState = base.copy(rover = base.rover.copy(position = Vec2(10.0, 0.0), batteryWh = 20.0))
+        assertEquals("no_rover_in_range", RoverActionProcessor.startCharge(farState).status)
+
+        // Rover stranded -> rover_stranded
+        val strandedState = base.copy(rover = base.rover.copy(batteryWh = 0.0, status = RoverStatus.STRANDED))
+        assertEquals("rover_stranded", RoverActionProcessor.startCharge(strandedState).status)
+
+        // Low grid battery -> low_grid_battery
+        val lowGridState =
+            base.copy(
+                rover = base.rover.copy(batteryWh = 20.0),
+                grid = base.grid.copy(batteryWh = 0.0),
+            )
+        assertEquals("low_grid_battery", RoverActionProcessor.startCharge(lowGridState).status)
+
+        // Valid charge -> 1 tick transfers 10 Wh/min * 5/60 min = 0.8333 Wh
+        val validState = base.copy(rover = base.rover.copy(position = Vec2(2.0, 0.0), batteryWh = 20.0))
+        val started = RoverActionProcessor.startCharge(validState)
+        assertEquals("ok", started.status)
+        assertEquals("busy", RoverActionProcessor.startCharge(started.state).status)
+
+        val tick = SimulationEngine.stepTick(started.state)
+        val chargeRes = tick.completedStationAction as TimedActionResult.ChargeCompleted
+        assertEquals("ok", chargeRes.status)
+        val expectedTransfer = FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN * FactoryConstants.TICK_MINUTES
+        assertEquals(expectedTransfer, chargeRes.transferred, 1e-6)
+        assertEquals(20.0 + expectedTransfer, tick.state.rover.batteryWh, 1e-6)
+        assertNull(tick.state.station.activeAction)
     }
 }
