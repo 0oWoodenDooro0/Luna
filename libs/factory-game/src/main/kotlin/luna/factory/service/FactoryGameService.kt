@@ -273,7 +273,6 @@ class FactoryGameService(
             val outcome = RoverActionProcessor.dispatchRescue(active.state)
             if (outcome.ok) {
                 active.state = outcome.state
-                active.pendingRoverAction = null
                 active.dirty = false
                 repository.save(active.state)
             }
@@ -372,7 +371,9 @@ class FactoryGameService(
         // 3. Advance continuous 5-second physics & action timers
         val tickResult = SimulationEngine.stepTick(ctx.state)
         active.state = tickResult.state
-        active.pendingRoverAction = tickResult.completedAction
+        if (tickResult.completedAction != null) {
+            active.pendingRoverAction = tickResult.completedAction
+        }
         active.dirty = true
     }
 

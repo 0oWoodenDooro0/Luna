@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.OreType
+import luna.factory.domain.RoverStatus
 import luna.factory.domain.ShopSku
 import luna.factory.lua.MachineExecutionState
 import luna.factory.sim.WeeklyExchangeSchedule
@@ -150,4 +151,53 @@ class FactoryGameServiceTest {
                 assertTrue(afterLoop.gameMinutes > 0.0, "Background loop should advance simulation ticks")
             }
         }
+
+    @Test
+    fun `rescued rover resumes Lua execution after stranding on scan`() {
+        val repo = openRepo("svc_rescue_resume_test")
+        FactoryGameService(repo, Clock.fixed(baseTime, ZoneOffset.UTC)).use { seed ->
+            val created = seed.startHomestead("g1", "u1")
+            val vein = created.state.veins.first()
+            repo.save(
+                created.state.copy(
+                    rover =
+                        created.state.rover.copy(
+                            position = vein.position,
+                            batteryWh = FactoryConstants.ROVER_SCAN_COST_WH,
+                            firmware =
+                                """
+                                while true do
+                                  local res = rover.scanner.scan()
+                                  if res.ok then
+                                    rover.nav.setTarget(12, 34)
+                                  end
+                                end
+                                """.trimIndent(),
+                        ),
+                ),
+            )
+        }
+
+        FactoryGameService(repo, Clock.fixed(baseTime, ZoneOffset.UTC)).use { service ->
+            // Tick 1: rover calls scan() (deducts 4 Wh -> 0 Wh), scan completes at end of tick -> STRANDED
+            service.stepAllTicks(baseTime.plusSeconds(5))
+            val stranded = service.getHomestead("g1", "u1")!!
+            assertEquals(RoverStatus.STRANDED, stranded.rover.status)
+            assertNull(stranded.rover.target)
+
+            // Tick 2: extra STRANDED tick must preserve undelivered scan result
+            service.stepAllTicks(baseTime.plusSeconds(10))
+            assertEquals(RoverStatus.STRANDED, service.getHomestead("g1", "u1")!!.rover.status)
+
+            // Rescue rover back to base; next tick should deliver scan result and resume Lua
+            val rescue = service.dispatchRescue("g1", "u1")
+            assertTrue(rescue.ok, "Rescue should succeed when rover is stranded and base has >= 20 Wh")
+
+            service.stepAllTicks(baseTime.plusSeconds(15))
+            val resumed = service.getHomestead("g1", "u1")!!
+            assertNotNull(resumed.rover.target)
+            assertEquals(12.0, resumed.rover.target!!.x, 1e-6)
+            assertEquals(34.0, resumed.rover.target!!.y, 1e-6)
+        }
+    }
 }
