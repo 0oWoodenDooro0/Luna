@@ -1,0 +1,220 @@
+package luna.factory
+
+import dev.kord.common.entity.ButtonStyle
+import dev.kord.common.entity.TextInputStyle
+import dev.kord.core.behavior.interaction.ModalParentInteractionBehavior
+import dev.kord.core.behavior.interaction.modal
+import dev.kord.core.behavior.interaction.respondEphemeral
+import dev.kord.core.behavior.interaction.response.edit
+import dev.kord.core.behavior.interaction.response.respond
+import dev.kord.core.entity.interaction.ButtonInteraction
+import dev.kord.core.entity.interaction.ModalSubmitInteraction
+import dev.kord.core.entity.interaction.SelectMenuInteraction
+import dev.kord.rest.builder.component.option
+import dev.kord.rest.builder.message.MessageBuilder
+import dev.kord.rest.builder.message.actionRow
+import dev.kord.rest.builder.message.embed
+import luna.factory.service.DashboardSnapshot
+import luna.factory.service.FactoryGameService
+import luna.plugin.InteractionRouter
+
+/**
+ * Handles `factory:` Discord Button, Select Menu, and Modal Submit interactions,
+ * and provides shared dashboard/modal builders for [FactoryCommand].
+ */
+class FactoryInteractionHandler(
+    private val serviceProvider: () -> FactoryGameService?,
+) {
+    fun registerRoutes(router: InteractionRouter) {
+        router.registerButtonPrefix(BUTTON_PREFIX) { handleButton(it) }
+        router.registerSelectMenuPrefix(SELECT_PREFIX) { handleSelectMenu(it) }
+        router.registerModalPrefix(MODAL_PREFIX) { handleModalSubmit(it) }
+    }
+
+    suspend fun handleButton(interaction: ButtonInteraction) {
+        val guildId =
+            interaction.data.guildId.value
+                ?.toString()
+        val userId = interaction.user.id.toString()
+        val service = serviceProvider()
+        if (guildId == null || service == null) {
+            interaction.deferEphemeralResponse().respond {
+                content = if (guildId == null) GUILD_ONLY_ERROR else SERVICE_UNAVAILABLE_ERROR
+            }
+            return
+        }
+
+        when (interaction.componentId) {
+            BTN_REFRESH -> {
+                val response = interaction.deferEphemeralMessageUpdate()
+                val snapshot = service.getDashboardSnapshot(guildId, userId)
+                if (snapshot == null) {
+                    response.edit { content = HOMESTEAD_NOT_FOUND_ERROR }
+                } else {
+                    response.edit { populateDashboardMessage(this, snapshot) }
+                }
+            }
+
+            BTN_RESCUE -> {
+                val response = interaction.deferEphemeralResponse()
+                val outcome = service.dispatchRescue(guildId, userId)
+                response.respond { content = FactoryDashboardFormatter.formatRescueOutcome(outcome) }
+            }
+
+            BTN_RESCAN -> {
+                val response = interaction.deferEphemeralResponse()
+                val outcome = service.manualRescan(guildId, userId)
+                response.respond { content = FactoryDashboardFormatter.formatRescanOutcome(outcome) }
+            }
+
+            else -> {
+                interaction.deferEphemeralResponse().respond {
+                    content = "未知的 Factory 按鈕操作。"
+                }
+            }
+        }
+    }
+
+    suspend fun handleSelectMenu(interaction: SelectMenuInteraction) {
+        if (interaction.componentId != SELECT_EDIT_MACHINE) return
+        val guildId =
+            interaction.data.guildId.value
+                ?.toString()
+        val userId = interaction.user.id.toString()
+        val service = serviceProvider()
+        if (guildId == null || service == null) {
+            interaction.respondEphemeral {
+                content = if (guildId == null) GUILD_ONLY_ERROR else SERVICE_UNAVAILABLE_ERROR
+            }
+            return
+        }
+        val machineId =
+            interaction.values
+                .firstOrNull()
+                ?.trim()
+                .orEmpty()
+        if (machineId.isEmpty()) {
+            interaction.respondEphemeral { content = "未選擇機器。" }
+            return
+        }
+        openFirmwareModal(interaction, service, guildId, userId, machineId)
+    }
+
+    suspend fun handleModalSubmit(interaction: ModalSubmitInteraction) {
+        val response = interaction.deferEphemeralResponse()
+        val guildId =
+            interaction.data.guildId.value
+                ?.toString()
+        val userId = interaction.user.id.toString()
+        val service = serviceProvider()
+        if (guildId == null || service == null) {
+            response.respond {
+                content = if (guildId == null) GUILD_ONLY_ERROR else SERVICE_UNAVAILABLE_ERROR
+            }
+            return
+        }
+
+        val machineId = interaction.modalId.removePrefix(MODAL_EDIT_PREFIX)
+        if (machineId.isBlank() || machineId == interaction.modalId) {
+            response.respond { content = "無效的韌體編輯表單識別碼。" }
+            return
+        }
+
+        val source = interaction.textInputs[MODAL_INPUT_FIRMWARE]?.value.orEmpty()
+        val outcome = service.updateFirmware(guildId, userId, machineId, source)
+        response.respond {
+            content = FactoryDashboardFormatter.formatFirmwareOutcome(outcome)
+        }
+    }
+
+    companion object {
+        const val BUTTON_PREFIX: String = "factory:btn:"
+        const val SELECT_PREFIX: String = "factory:select:"
+        const val MODAL_PREFIX: String = "factory:modal:"
+
+        const val BTN_REFRESH: String = "factory:btn:refresh"
+        const val BTN_RESCUE: String = "factory:btn:rescue"
+        const val BTN_RESCAN: String = "factory:btn:rescan"
+        const val SELECT_EDIT_MACHINE: String = "factory:select:edit"
+        const val MODAL_EDIT_PREFIX: String = "factory:modal:edit:"
+        const val MODAL_INPUT_FIRMWARE: String = "firmware"
+        const val MODAL_MAX_CHARS: Int = 4000
+
+        const val GUILD_ONLY_ERROR: String = "⚠️ `/factory` 遊戲指令僅限在 Discord 伺服器中使用（`/factory docs` 可於私訊使用）。"
+        const val SERVICE_UNAVAILABLE_ERROR: String = "⚠️ Factory Game 服務尚未就緒，請稍後再試。"
+        const val HOMESTEAD_NOT_FOUND_ERROR: String = "ℹ️ 你尚未建立基地，請先執行 `/factory start`。"
+
+        fun populateDashboardMessage(
+            builder: MessageBuilder,
+            snapshot: DashboardSnapshot,
+        ) {
+            builder.content = ""
+            builder.embed {
+                FactoryDashboardFormatter.populateDashboardEmbed(this, snapshot)
+            }
+            builder.actionRow {
+                interactionButton(ButtonStyle.Secondary, BTN_REFRESH) {
+                    label = "🔄 重新整理"
+                }
+                interactionButton(ButtonStyle.Danger, BTN_RESCUE) {
+                    label = "🚁 呼叫救援"
+                    disabled = !snapshot.canDispatchRescue
+                }
+                val hasActiveVeins = snapshot.state.veins.any { !it.isDepleted }
+                interactionButton(ButtonStyle.Primary, BTN_RESCAN) {
+                    label = "🛰️ 全區掃描"
+                    disabled = hasActiveVeins
+                }
+            }
+            if (snapshot.machines.isNotEmpty()) {
+                builder.actionRow {
+                    stringSelect(SELECT_EDIT_MACHINE) {
+                        placeholder = "選擇機器以編輯 Lua 韌體..."
+                        snapshot.machines.take(25).forEach { machine ->
+                            option(machine.machineId, machine.machineId) {
+                                description = "${machine.kind.name.lowercase()} · ${machine.status.name.lowercase()}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        suspend fun openFirmwareModal(
+            interaction: ModalParentInteractionBehavior,
+            service: FactoryGameService,
+            guildId: String,
+            userId: String,
+            machineId: String,
+        ) {
+            val currentFirmware = service.getFirmware(guildId, userId, machineId)
+            if (currentFirmware == null) {
+                interaction.respondEphemeral {
+                    content = "❌ 找不到機器 `$machineId`（請先確認已執行 `/factory start` 且機器 ID 正確）。"
+                }
+                return
+            }
+            if (currentFirmware.length > MODAL_MAX_CHARS) {
+                interaction.respondEphemeral {
+                    content =
+                        "⚠️ `$machineId` 目前韌體長度為 `${currentFirmware.length}` 字元，超過 Discord Modal 的 `4,000` 字元上限。\n" +
+                        "請改用 `/factory edit machine:$machineId file:<.lua>` 上傳檔案。"
+                }
+                return
+            }
+
+            interaction.modal("編輯韌體：$machineId", "$MODAL_EDIT_PREFIX$machineId") {
+                actionRow {
+                    textInput(TextInputStyle.Paragraph, MODAL_INPUT_FIRMWARE, "Lua 5.4 韌體程式碼") {
+                        placeholder = "-- 輸入 Lua 腳本（最多 4,000 字元）"
+                        allowedLength = 0..MODAL_MAX_CHARS
+                        required = false
+                        if (currentFirmware.isNotEmpty()) {
+                            value = currentFirmware
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
