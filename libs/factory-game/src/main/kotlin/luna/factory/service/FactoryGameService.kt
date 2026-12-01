@@ -9,6 +9,7 @@ import luna.factory.domain.FactoryConstants
 import luna.factory.domain.HomesteadId
 import luna.factory.domain.HomesteadState
 import luna.factory.domain.OreType
+import luna.factory.domain.RoverStatus
 import luna.factory.domain.ShopSku
 import luna.factory.domain.TimedActionResult
 import luna.factory.lua.LuaSandbox
@@ -362,9 +363,11 @@ class FactoryGameService(
         }
 
         // 2. Step Rover coroutine (delivering any Timed Hardware Action result from previous tick)
-        val pending = active.pendingRoverAction
-        active.pendingRoverAction = null
-        active.roverRuntime.step(ctx, pending)
+        if (ctx.state.rover.status != RoverStatus.STRANDED) {
+            val pending = active.pendingRoverAction
+            active.pendingRoverAction = null
+            active.roverRuntime.step(ctx, pending)
+        }
 
         // 3. Advance continuous 5-second physics & action timers
         val tickResult = SimulationEngine.stepTick(ctx.state)

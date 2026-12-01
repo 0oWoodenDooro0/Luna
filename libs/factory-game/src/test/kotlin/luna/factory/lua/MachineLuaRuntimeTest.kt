@@ -264,4 +264,65 @@ class MachineLuaRuntimeTest {
             assertEquals(40.0, ctx.state.grid.batteryWh, 1e-9)
         }
     }
+
+    @Test
+    fun `stranded rover coroutine is frozen and cannot self-dispatch rescue`() {
+        val strandedState =
+            testState(
+                rover = RoverState(position = Vec2(40.0, 0.0), batteryWh = 0.0, status = RoverStatus.STRANDED),
+                grid = BaseGridState(batteryCount = 2, batteryWh = 60.0),
+            )
+        val strandedCtx = MachineExecutionContext(strandedState, fixedNow)
+        val roverScript =
+            """
+            while true do
+                rover.nav.setTarget(10, 20)
+                local can = station.rescue.canDispatch()
+                local res = station.rescue.dispatch()
+                if res.ok then
+                    rover.nav.setTarget(99, 99)
+                end
+            end
+            """.trimIndent()
+
+        MachineLuaRuntime(
+            machineId = "rover",
+            kind = MachineKind.ROVER,
+            firmware = roverScript,
+        ).use { runtime ->
+            // While STRANDED, stepping the rover runtime must be a no-op
+            runtime.step(strandedCtx)
+            assertNull(strandedCtx.state.rover.target)
+            assertEquals(RoverStatus.STRANDED, strandedCtx.state.rover.status)
+            assertEquals(60.0, strandedCtx.state.grid.batteryWh, 1e-9)
+            assertEquals(0, strandedCtx.hardwareCallCount)
+        }
+
+        // Even while RUNNING, a ROVER script calling station.rescue.dispatch() is rejected
+        val runningState =
+            testState(
+                rover = RoverState(position = Vec2(40.0, 0.0), batteryWh = 20.0, status = RoverStatus.RUNNING),
+                grid = BaseGridState(batteryCount = 2, batteryWh = 60.0),
+            )
+        val runningCtx = MachineExecutionContext(runningState, fixedNow)
+        val selfRescueScript =
+            """
+            assert(station.rescue.canDispatch() == false)
+            local res = station.rescue.dispatch()
+            assert(res.ok == false)
+            assert(type(res.error) == "string")
+            rover.nav.setTarget(12, 34)
+            """.trimIndent()
+
+        MachineLuaRuntime(
+            machineId = "rover",
+            kind = MachineKind.ROVER,
+            firmware = selfRescueScript,
+        ).use { runtime ->
+            runtime.step(runningCtx)
+            assertNull(runtime.lastError, "Rover self-rescue rejection check failed: ${runtime.lastError}")
+            assertEquals(Vec2(12.0, 34.0), runningCtx.state.rover.target)
+            assertEquals(60.0, runningCtx.state.grid.batteryWh, 1e-9)
+        }
+    }
 }

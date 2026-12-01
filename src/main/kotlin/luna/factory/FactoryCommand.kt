@@ -84,23 +84,27 @@ class FactoryCommand(
             return
         }
 
-        val guildId =
-            interaction.data.guildId.value
-                ?.toString()
-        val userId = interaction.user.id.toString()
-        val service = serviceProvider()
-        if (guildId == null || service == null) {
-            val response = interaction.deferEphemeralResponse()
-            response.respond {
-                content =
-                    if (guildId == null) {
-                        FactoryInteractionHandler.GUILD_ONLY_ERROR
-                    } else {
-                        FactoryInteractionHandler.SERVICE_UNAVAILABLE_ERROR
+        val (service, guildId, userId) =
+            when (
+                val resolved =
+                    resolveFactoryContext(
+                        interaction.data.guildId.value,
+                        interaction.user.id,
+                        serviceProvider,
+                    )
+            ) {
+                is FactoryContextResolution.Error -> {
+                    val response = interaction.deferEphemeralResponse()
+                    response.respond {
+                        content = resolved.message
                     }
+                    return
+                }
+
+                is FactoryContextResolution.Resolved -> {
+                    resolved.context
+                }
             }
-            return
-        }
 
         when (subCommand?.name) {
             SUBCOMMAND_START -> {

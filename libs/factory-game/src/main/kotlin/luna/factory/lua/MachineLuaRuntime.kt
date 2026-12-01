@@ -1,6 +1,7 @@
 package luna.factory.lua
 
 import luna.factory.domain.HomesteadState
+import luna.factory.domain.RoverStatus
 import luna.factory.domain.TimedActionResult
 import org.slf4j.LoggerFactory
 import party.iroiro.luajava.LuaException
@@ -76,6 +77,7 @@ class MachineLuaRuntime(
         completedAction: TimedActionResult? = null,
     ) {
         if (closed || firmware.isBlank() || status == MachineExecutionState.ERROR) return
+        if (kind == MachineKind.ROVER && context.state.rover.status == RoverStatus.STRANDED) return
         if (status == MachineExecutionState.WAITING_ACTION && completedAction == null) return
 
         activeContext = context
@@ -103,7 +105,7 @@ class MachineLuaRuntime(
             val ctxProvider: () -> MachineExecutionContext = {
                 activeContext ?: error("MachineExecutionContext accessed outside step()")
             }
-            LuaBaseTelemetryBindings.register(state, ctxProvider)
+            LuaBaseTelemetryBindings.register(state, kind, ctxProvider)
             when (kind) {
                 MachineKind.ROVER -> LuaMachineBindings.registerRover(state, ctxProvider)
                 MachineKind.SOLAR_PANEL -> LuaMachineBindings.registerSolarPanel(state, machineId, ctxProvider)

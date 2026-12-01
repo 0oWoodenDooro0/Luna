@@ -1,6 +1,7 @@
 package luna.factory.lua
 
 import luna.factory.domain.FactoryConstants
+import luna.factory.domain.HomesteadState
 import luna.factory.domain.Vec2
 import luna.factory.sim.DayNightCycle
 import luna.factory.sim.RoverActionProcessor
@@ -49,13 +50,7 @@ internal object LuaMachineBindings {
             -1,
             "getAngle",
             JFunction { l ->
-                val angle =
-                    ctxProvider()
-                        .state.solarPanels
-                        .firstOrNull { it.id == panelId }
-                        ?.angleDegrees
-                        ?: FactoryConstants.SOLAR_DEFAULT_ANGLE_DEG
-                l.push(angle)
+                l.push(panelAngle(ctxProvider().state, panelId))
                 1
             },
         )
@@ -90,11 +85,8 @@ internal object LuaMachineBindings {
             "getEfficiency",
             JFunction { l ->
                 val state = ctxProvider().state
-                val panelAngle =
-                    state.solarPanels.firstOrNull { it.id == panelId }?.angleDegrees
-                        ?: FactoryConstants.SOLAR_DEFAULT_ANGLE_DEG
                 val sunAngle = DayNightCycle.sunAngleDegrees(state.gameMinutes)
-                l.push(DayNightCycle.solarEfficiency(panelAngle, sunAngle))
+                l.push(DayNightCycle.solarEfficiency(panelAngle(state, panelId), sunAngle))
                 1
             },
         )
@@ -104,11 +96,8 @@ internal object LuaMachineBindings {
             "getOutput",
             JFunction { l ->
                 val state = ctxProvider().state
-                val panelAngle =
-                    state.solarPanels.firstOrNull { it.id == panelId }?.angleDegrees
-                        ?: FactoryConstants.SOLAR_DEFAULT_ANGLE_DEG
                 val sunAngle = DayNightCycle.sunAngleDegrees(state.gameMinutes)
-                l.push(DayNightCycle.solarOutputWhPerMin(panelAngle, sunAngle))
+                l.push(DayNightCycle.solarOutputWhPerMin(panelAngle(state, panelId), sunAngle))
                 1
             },
         )
@@ -349,4 +338,13 @@ internal object LuaMachineBindings {
         lua.push(startFn)
         lua.pCall(1, 1)
     }
+
+    private fun panelAngle(
+        state: HomesteadState,
+        panelId: String,
+    ): Double =
+        state.solarPanels
+            .firstOrNull { it.id == panelId }
+            ?.angleDegrees
+            ?: FactoryConstants.SOLAR_DEFAULT_ANGLE_DEG
 }

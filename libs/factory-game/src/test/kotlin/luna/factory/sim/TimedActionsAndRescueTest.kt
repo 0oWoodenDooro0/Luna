@@ -9,6 +9,7 @@ import luna.factory.domain.OreVein
 import luna.factory.domain.RoverStatus
 import luna.factory.domain.StorageSlot
 import luna.factory.domain.TimedActionResult
+import luna.factory.domain.TimedActionType
 import luna.factory.domain.Vec2
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -156,5 +157,76 @@ class TimedActionsAndRescueTest {
         assertEquals(RoverStatus.CHARGING, rescued.state.rover.status)
         assertEquals(OreType.QUARTZ, rescued.state.rover.cargo.item)
         assertEquals(5, rescued.state.rover.cargo.count)
+    }
+
+    @Test
+    fun `parked rover reaching 0 Wh from scan outside charger transitions to STRANDED and can be rescued`() {
+        val base = HomesteadGenerator.create(HomesteadId("g1", "u1"), seed = 1L)
+        val vein = OreVein("v-near", Vec2(35.0, 0.0), OreType.IRON, 20, 20, scanned = false)
+        val initial =
+            base.copy(
+                veins = listOf(vein),
+                rover =
+                    base.rover.copy(
+                        position = Vec2(25.0, 0.0),
+                        target = Vec2(50.0, 0.0),
+                        throttle = 0.5,
+                        batteryWh = TimedActionType.SCAN.energyCostWh,
+                    ),
+            )
+
+        val scanStart = RoverActionProcessor.startScan(initial)
+        assertTrue(scanStart.ok, "Scan with exact 4 Wh should start")
+        assertEquals(0.0, scanStart.state.rover.batteryWh, 1e-6)
+
+        val tick = SimulationEngine.stepTick(scanStart.state)
+        assertTrue(tick.completedAction is TimedActionResult.ScanCompleted, "Scan should complete on tick 1")
+        assertEquals(RoverStatus.STRANDED, tick.state.rover.status)
+        assertEquals(0.0, tick.state.rover.throttle, 1e-6)
+        assertNull(tick.state.rover.target)
+
+        val rescued = RoverActionProcessor.dispatchRescue(tick.state)
+        assertTrue(rescued.ok, "Stranded rover after scan should be rescuable")
+        assertEquals(RoverStatus.CHARGING, rescued.state.rover.status)
+        assertEquals(Vec2.ORIGIN, rescued.state.rover.position)
+    }
+
+    @Test
+    fun `parked rover reaching 0 Wh from mine outside charger transitions to STRANDED and can be rescued`() {
+        val base = HomesteadGenerator.create(HomesteadId("g1", "u1"), seed = 1L)
+        val vein = OreVein("v1", Vec2(27.0, 0.0), OreType.COPPER, 20, 20, scanned = true)
+        val initial =
+            base.copy(
+                veins = listOf(vein),
+                rover =
+                    base.rover.copy(
+                        position = Vec2(25.0, 0.0),
+                        target = Vec2(40.0, 0.0),
+                        throttle = 0.8,
+                        batteryWh = TimedActionType.MINE.energyCostWh,
+                    ),
+            )
+
+        val mineStart = RoverActionProcessor.startMine(initial)
+        assertTrue(mineStart.ok, "Mine with exact 5 Wh should start")
+        assertEquals(0.0, mineStart.state.rover.batteryWh, 1e-6)
+
+        // Tick 1: mine still in progress
+        val tick1 = SimulationEngine.stepTick(mineStart.state)
+        assertNull(tick1.completedAction)
+        assertEquals(RoverStatus.RUNNING, tick1.state.rover.status)
+
+        // Tick 2: mine completes and rover becomes STRANDED
+        val tick2 = SimulationEngine.stepTick(tick1.state)
+        assertTrue(tick2.completedAction is TimedActionResult.MineCompleted, "Mine should complete on tick 2")
+        assertEquals(RoverStatus.STRANDED, tick2.state.rover.status)
+        assertEquals(0.0, tick2.state.rover.throttle, 1e-6)
+        assertNull(tick2.state.rover.target)
+        assertEquals(4, tick2.state.rover.cargo.count)
+
+        val rescued = RoverActionProcessor.dispatchRescue(tick2.state)
+        assertTrue(rescued.ok, "Stranded rover after mine should be rescuable")
+        assertEquals(RoverStatus.CHARGING, rescued.state.rover.status)
+        assertEquals(4, rescued.state.rover.cargo.count)
     }
 }

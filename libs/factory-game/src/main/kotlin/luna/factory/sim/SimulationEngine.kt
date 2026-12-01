@@ -134,6 +134,16 @@ object SimulationEngine {
             rover = rover.copy(status = RoverStatus.RUNNING)
         }
 
+        if (rover.activeAction == null && rover.batteryWh <= 0.0 && rover.status != RoverStatus.STRANDED) {
+            rover =
+                rover.copy(
+                    batteryWh = 0.0,
+                    throttle = 0.0,
+                    target = null,
+                    status = RoverStatus.STRANDED,
+                )
+        }
+
         val nextGameMinutes = state.gameMinutes + dtMinutes
         var nextState =
             state.copy(
@@ -185,6 +195,7 @@ object SimulationEngine {
                 position = newPos,
                 batteryWh = 0.0,
                 throttle = 0.0,
+                target = null,
                 status = RoverStatus.STRANDED,
                 activeAction = null,
             )
@@ -192,6 +203,7 @@ object SimulationEngine {
             rover.copy(
                 batteryWh = 0.0,
                 throttle = 0.0,
+                target = null,
                 status = RoverStatus.STRANDED,
                 activeAction = null,
             )

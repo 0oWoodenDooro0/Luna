@@ -14,10 +14,11 @@ import party.iroiro.luajava.Lua
 internal object LuaBaseTelemetryBindings {
     fun register(
         lua: Lua,
+        kind: MachineKind,
         ctxProvider: () -> MachineExecutionContext,
     ) {
         registerGrid(lua, ctxProvider)
-        registerStation(lua, ctxProvider)
+        registerStation(lua, kind, ctxProvider)
         registerBaseStorage(lua, ctxProvider)
         registerMarket(lua, ctxProvider)
     }
@@ -74,6 +75,7 @@ internal object LuaBaseTelemetryBindings {
 
     private fun registerStation(
         lua: Lua,
+        kind: MachineKind,
         ctxProvider: () -> MachineExecutionContext,
     ) {
         lua.createTable(0, 2) // station
@@ -118,6 +120,10 @@ internal object LuaBaseTelemetryBindings {
             -1,
             "dispatch",
             JFunction { l ->
+                if (kind == MachineKind.ROVER) {
+                    LuaStackHelpers.pushActionError(l, "Rescue drone must be dispatched from base")
+                    return@JFunction 1
+                }
                 val ctx = ctxProvider()
                 ctx.recordHardwareCall()
                 val outcome = RoverActionProcessor.dispatchRescue(ctx.state)

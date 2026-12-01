@@ -1,6 +1,7 @@
 package luna.factory
 
 import dev.kord.common.entity.ButtonStyle
+import dev.kord.common.entity.Snowflake
 import dev.kord.common.entity.TextInputStyle
 import dev.kord.core.behavior.interaction.ModalParentInteractionBehavior
 import dev.kord.core.behavior.interaction.modal
@@ -18,6 +19,42 @@ import luna.factory.service.DashboardSnapshot
 import luna.factory.service.FactoryGameService
 import luna.plugin.InteractionRouter
 
+internal data class FactoryInteractionContext(
+    val service: FactoryGameService,
+    val guildId: String,
+    val userId: String,
+)
+
+internal sealed interface FactoryContextResolution {
+    data class Resolved(
+        val context: FactoryInteractionContext,
+    ) : FactoryContextResolution
+
+    data class Error(
+        val message: String,
+    ) : FactoryContextResolution
+}
+
+internal fun resolveFactoryContext(
+    guildId: Snowflake?,
+    userId: Snowflake,
+    serviceProvider: () -> FactoryGameService?,
+): FactoryContextResolution {
+    val resolvedGuildId =
+        guildId?.toString()
+            ?: return FactoryContextResolution.Error(FactoryInteractionHandler.GUILD_ONLY_ERROR)
+    val service =
+        serviceProvider()
+            ?: return FactoryContextResolution.Error(FactoryInteractionHandler.SERVICE_UNAVAILABLE_ERROR)
+    return FactoryContextResolution.Resolved(
+        FactoryInteractionContext(
+            service = service,
+            guildId = resolvedGuildId,
+            userId = userId.toString(),
+        ),
+    )
+}
+
 /**
  * Handles `factory:` Discord Button, Select Menu, and Modal Submit interactions,
  * and provides shared dashboard/modal builders for [FactoryCommand].
@@ -32,17 +69,26 @@ class FactoryInteractionHandler(
     }
 
     suspend fun handleButton(interaction: ButtonInteraction) {
-        val guildId =
-            interaction.data.guildId.value
-                ?.toString()
-        val userId = interaction.user.id.toString()
-        val service = serviceProvider()
-        if (guildId == null || service == null) {
-            interaction.deferEphemeralResponse().respond {
-                content = if (guildId == null) GUILD_ONLY_ERROR else SERVICE_UNAVAILABLE_ERROR
+        val (service, guildId, userId) =
+            when (
+                val resolved =
+                    resolveFactoryContext(
+                        interaction.data.guildId.value,
+                        interaction.user.id,
+                        serviceProvider,
+                    )
+            ) {
+                is FactoryContextResolution.Error -> {
+                    interaction.deferEphemeralResponse().respond {
+                        content = resolved.message
+                    }
+                    return
+                }
+
+                is FactoryContextResolution.Resolved -> {
+                    resolved.context
+                }
             }
-            return
-        }
 
         when (interaction.componentId) {
             BTN_REFRESH -> {
@@ -77,17 +123,26 @@ class FactoryInteractionHandler(
 
     suspend fun handleSelectMenu(interaction: SelectMenuInteraction) {
         if (interaction.componentId != SELECT_EDIT_MACHINE) return
-        val guildId =
-            interaction.data.guildId.value
-                ?.toString()
-        val userId = interaction.user.id.toString()
-        val service = serviceProvider()
-        if (guildId == null || service == null) {
-            interaction.respondEphemeral {
-                content = if (guildId == null) GUILD_ONLY_ERROR else SERVICE_UNAVAILABLE_ERROR
+        val (service, guildId, userId) =
+            when (
+                val resolved =
+                    resolveFactoryContext(
+                        interaction.data.guildId.value,
+                        interaction.user.id,
+                        serviceProvider,
+                    )
+            ) {
+                is FactoryContextResolution.Error -> {
+                    interaction.respondEphemeral {
+                        content = resolved.message
+                    }
+                    return
+                }
+
+                is FactoryContextResolution.Resolved -> {
+                    resolved.context
+                }
             }
-            return
-        }
         val machineId =
             interaction.values
                 .firstOrNull()
@@ -102,17 +157,26 @@ class FactoryInteractionHandler(
 
     suspend fun handleModalSubmit(interaction: ModalSubmitInteraction) {
         val response = interaction.deferEphemeralResponse()
-        val guildId =
-            interaction.data.guildId.value
-                ?.toString()
-        val userId = interaction.user.id.toString()
-        val service = serviceProvider()
-        if (guildId == null || service == null) {
-            response.respond {
-                content = if (guildId == null) GUILD_ONLY_ERROR else SERVICE_UNAVAILABLE_ERROR
+        val (service, guildId, userId) =
+            when (
+                val resolved =
+                    resolveFactoryContext(
+                        interaction.data.guildId.value,
+                        interaction.user.id,
+                        serviceProvider,
+                    )
+            ) {
+                is FactoryContextResolution.Error -> {
+                    response.respond {
+                        content = resolved.message
+                    }
+                    return
+                }
+
+                is FactoryContextResolution.Resolved -> {
+                    resolved.context
+                }
             }
-            return
-        }
 
         val machineId = interaction.modalId.removePrefix(MODAL_EDIT_PREFIX)
         if (machineId.isBlank() || machineId == interaction.modalId) {
