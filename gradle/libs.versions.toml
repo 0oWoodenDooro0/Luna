@@ -15,6 +15,7 @@ h2 = "2.3.232"
 mockk = "1.14.9"
 jsoup = "1.21.1"
 junit = "5.12.0"
+luajava = "4.1.0"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
@@ -49,6 +50,8 @@ h2 = { module = "com.h2database:h2", version.ref = "h2" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
+luajava-lua54 = { module = "party.iroiro.luajava:lua54", version.ref = "luajava" }
+luajava-lua54-platform = { module = "party.iroiro.luajava:lua54-platform", version.ref = "luajava" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

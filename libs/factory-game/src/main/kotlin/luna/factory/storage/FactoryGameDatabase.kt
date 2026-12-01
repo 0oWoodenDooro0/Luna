@@ -6,6 +6,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Connection
+import java.sql.DriverManager
 
 /**
  * Isolated SQLite persistence boundary for Factory Game (`./.data/factory-game.db`),
@@ -14,13 +15,21 @@ import java.sql.Connection
 object FactoryGameDatabase {
     const val DEFAULT_DB_FILENAME: String = "factory-game.db"
 
+    @Volatile
+    private var inMemoryAnchor: Connection? = null
+
     fun open(dbPath: Path): Database {
         val normalized = dbPath.toAbsolutePath().normalize()
         normalized.parent?.let { Files.createDirectories(it) }
         return connectSqlite("jdbc:sqlite:$normalized")
     }
 
-    fun openInMemory(name: String = "factory_game_test"): Database = connectSqlite("jdbc:sqlite:file:$name?mode=memory&cache=shared")
+    fun openInMemory(name: String = "factory_game_test"): Database {
+        val url = "jdbc:sqlite:file:$name?mode=memory&cache=shared"
+        inMemoryAnchor?.runCatching { close() }
+        inMemoryAnchor = DriverManager.getConnection(url)
+        return connectSqlite(url)
+    }
 
     private fun connectSqlite(url: String): Database {
         val db =
