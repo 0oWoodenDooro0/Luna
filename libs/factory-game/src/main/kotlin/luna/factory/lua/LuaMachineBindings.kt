@@ -3,6 +3,7 @@ package luna.factory.lua
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.HomesteadState
 import luna.factory.domain.Vec2
+import luna.factory.sim.ActionStartOutcome
 import luna.factory.sim.DayNightCycle
 import luna.factory.sim.RoverActionProcessor
 import luna.factory.sim.SimulationEngine
@@ -73,19 +74,7 @@ internal object LuaMachineBindings {
             },
         )
         if (!readOnly) {
-            pushWrappedTimedAction(lua) { l ->
-                val ctx = ctxProvider()
-                ctx.recordHardwareCall()
-                val outcome = RoverActionProcessor.startCharge(ctx.state)
-                if (outcome.ok) {
-                    ctx.state = outcome.state
-                    l.pushNil()
-                } else {
-                    LuaStackHelpers.pushActionStatus(l, outcome.status)
-                }
-                1
-            }
-            lua.setField(-2, "charge")
+            registerTimedAction(lua, "charge", ctxProvider) { RoverActionProcessor.startCharge(it) }
         }
         lua.setField(-2, "charger")
 
@@ -296,19 +285,12 @@ internal object LuaMachineBindings {
     ) {
         lua.createTable(0, if (readOnly) 1 else 2) // rover.scanner
         if (!readOnly) {
-            pushWrappedTimedAction(lua) { l ->
-                val ctx = ctxProvider()
-                ctx.recordHardwareCall()
-                val outcome = RoverActionProcessor.startScan(ctx.state)
-                if (outcome.ok) {
-                    ctx.state = outcome.state
-                    l.pushNil()
-                } else {
-                    LuaStackHelpers.pushActionStatus(l, outcome.status, includeEmptyRevealed = true)
-                }
-                1
-            }
-            lua.setField(-2, "scan")
+            registerTimedAction(
+                lua,
+                "scan",
+                ctxProvider,
+                includeEmptyRevealed = true,
+            ) { RoverActionProcessor.startScan(it) }
         }
 
         LuaStackHelpers.registerFunction(
@@ -333,19 +315,7 @@ internal object LuaMachineBindings {
         ctxProvider: () -> MachineExecutionContext,
     ) {
         lua.createTable(0, 1) // rover.drill
-        pushWrappedTimedAction(lua) { l ->
-            val ctx = ctxProvider()
-            ctx.recordHardwareCall()
-            val outcome = RoverActionProcessor.startMine(ctx.state)
-            if (outcome.ok) {
-                ctx.state = outcome.state
-                l.pushNil()
-            } else {
-                LuaStackHelpers.pushActionStatus(l, outcome.status)
-            }
-            1
-        }
-        lua.setField(-2, "mine")
+        registerTimedAction(lua, "mine", ctxProvider) { RoverActionProcessor.startMine(it) }
         lua.setField(-2, "drill")
     }
 
@@ -374,19 +344,7 @@ internal object LuaMachineBindings {
             },
         )
         if (!readOnly) {
-            pushWrappedTimedAction(lua) { l ->
-                val ctx = ctxProvider()
-                ctx.recordHardwareCall()
-                val outcome = RoverActionProcessor.startUnload(ctx.state)
-                if (outcome.ok) {
-                    ctx.state = outcome.state
-                    l.pushNil()
-                } else {
-                    LuaStackHelpers.pushActionStatus(l, outcome.status)
-                }
-                1
-            }
-            lua.setField(-2, "unload")
+            registerTimedAction(lua, "unload", ctxProvider) { RoverActionProcessor.startUnload(it) }
         }
         lua.setField(-2, "cargo")
     }
@@ -427,6 +385,28 @@ internal object LuaMachineBindings {
             },
         )
         lua.setField(-2, "battery")
+    }
+
+    private fun registerTimedAction(
+        lua: Lua,
+        name: String,
+        ctxProvider: () -> MachineExecutionContext,
+        includeEmptyRevealed: Boolean = false,
+        startAction: (HomesteadState) -> ActionStartOutcome,
+    ) {
+        pushWrappedTimedAction(lua) { l ->
+            val ctx = ctxProvider()
+            ctx.recordHardwareCall()
+            val outcome = startAction(ctx.state)
+            if (outcome.ok) {
+                ctx.state = outcome.state
+                l.pushNil()
+            } else {
+                LuaStackHelpers.pushActionStatus(l, outcome.status, includeEmptyRevealed = includeEmptyRevealed)
+            }
+            1
+        }
+        lua.setField(-2, name)
     }
 
     /**

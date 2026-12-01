@@ -37,11 +37,11 @@
 - `isMoving() -> boolean` — 是否正朝目標移動中。
 
 ### `rover.scanner`
-- `scan() -> { status: "ok" | "stranded" | "busy" | "low_battery", revealed: Vein[] }` — 耗電 `4 Wh`、耗時 1 tick，掃描 `25 m` 內未知礦脈。
+- `scan() -> { status: "ok" | "stranded" | "busy" | "low_battery" | "no_vein", revealed: Vein[] }` — 耗電 `4 Wh`、耗時 1 tick，掃描 `25 m` 內未知礦脈。
 - `getKnownVeins() -> { id: string, x: number, y: number, scanned: boolean, type?: string, remaining?: number }[]` — 取得全圖礦脈清單（未掃描者不含 `type` 與 `remaining`）。
 
 ### `rover.drill`
-- `mine() -> { status: "ok" | "stranded" | "busy" | "low_battery" | "no_vein" | "out_of_range" | "vein_unscanned" | "cargo_full" | "cargo_mismatch", item?: string, mined?: number }` — 耗電 `5 Wh`、耗時 2 ticks，開採 `5 m` 內已掃描且未枯竭礦脈（最多 `4` 單位）。
+- `mine() -> { status: "ok" | "stranded" | "busy" | "low_battery" | "no_vein" | "vein_unscanned" | "cargo_full" | "cargo_mismatch", item?: string, mined?: number }` — 耗電 `5 Wh`、耗時 2 ticks，開採 `5 m` 內已掃描且未枯竭礦脈（最多 `4` 單位）。
 
 ### `rover.cargo`
 - `getSlot() -> { item: string | nil, count: number, max: number }` — 查詢單格貨艙狀態。

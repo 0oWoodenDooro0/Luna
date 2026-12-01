@@ -36,11 +36,8 @@ object SimulationEngine {
     fun netGridFlowWhPerMin(state: HomesteadState): Double = totalSolarOutputWhPerMin(state) - FactoryConstants.BASE_IDLE_DRAIN_WH_PER_MIN
 
     fun chargerTransferRateWhPerMin(state: HomesteadState): Double {
-        val rover = state.rover
-        if (rover.status == RoverStatus.STRANDED) return 0.0
-        if (rover.position.distanceTo(Vec2.ORIGIN) > FactoryConstants.CHARGER_RADIUS_M) return 0.0
-        if (rover.batteryWh >= FactoryConstants.ROVER_BATTERY_CAPACITY_WH) return 0.0
-        if (state.grid.batteryWh <= 0.0) return 0.0
+        if (state.station.activeAction?.type != TimedActionType.CHARGE) return 0.0
+        if (RoverActionProcessor.chargePreconditionFailure(state.rover, state.grid.batteryWh) != null) return 0.0
         return FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN
     }
 
@@ -226,54 +223,27 @@ object SimulationEngine {
         rover: RoverState,
         baseBatteryWh: Double,
         dtMinutes: Double,
-    ): ResolvedCharge =
-        when {
-            rover.status == RoverStatus.STRANDED -> {
-                ResolvedCharge(
-                    rover = rover,
-                    baseBatteryWh = baseBatteryWh,
-                    result = TimedActionResult.ChargeCompleted(status = "rover_stranded"),
-                )
-            }
-
-            rover.position.distanceTo(Vec2.ORIGIN) > FactoryConstants.CHARGER_RADIUS_M -> {
-                ResolvedCharge(
-                    rover = rover,
-                    baseBatteryWh = baseBatteryWh,
-                    result = TimedActionResult.ChargeCompleted(status = "no_rover_in_range"),
-                )
-            }
-
-            rover.batteryWh >= FactoryConstants.ROVER_BATTERY_CAPACITY_WH - 1e-9 -> {
-                ResolvedCharge(
-                    rover = rover,
-                    baseBatteryWh = baseBatteryWh,
-                    result = TimedActionResult.ChargeCompleted(status = "rover_full"),
-                )
-            }
-
-            baseBatteryWh <= 0.0 -> {
-                ResolvedCharge(
-                    rover = rover,
-                    baseBatteryWh = baseBatteryWh,
-                    result = TimedActionResult.ChargeCompleted(status = "low_grid_battery"),
-                )
-            }
-
-            else -> {
-                val deficit = (FactoryConstants.ROVER_BATTERY_CAPACITY_WH - rover.batteryWh).coerceAtLeast(0.0)
-                val maxTransfer = FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN * dtMinutes
-                val transfer = min(deficit, min(maxTransfer, baseBatteryWh))
-                val nextBaseBattery = baseBatteryWh - transfer
-                val nextRoverBattery =
-                    (rover.batteryWh + transfer).coerceAtMost(FactoryConstants.ROVER_BATTERY_CAPACITY_WH)
-                ResolvedCharge(
-                    rover = rover.copy(batteryWh = nextRoverBattery, status = RoverStatus.RUNNING),
-                    baseBatteryWh = nextBaseBattery,
-                    result = TimedActionResult.ChargeCompleted(status = ActionStartOutcome.STATUS_OK, transferred = transfer),
-                )
-            }
+    ): ResolvedCharge {
+        val failure = RoverActionProcessor.chargePreconditionFailure(rover, baseBatteryWh)
+        if (failure != null) {
+            return ResolvedCharge(
+                rover = rover,
+                baseBatteryWh = baseBatteryWh,
+                result = TimedActionResult.ChargeCompleted(status = failure),
+            )
         }
+        val deficit = (FactoryConstants.ROVER_BATTERY_CAPACITY_WH - rover.batteryWh).coerceAtLeast(0.0)
+        val maxTransfer = FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN * dtMinutes
+        val transfer = min(deficit, min(maxTransfer, baseBatteryWh))
+        val nextBaseBattery = baseBatteryWh - transfer
+        val nextRoverBattery =
+            (rover.batteryWh + transfer).coerceAtMost(FactoryConstants.ROVER_BATTERY_CAPACITY_WH)
+        return ResolvedCharge(
+            rover = rover.copy(batteryWh = nextRoverBattery, status = RoverStatus.RUNNING),
+            baseBatteryWh = nextBaseBattery,
+            result = TimedActionResult.ChargeCompleted(status = ActionStartOutcome.STATUS_OK, transferred = transfer),
+        )
+    }
 
     private data class ResolvedAction(
         val rover: RoverState,

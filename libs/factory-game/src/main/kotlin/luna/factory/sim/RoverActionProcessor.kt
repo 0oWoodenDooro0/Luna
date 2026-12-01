@@ -2,6 +2,7 @@ package luna.factory.sim
 
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.HomesteadState
+import luna.factory.domain.RoverState
 import luna.factory.domain.RoverStatus
 import luna.factory.domain.TimedActionState
 import luna.factory.domain.TimedActionType
@@ -123,21 +124,25 @@ object RoverActionProcessor {
         return ActionStartOutcome(status = ActionStartOutcome.STATUS_OK, state = state.copy(rover = updatedRover))
     }
 
+    fun chargePreconditionFailure(
+        rover: RoverState,
+        baseBatteryWh: Double,
+    ): String? =
+        when {
+            rover.status == RoverStatus.STRANDED -> "rover_stranded"
+            rover.position.distanceTo(Vec2.ORIGIN) > FactoryConstants.CHARGER_RADIUS_M -> "no_rover_in_range"
+            rover.batteryWh >= FactoryConstants.ROVER_BATTERY_CAPACITY_WH - 1e-9 -> "rover_full"
+            baseBatteryWh <= 0.0 -> "low_grid_battery"
+            else -> null
+        }
+
     fun startCharge(state: HomesteadState): ActionStartOutcome {
         if (state.station.activeAction != null) {
             return ActionStartOutcome(status = "busy", state = state)
         }
-        if (state.rover.status == RoverStatus.STRANDED) {
-            return ActionStartOutcome(status = "rover_stranded", state = state)
-        }
-        if (state.rover.position.distanceTo(Vec2.ORIGIN) > FactoryConstants.CHARGER_RADIUS_M) {
-            return ActionStartOutcome(status = "no_rover_in_range", state = state)
-        }
-        if (state.rover.batteryWh >= FactoryConstants.ROVER_BATTERY_CAPACITY_WH - 1e-9) {
-            return ActionStartOutcome(status = "rover_full", state = state)
-        }
-        if (state.grid.batteryWh <= 0.0) {
-            return ActionStartOutcome(status = "low_grid_battery", state = state)
+        val failure = chargePreconditionFailure(state.rover, state.grid.batteryWh)
+        if (failure != null) {
+            return ActionStartOutcome(status = failure, state = state)
         }
 
         val updatedStation =

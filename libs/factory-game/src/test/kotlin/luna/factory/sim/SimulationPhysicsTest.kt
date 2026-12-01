@@ -123,4 +123,27 @@ class SimulationPhysicsTest {
         assertEquals(50.0, state.rover.batteryWh, 1e-6)
         assertEquals(RoverStatus.RUNNING, state.rover.status)
     }
+
+    @Test
+    fun `chargerTransferRateWhPerMin is zero when idle in range and max rate only during active charge`() {
+        val base = HomesteadGenerator.create(HomesteadId("g1", "u1"), seed = 1L)
+        val idleInRange =
+            base.copy(
+                rover =
+                    base.rover.copy(
+                        position = Vec2(2.0, 0.0),
+                        batteryWh = 20.0,
+                        status = RoverStatus.RUNNING,
+                    ),
+            )
+        assertEquals(0.0, SimulationEngine.chargerTransferRateWhPerMin(idleInRange), 1e-6)
+
+        val started = RoverActionProcessor.startCharge(idleInRange)
+        assertEquals("ok", started.status)
+        assertEquals(
+            FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN,
+            SimulationEngine.chargerTransferRateWhPerMin(started.state),
+            1e-6,
+        )
+    }
 }
