@@ -45,6 +45,13 @@ class PluginLifecycleSeamTest {
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
                     database = mockk(relaxed = true),
+                    env =
+                        EnvReader.of(
+                            mapOf(
+                                "PLUGINS_SCOPE_A_ENABLED" to "true",
+                                "PLUGINS_SCOPE_B_ENABLED" to "true",
+                            ),
+                        ),
                     interactionRouter = sharedRouter,
                     dataDir = customDataDir,
                 )

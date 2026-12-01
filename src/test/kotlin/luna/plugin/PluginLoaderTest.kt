@@ -58,7 +58,14 @@ class PluginLoaderTest {
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
                     database = mockk(relaxed = true),
-                    env = EnvReader.of(mapOf("ENV" to "test")),
+                    env =
+                        EnvReader.of(
+                            mapOf(
+                                "ENV" to "test",
+                                "PLUGINS_PLUGIN_A_ENABLED" to "true",
+                                "PLUGINS_PLUGIN_B_ENABLED" to "true",
+                            ),
+                        ),
                 )
 
             loader.initializePlugins(context)
@@ -122,7 +129,7 @@ class PluginLoaderTest {
             val loader = PluginLoader(plugins = listOf(brokenPlugin))
             val context =
                 mockk<PluginContext>(relaxed = true) {
-                    every { env } returns EnvReader.of()
+                    every { env } returns EnvReader.of("PLUGINS_BROKEN_PLUGIN_ENABLED" to "true")
                 }
 
             val exception =
@@ -151,7 +158,13 @@ class PluginLoaderTest {
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
                     database = mockk(relaxed = true),
-                    env = EnvReader.of(mapOf("plugins.optional-plugin.enabled" to "false")),
+                    env =
+                        EnvReader.of(
+                            mapOf(
+                                "PLUGINS_OPTIONAL_PLUGIN_ENABLED" to "true",
+                                "plugins.optional-plugin.enabled" to "false",
+                            ),
+                        ),
                 )
 
             loader.initializePlugins(context)
@@ -178,7 +191,13 @@ class PluginLoaderTest {
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
                     database = mockk(relaxed = true),
-                    env = EnvReader.of(mapOf("plugins.disabled" to "feature-y, feature-x, feature-z")),
+                    env =
+                        EnvReader.of(
+                            mapOf(
+                                "PLUGINS_FEATURE_X_ENABLED" to "true",
+                                "plugins.disabled" to "feature-y, feature-x, feature-z",
+                            ),
+                        ),
                 )
 
             loader.initializePlugins(context)
@@ -205,7 +224,13 @@ class PluginLoaderTest {
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
                     database = mockk(relaxed = true),
-                    env = EnvReader.of(mapOf("PLUGINS_DISABLED" to "undercover, social-preview")),
+                    env =
+                        EnvReader.of(
+                            mapOf(
+                                "PLUGINS_SOCIAL_PREVIEW_ENABLED" to "true",
+                                "PLUGINS_DISABLED" to "undercover, social-preview",
+                            ),
+                        ),
                 )
 
             loader.initializePlugins(context)
@@ -241,7 +266,7 @@ class PluginLoaderTest {
         }
 
     @Test
-    fun `plugin loader enables plugins by default when PLUGINS_NAME_ENABLED is blank`() =
+    fun `plugin loader skips plugins by default when PLUGINS_NAME_ENABLED is unset or blank`() =
         runTest {
             var initialized = false
             val plugin =
@@ -253,18 +278,29 @@ class PluginLoaderTest {
                     }
                 }
 
-            val loader = PluginLoader(plugins = listOf(plugin))
-            val context =
+            val unsetContext =
+                DefaultPluginContext(
+                    kord = mockk(relaxed = true),
+                    routing = mockk(relaxed = true),
+                    database = mockk(relaxed = true),
+                    env = EnvReader.of(),
+                )
+            val unsetLoader = PluginLoader(plugins = listOf(plugin))
+            unsetLoader.initializePlugins(unsetContext)
+            assertFalse(initialized, "Unset PLUGINS_SOCIAL_PREVIEW_ENABLED should default to disabled")
+            assertEquals(0, unsetLoader.plugins.size)
+
+            val blankContext =
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
                     database = mockk(relaxed = true),
                     env = EnvReader.of("PLUGINS_SOCIAL_PREVIEW_ENABLED" to "   "),
                 )
-
-            loader.initializePlugins(context)
-            assertTrue(initialized, "Blank PLUGINS_SOCIAL_PREVIEW_ENABLED should default to enabled")
-            assertEquals(1, loader.plugins.size)
+            val blankLoader = PluginLoader(plugins = listOf(plugin))
+            blankLoader.initializePlugins(blankContext)
+            assertFalse(initialized, "Blank PLUGINS_SOCIAL_PREVIEW_ENABLED should default to disabled")
+            assertEquals(0, blankLoader.plugins.size)
         }
 
     @Test

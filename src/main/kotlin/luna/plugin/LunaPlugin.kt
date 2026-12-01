@@ -13,9 +13,10 @@ interface LunaPlugin {
 
     /**
      * Whether this plugin is enabled when its `PLUGINS_<NAME>_ENABLED` env variable is unset.
+     * Defaults to `false` (opt-in) so deployments explicitly enable only the plugins they need.
      */
     val defaultEnabled: Boolean
-        get() = true
+        get() = false
 
     /**
      * Called by Luna Host during startup to inject runtime capabilities and configure

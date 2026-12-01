@@ -23,7 +23,6 @@ class FactoryGamePlugin(
     },
 ) : LunaPlugin {
     override val name: String = "factory-game"
-    override val defaultEnabled: Boolean = false
 
     internal var gameDatabase: Database? = null
         private set

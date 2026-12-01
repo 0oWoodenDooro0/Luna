@@ -57,7 +57,7 @@ class PluginLoader(
     /**
      * Initializes all discovered plugins with the provided [context].
      * Discovers plugins via [loadPlugins] if not already loaded.
-     * Skips plugins that are disabled via configuration (e.g. `PLUGINS_<NAME>_ENABLED=false`).
+     * Skips plugins that are disabled via configuration (default: `false`; opt-in via `PLUGINS_<NAME>_ENABLED=true`).
      */
     suspend fun initializePlugins(context: PluginContext) {
         if (!discovered) {
