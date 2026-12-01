@@ -15,6 +15,7 @@ import dev.kord.rest.builder.component.option
 import dev.kord.rest.builder.message.MessageBuilder
 import dev.kord.rest.builder.message.actionRow
 import dev.kord.rest.builder.message.embed
+import luna.factory.docs.MachineDocCatalog
 import luna.factory.service.DashboardSnapshot
 import luna.factory.service.FactoryGameService
 import luna.plugin.InteractionRouter
@@ -69,6 +70,11 @@ class FactoryInteractionHandler(
     }
 
     suspend fun handleButton(interaction: ButtonInteraction) {
+        if (interaction.componentId.startsWith(BTN_DOCS_PREFIX)) {
+            handleDocsPageButton(interaction)
+            return
+        }
+
         val (service, guildId, userId) =
             when (
                 val resolved =
@@ -106,6 +112,24 @@ class FactoryInteractionHandler(
                     content = "未知的 Factory 按鈕操作。"
                 }
             }
+        }
+    }
+
+    private suspend fun handleDocsPageButton(interaction: ButtonInteraction) {
+        val parts = interaction.componentId.removePrefix(BTN_DOCS_PREFIX).split(":")
+        val direction = parts.getOrNull(0)
+        val docId = parts.getOrNull(1)
+        val currentPage = parts.getOrNull(2)?.toIntOrNull()
+        val pages = docId?.let { resolveDocsPages(it) }
+        if (pages == null || currentPage == null || (direction != "prev" && direction != "next")) {
+            interaction.deferEphemeralResponse().respond {
+                content = "無效的文件分頁操作。"
+            }
+            return
+        }
+        val targetPage = if (direction == "prev") currentPage - 1 else currentPage + 1
+        interaction.deferEphemeralMessageUpdate().edit {
+            populateDocsMessage(this, docId, pages, targetPage)
         }
     }
 
@@ -185,6 +209,8 @@ class FactoryInteractionHandler(
         const val MODAL_PREFIX: String = "factory:modal:"
 
         const val BTN_REFRESH: String = "factory:btn:refresh"
+        const val BTN_DOCS_PREFIX: String = "factory:btn:docs:"
+        const val DOC_ID_LUA_BASICS: String = "lua-basics"
         const val SELECT_EDIT_MACHINE: String = "factory:select:edit"
         const val MODAL_EDIT_PREFIX: String = "factory:modal:edit:"
         const val MODAL_INPUT_FIRMWARE: String = "firmware"
@@ -193,6 +219,39 @@ class FactoryInteractionHandler(
         const val GUILD_ONLY_ERROR: String = "⚠️ `/factory` 遊戲指令僅限在 Discord 伺服器中使用（`/factory docs` 可於私訊使用）。"
         const val SERVICE_UNAVAILABLE_ERROR: String = "⚠️ Factory Game 服務尚未就緒，請稍後再試。"
         const val HOMESTEAD_NOT_FOUND_ERROR: String = "ℹ️ 你尚未建立基地，請先執行 `/factory start`。"
+
+        fun resolveDocsPages(docId: String): List<String>? =
+            if (docId == DOC_ID_LUA_BASICS) {
+                MachineDocCatalog.paginateLuaBasicsForDiscord()
+            } else {
+                MachineDocCatalog.findByIdOrAlias(docId)?.let { MachineDocCatalog.paginateForDiscord(it) }
+            }
+
+        fun populateDocsMessage(
+            builder: MessageBuilder,
+            docId: String,
+            pages: List<String>,
+            pageIndex: Int,
+        ) {
+            val safeIndex = pageIndex.coerceIn(0, pages.lastIndex)
+            builder.content = pages[safeIndex]
+            if (pages.size > 1) {
+                builder.actionRow {
+                    interactionButton(ButtonStyle.Secondary, "${BTN_DOCS_PREFIX}prev:$docId:$safeIndex") {
+                        label = "上一頁"
+                        disabled = safeIndex == 0
+                    }
+                    interactionButton(ButtonStyle.Secondary, "${BTN_DOCS_PREFIX}page:$docId:$safeIndex") {
+                        label = "${safeIndex + 1} / ${pages.size}"
+                        disabled = true
+                    }
+                    interactionButton(ButtonStyle.Secondary, "${BTN_DOCS_PREFIX}next:$docId:$safeIndex") {
+                        label = "下一頁"
+                        disabled = safeIndex >= pages.lastIndex
+                    }
+                }
+            }
+        }
 
         fun populateDashboardMessage(
             builder: MessageBuilder,

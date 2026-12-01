@@ -62,8 +62,29 @@ class FactoryCommand(
         val subCommand = interaction.command as? SubCommand
         if (subCommand?.name == SUBCOMMAND_DOCS) {
             val response = interaction.deferEphemeralResponse()
+            val query = subCommand.strings[OPTION_PACKAGE]?.trim().orEmpty()
+            if (query.isEmpty()) {
+                val pages = MachineDocCatalog.paginateLuaBasicsForDiscord()
+                response.respond {
+                    FactoryInteractionHandler.populateDocsMessage(
+                        this,
+                        FactoryInteractionHandler.DOC_ID_LUA_BASICS,
+                        pages,
+                        pageIndex = 0,
+                    )
+                }
+                return
+            }
+            val doc = MachineDocCatalog.findByIdOrAlias(query)
+            if (doc == null) {
+                response.respond {
+                    content = resolveDocsResponse(query)
+                }
+                return
+            }
+            val pages = MachineDocCatalog.paginateForDiscord(doc)
             response.respond {
-                content = resolveDocsResponse(subCommand.strings[OPTION_PACKAGE])
+                FactoryInteractionHandler.populateDocsMessage(this, doc.id, pages, pageIndex = 0)
             }
             return
         }

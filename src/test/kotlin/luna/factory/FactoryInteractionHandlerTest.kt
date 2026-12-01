@@ -148,6 +148,67 @@ class FactoryInteractionHandlerTest {
         }
 
     @Test
+    fun `docs pagination buttons flip rover pages in DMs without requiring guild context`() =
+        runTest {
+            val handler = FactoryInteractionHandler(serviceProvider = { null })
+            val router = InteractionRouter()
+            handler.registerRoutes(router)
+
+            val (kord, _, captured) = setupMockRest()
+            val mockUser = mockk<User>(relaxed = true) { every { id } returns Snowflake(2002L) }
+            val updateDeferred =
+                mockk<EphemeralMessageInteractionResponseBehavior>(relaxed = true) {
+                    every { this@mockk.kord } returns kord
+                    every { applicationId } returns Snowflake(999L)
+                    every { token } returns "tok"
+                }
+
+            val nextBtn =
+                mockk<ButtonInteraction>(relaxed = true) {
+                    every { this@mockk.kord } returns kord
+                    every { user } returns mockUser
+                    every { componentId } returns "${FactoryInteractionHandler.BTN_DOCS_PREFIX}next:rover:0"
+                    every { data.guildId.value } returns null
+                    coEvery { deferEphemeralMessageUpdate() } returns updateDeferred
+                }
+            assertTrue(router.dispatchButton(nextBtn), "Docs next button should route via InteractionRouter")
+            val page2Content =
+                captured.modify
+                    ?.request
+                    ?.content
+                    ?.value
+                    .orEmpty()
+            assertTrue(page2Content.contains("## Example"), "Page 2 of rover doc should show Example section")
+            val page2Buttons =
+                captured.modify
+                    ?.request
+                    ?.components
+                    ?.value
+                    ?.firstOrNull()
+                    ?.components
+                    ?.value
+                    .orEmpty()
+            assertEquals("2 / 2", page2Buttons[1].label.value)
+
+            val prevBtn =
+                mockk<ButtonInteraction>(relaxed = true) {
+                    every { this@mockk.kord } returns kord
+                    every { user } returns mockUser
+                    every { componentId } returns "${FactoryInteractionHandler.BTN_DOCS_PREFIX}prev:rover:1"
+                    every { data.guildId.value } returns null
+                    coEvery { deferEphemeralMessageUpdate() } returns updateDeferred
+                }
+            assertTrue(router.dispatchButton(prevBtn), "Docs prev button should route via InteractionRouter")
+            val page1Content =
+                captured.modify
+                    ?.request
+                    ?.content
+                    ?.value
+                    .orEmpty()
+            assertTrue(page1Content.contains("# package `rover`"), "Page 1 of rover doc should show package header")
+        }
+
+    @Test
     fun `select menu opens pre-filled modal and modal submit updates firmware or preserves on syntax error`() =
         runTest {
             val svc = createService()
