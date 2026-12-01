@@ -50,7 +50,7 @@ object PackageDocCatalog {
                 id = "station",
                 displayName = "package station（充電站與救援）",
                 aliases = listOf("station", "charging-station", "charger", "rescue", "充電站", "救援無人機"),
-                summary = "基地充電站遙測與救援無人機派遣套件。",
+                summary = "基地充電站控制與救援無人機派遣套件。",
                 docPath = "docs/factory-game/packages/station.md",
             ),
             PackageDoc(
