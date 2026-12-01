@@ -15,7 +15,7 @@ import dev.kord.rest.builder.component.option
 import dev.kord.rest.builder.message.MessageBuilder
 import dev.kord.rest.builder.message.actionRow
 import dev.kord.rest.builder.message.embed
-import luna.factory.docs.MachineDocCatalog
+import luna.factory.docs.PackageDocCatalog
 import luna.factory.service.DashboardSnapshot
 import luna.factory.service.FactoryGameService
 import luna.plugin.InteractionRouter
@@ -222,9 +222,9 @@ class FactoryInteractionHandler(
 
         fun resolveDocsPages(docId: String): List<String>? =
             if (docId == DOC_ID_LUA_BASICS) {
-                MachineDocCatalog.paginateLuaBasicsForDiscord()
+                PackageDocCatalog.paginateLuaBasicsForDiscord()
             } else {
-                MachineDocCatalog.findByIdOrAlias(docId)?.let { MachineDocCatalog.paginateForDiscord(it) }
+                PackageDocCatalog.findByIdOrAlias(docId)?.let { PackageDocCatalog.paginateForDiscord(it) }
             }
 
         fun populateDocsMessage(

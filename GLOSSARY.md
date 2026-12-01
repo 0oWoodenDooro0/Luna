@@ -328,7 +328,7 @@ _Avoid_: Machine API, sub-object, hardware skill, flat command
 The standalone Lua script bound one-to-one to a single programmable `Machine`—starting blank until written by the player—that controls the machine through its `Machine Module` APIs without exposing manual coroutine `yield`, `wait`, or `step` primitives.
 _Avoid_: Bot script, macro, shared array script, behavior tree
 
-**Machine Documentation Catalog**:
+**Package Documentation Catalog**:
 The single-source-of-truth registry of `Factory Game` Lua 5.4 basics (`docs/factory-game/lua-basics.md`) and per-namespace package docs (`docs/factory-game/packages/*.md`) shared between repository Markdown documentation and Discord's `/factory docs` command.
 _Avoid_: Help text, command manual, wiki dump
 
