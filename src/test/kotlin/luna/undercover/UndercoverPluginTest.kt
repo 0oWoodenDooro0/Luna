@@ -5,9 +5,9 @@ import dev.kord.common.entity.optional.OptionalSnowflake
 import dev.kord.core.Kord
 import dev.kord.core.behavior.interaction.response.DeferredEphemeralMessageInteractionResponseBehavior
 import dev.kord.core.cache.data.InteractionData
+import dev.kord.core.entity.interaction.ChatInputCommandInteraction
 import dev.kord.core.entity.interaction.SelectMenuInteraction
 import dev.kord.core.event.Event
-import dev.kord.core.event.interaction.SelectMenuInteractionCreateEvent
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -18,11 +18,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import luna.core.Command
 import luna.plugin.DefaultPluginContext
+import luna.plugin.InteractionRouter
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -75,17 +77,40 @@ class UndercoverPluginTest {
                     revealCommand = mockRevealCommand,
                 )
 
+            val router = InteractionRouter()
             val context =
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     database = createTestDb(),
+                    interactionRouter = router,
                 )
 
             plugin.initialize(context)
 
             coVerify(exactly = 1) { mockUndercoverCommand.register(mockKord) }
             coVerify(exactly = 1) { mockRevealCommand.register(mockKord) }
+            assertEquals(0, eventFlow.subscriptionCount.value)
+
+            val undercoverInteraction =
+                mockk<ChatInputCommandInteraction>(relaxed = true) {
+                    every { command.rootName } returns "undercover"
+                }
+            val revealInteraction =
+                mockk<ChatInputCommandInteraction>(relaxed = true) {
+                    every { command.rootName } returns "reveal"
+                }
+
+            assertTrue(
+                router.dispatchSlashCommand(undercoverInteraction),
+                "undercover command should route through InteractionRouter",
+            )
+            assertTrue(
+                router.dispatchSlashCommand(revealInteraction),
+                "reveal command should route through InteractionRouter",
+            )
+            coVerify(exactly = 1) { mockUndercoverCommand.handle(undercoverInteraction) }
+            coVerify(exactly = 1) { mockRevealCommand.handle(revealInteraction) }
         }
 
     @Test
@@ -93,6 +118,7 @@ class UndercoverPluginTest {
         runTest {
             val eventFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventFlow)
+            val router = InteractionRouter()
 
             val plugin = UndercoverPlugin()
             val context =
@@ -100,6 +126,7 @@ class UndercoverPluginTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     database = createTestDb(),
+                    interactionRouter = router,
                 )
             plugin.initialize(context)
 
@@ -117,12 +144,10 @@ class UndercoverPluginTest {
                 }
             coEvery { mockInteraction.deferEphemeralResponse() } returns mockResponse
 
-            val event =
-                mockk<SelectMenuInteractionCreateEvent>(relaxed = true) {
-                    every { interaction } returns mockInteraction
-                }
-
-            eventFlow.emit(event)
+            assertTrue(
+                router.dispatchSelectMenu(mockInteraction),
+                "undercover_vote select menu should route through InteractionRouter",
+            )
 
             coVerify(exactly = 1) { mockInteraction.deferEphemeralResponse() }
         }
@@ -140,6 +165,7 @@ class UndercoverPluginTest {
             val nonPlayerId = Snowflake(9999L)
             val eventFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventFlow)
+            val router = InteractionRouter()
 
             val plugin = UndercoverPlugin()
             val context =
@@ -147,6 +173,7 @@ class UndercoverPluginTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     database = createTestDb(),
+                    interactionRouter = router,
                 )
             plugin.initialize(context)
 
@@ -164,16 +191,14 @@ class UndercoverPluginTest {
                 }
             coEvery { mockInteraction.deferEphemeralResponse() } returns mockResponse
 
-            val event =
-                mockk<SelectMenuInteractionCreateEvent>(relaxed = true) {
-                    every { interaction } returns mockInteraction
-                }
-
-            eventFlow.emit(event)
+            assertTrue(
+                router.dispatchSelectMenu(mockInteraction),
+                "undercover_vote select menu should route through InteractionRouter",
+            )
 
             val game = UndercoverManager.activeGames[guildId]
             assertNotNull(game)
-            assertTrue(game.votes.isEmpty())
+            assertTrue(game.votes.isEmpty(), "Non-player vote should not be recorded")
             coVerify(exactly = 1) { mockInteraction.deferEphemeralResponse() }
         }
 
@@ -194,6 +219,7 @@ class UndercoverPluginTest {
 
             val eventFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventFlow)
+            val router = InteractionRouter()
 
             val plugin = UndercoverPlugin()
             val context =
@@ -201,6 +227,7 @@ class UndercoverPluginTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     database = createTestDb(),
+                    interactionRouter = router,
                 )
             plugin.initialize(context)
 
@@ -218,12 +245,10 @@ class UndercoverPluginTest {
                 }
             coEvery { mockInteraction.deferEphemeralResponse() } returns mockResponse
 
-            val event =
-                mockk<SelectMenuInteractionCreateEvent>(relaxed = true) {
-                    every { interaction } returns mockInteraction
-                }
-
-            eventFlow.emit(event)
+            assertTrue(
+                router.dispatchSelectMenu(mockInteraction),
+                "undercover_vote select menu should route through InteractionRouter",
+            )
 
             val game = UndercoverManager.activeGames[guildId]
             assertNotNull(game)
@@ -236,6 +261,7 @@ class UndercoverPluginTest {
         runTest {
             val eventFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventFlow)
+            val router = InteractionRouter()
 
             val plugin = UndercoverPlugin()
             val context =
@@ -243,6 +269,7 @@ class UndercoverPluginTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     database = createTestDb(),
+                    interactionRouter = router,
                 )
             plugin.initialize(context)
 
@@ -250,14 +277,20 @@ class UndercoverPluginTest {
                 mockk<SelectMenuInteraction>(relaxed = true) {
                     every { componentId } returns "other_component"
                 }
-            val event =
-                mockk<SelectMenuInteractionCreateEvent>(relaxed = true) {
-                    every { interaction } returns mockInteraction
-                }
 
-            eventFlow.emit(event)
+            assertFalse(
+                router.dispatchSelectMenu(mockInteraction),
+                "Unrelated select menu componentId should not match UndercoverPlugin route",
+            )
+
+            val prefixedInteraction =
+                mockk<SelectMenuInteraction>(relaxed = true) {
+                    every { componentId } returns "${UndercoverPlugin.VOTE_COMPONENT_ID}_other"
+                }
+            router.dispatchSelectMenu(prefixedInteraction)
 
             coVerify(exactly = 0) { mockInteraction.deferEphemeralResponse() }
+            coVerify(exactly = 0) { prefixedInteraction.deferEphemeralResponse() }
         }
 
     @Test

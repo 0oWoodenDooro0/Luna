@@ -1,11 +1,7 @@
 package luna.chatter
 
 import dev.kord.core.Kord
-import dev.kord.core.event.interaction.ChatInputCommandInteractionCreateEvent
-import dev.kord.core.on
 import io.ktor.client.HttpClient
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import luna.chatter.emoji.ChatterEmojiService
 import luna.chatter.emoji.ChatterEmojiVisionResolver
@@ -27,19 +23,11 @@ import luna.core.JsonLogger
 import luna.core.ai.GeminiHttpClientFactory
 import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.SocialPeekFactory
+import luna.plugin.InteractionRouter
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
 import org.slf4j.LoggerFactory
 import java.time.ZoneId
-
-internal fun safeScope(kord: Kord): CoroutineScope {
-    val hasValidContext =
-        runCatching {
-            kord.coroutineContext.fold(true) { acc, _ -> acc }
-        }.getOrDefault(false)
-
-    return if (hasValidContext) kord else CoroutineScope(Dispatchers.Default)
-}
 
 /**
  * Luna Plugin encapsulating autonomous conversational participation in Discord channels (Chatter).
@@ -107,7 +95,6 @@ class ChatterPlugin(
         internal set
 
     private var registrationJob: Job? = null
-    private var scheduleCommandJob: Job? = null
 
     override suspend fun initialize(context: PluginContext) {
         val chatterConfig = ChatterConfig.from(context.env)
@@ -338,9 +325,14 @@ class ChatterPlugin(
             }
         }
 
-        val scope = safeScope(context.kord)
-        initializedMemoryService?.start(kord = context.kord, scope = scope, chatterEnabled = chatterEnabled)
-        registerScheduleCommand(kord = context.kord, scope = scope)
+        val scope = context.pluginScope
+        initializedMemoryService?.start(
+            kord = context.kord,
+            scope = scope,
+            interactionRouter = context.interactionRouter,
+            chatterEnabled = chatterEnabled,
+        )
+        registerScheduleCommand(kord = context.kord, interactionRouter = context.interactionRouter)
 
         if (!chatterConfig.isConfigured) {
             logger.info("GEMINI_API_KEY is not configured; ChatterPlugin running in disabled mode")
@@ -367,8 +359,6 @@ class ChatterPlugin(
         registrationJob?.cancel()
         presenceReadyJob?.cancel()
         presenceReadyJob = null
-        scheduleCommandJob?.cancel()
-        scheduleCommandJob = null
         scheduleCommand = null
         scheduleCoordinator?.shutdown()
         scheduleCoordinator = null
@@ -383,7 +373,7 @@ class ChatterPlugin(
 
     private suspend fun registerScheduleCommand(
         kord: Kord,
-        scope: CoroutineScope,
+        interactionRouter: InteractionRouter,
     ) {
         val scheduleProvider =
             object : DailyScheduleProvider {
@@ -397,38 +387,36 @@ class ChatterPlugin(
         this.scheduleCommand = command
         try {
             command.register(kord)
-            scheduleCommandJob =
-                kord.on<ChatInputCommandInteractionCreateEvent>(scope = scope) {
-                    if (interaction.command.rootName == command.name) {
-                        try {
-                            command.handle(interaction)
-                            JsonLogger.log(
-                                layer = "COMMAND",
-                                component = command.javaClass.simpleName,
-                                operation = "handle",
-                                data =
-                                    mapOf(
-                                        "userId" to interaction.user.id.toString(),
-                                        "command" to command.name,
-                                    ),
-                            )
-                        } catch (e: Exception) {
-                            JsonLogger.error(
-                                layer = "COMMAND",
-                                component = command.javaClass.simpleName,
-                                operation = "handle",
-                                data =
-                                    mapOf(
-                                        "userId" to interaction.user.id.toString(),
-                                        "command" to command.name,
-                                    ),
-                                errorMessage = e.message,
-                            )
-                        }
-                    }
-                }
         } catch (e: Exception) {
             logger.warn("Could not register /schedule command to Kord: {}", e.message)
+        }
+
+        interactionRouter.registerSlashCommand(command.name) { interaction ->
+            try {
+                command.handle(interaction)
+                JsonLogger.log(
+                    layer = "COMMAND",
+                    component = command.javaClass.simpleName,
+                    operation = "handle",
+                    data =
+                        mapOf(
+                            "userId" to interaction.user.id.toString(),
+                            "command" to command.name,
+                        ),
+                )
+            } catch (e: Exception) {
+                JsonLogger.error(
+                    layer = "COMMAND",
+                    component = command.javaClass.simpleName,
+                    operation = "handle",
+                    data =
+                        mapOf(
+                            "userId" to interaction.user.id.toString(),
+                            "command" to command.name,
+                        ),
+                    errorMessage = e.message,
+                )
+            }
         }
     }
 

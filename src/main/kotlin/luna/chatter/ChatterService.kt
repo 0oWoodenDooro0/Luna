@@ -109,7 +109,7 @@ class ChatterService(
      */
     fun register(
         kord: Kord,
-        scope: CoroutineScope = safeScope(kord),
+        scope: CoroutineScope = kord,
     ): Job {
         val parentJob = Job(scope.coroutineContext[Job])
         val listenerScope = CoroutineScope(scope.coroutineContext + parentJob)

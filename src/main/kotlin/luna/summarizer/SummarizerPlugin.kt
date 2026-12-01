@@ -166,7 +166,7 @@ class SummarizerPlugin(
         this.summaryService = service
 
         try {
-            service.register(context.kord)
+            service.register(context.kord, scope = context.pluginScope)
         } catch (e: Exception) {
             logger.warn("Could not register reaction listener to Kord: {}", e.message)
         }

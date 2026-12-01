@@ -4,17 +4,20 @@ import dev.kord.common.entity.Snowflake
 import dev.kord.core.Kord
 import dev.kord.core.entity.interaction.ChatInputCommandInteraction
 import dev.kord.core.event.Event
-import dev.kord.core.event.interaction.ChatInputCommandInteractionCreateEvent
 import dev.kord.core.event.message.MessageCreateEvent
-import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import luna.config.EnvReader
 import luna.core.Command
 import luna.plugin.DefaultPluginContext
+import luna.plugin.InteractionRouter
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -22,6 +25,7 @@ import org.junit.jupiter.api.Test
 import java.util.UUID
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -100,11 +104,13 @@ class SocialPreviewPluginTest {
         }
 
     @Test
-    fun `initialize attaches slash command interaction handler for preview command`() =
+    fun `initialize routes preview slash command through interactionRouter without duplicate kord interaction listener`() =
         runTest {
             val db = createTestDb()
             val eventsFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventsFlow)
+            val router = InteractionRouter()
+            val pluginScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
             val mockCommand =
                 mockk<Command>(relaxed = true) {
@@ -116,6 +122,8 @@ class SocialPreviewPluginTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     database = db,
+                    interactionRouter = router,
+                    pluginScope = pluginScope,
                 )
 
             val plugin = SocialPreviewPlugin(commandFactory = { mockCommand })
@@ -126,14 +134,17 @@ class SocialPreviewPluginTest {
                     every { command.rootName } returns "preview"
                     every { user.id } returns Snowflake(123456789L)
                 }
-            val event =
-                mockk<ChatInputCommandInteractionCreateEvent>(relaxed = true) {
-                    every { this@mockk.interaction } returns interaction
-                }
 
-            eventsFlow.emit(event)
-
+            assertTrue(
+                router.dispatchSlashCommand(interaction),
+                "preview slash command should route through InteractionRouter",
+            )
             coVerify(exactly = 1) { mockCommand.handle(interaction) }
+
+            // Only the MessageCreateEvent listener should subscribe to kord.events, and cancelling pluginScope cancels it.
+            assertEquals(1, eventsFlow.subscriptionCount.value)
+            pluginScope.cancel()
+            assertEquals(0, eventsFlow.subscriptionCount.value)
         }
 
     @Test
@@ -142,6 +153,8 @@ class SocialPreviewPluginTest {
             val db = createTestDb()
             val eventsFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventsFlow)
+            val router = InteractionRouter()
+            val pluginScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
             val mockCommand =
                 mockk<Command>(relaxed = true) {
@@ -153,6 +166,8 @@ class SocialPreviewPluginTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     database = db,
+                    interactionRouter = router,
+                    pluginScope = pluginScope,
                 )
 
             val plugin = SocialPreviewPlugin(commandFactory = { mockCommand })
@@ -162,14 +177,13 @@ class SocialPreviewPluginTest {
                 mockk<ChatInputCommandInteraction>(relaxed = true) {
                     every { command.rootName } returns "shorten"
                 }
-            val event =
-                mockk<ChatInputCommandInteractionCreateEvent>(relaxed = true) {
-                    every { this@mockk.interaction } returns otherInteraction
-                }
 
-            eventsFlow.emit(event)
-
+            assertFalse(
+                router.dispatchSlashCommand(otherInteraction),
+                "Unrelated slash command should not match SocialPreviewPlugin route",
+            )
             coVerify(exactly = 0) { mockCommand.handle(any()) }
+            pluginScope.cancel()
         }
 
     @Test

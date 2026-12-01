@@ -8,6 +8,7 @@ import dev.kord.core.entity.ReactionEmoji
 import dev.kord.core.event.message.ReactionAddEvent
 import dev.kord.core.on
 import dev.kord.rest.builder.message.allowedMentions
+import kotlinx.coroutines.CoroutineScope
 import luna.core.JsonLogger
 import luna.core.SummaryMessageRegistry
 import luna.core.SummaryRegistry
@@ -93,9 +94,12 @@ class SummaryService(
     private val logger = LoggerFactory.getLogger(SummaryService::class.java)
     private val statusCache = BoundedStatusCache()
 
-    fun register(kord: Kord) {
+    fun register(
+        kord: Kord,
+        scope: CoroutineScope = kord,
+    ) {
         collector.noiseFilter.setKord(kord)
-        kord.on<ReactionAddEvent> {
+        kord.on<ReactionAddEvent>(scope = scope) {
             handleReaction(this)
         }
         logger.info(
