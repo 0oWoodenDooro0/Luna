@@ -8,7 +8,7 @@ import dev.kord.rest.builder.interaction.attachment
 import dev.kord.rest.builder.interaction.string
 import dev.kord.rest.builder.interaction.subCommand
 import luna.core.Command
-import luna.factory.docs.MachineDocCatalog
+import luna.factory.docs.PackageDocCatalog
 import luna.factory.domain.ShopSku
 import luna.factory.service.FactoryGameService
 
@@ -50,7 +50,7 @@ class FactoryCommand(
             subCommand(SUBCOMMAND_DOCS, "查詢 Lua 5.4 基礎語法介紹或各套件 API 文件") {
                 string(OPTION_PACKAGE, "套件名稱（留空顯示 Lua 基礎語法介紹）") {
                     required = false
-                    MachineDocCatalog.all.forEach { doc ->
+                    PackageDocCatalog.all.forEach { doc ->
                         choice(doc.displayName, doc.id)
                     }
                 }
@@ -64,7 +64,7 @@ class FactoryCommand(
             val response = interaction.deferEphemeralResponse()
             val query = subCommand.strings[OPTION_PACKAGE]?.trim().orEmpty()
             if (query.isEmpty()) {
-                val pages = MachineDocCatalog.paginateLuaBasicsForDiscord()
+                val pages = PackageDocCatalog.paginateLuaBasicsForDiscord()
                 response.respond {
                     FactoryInteractionHandler.populateDocsMessage(
                         this,
@@ -75,14 +75,14 @@ class FactoryCommand(
                 }
                 return
             }
-            val doc = MachineDocCatalog.findByIdOrAlias(query)
+            val doc = PackageDocCatalog.findByIdOrAlias(query)
             if (doc == null) {
                 response.respond {
                     content = unknownPackageMessage(query)
                 }
                 return
             }
-            val pages = MachineDocCatalog.paginateForDiscord(doc)
+            val pages = PackageDocCatalog.paginateForDiscord(doc)
             response.respond {
                 FactoryInteractionHandler.populateDocsMessage(this, doc.id, pages, pageIndex = 0)
             }
@@ -247,14 +247,14 @@ class FactoryCommand(
     internal fun resolveDocsResponse(packageQuery: String?): String {
         val query = packageQuery?.trim().orEmpty()
         if (query.isEmpty()) {
-            return MachineDocCatalog.formatLuaBasicsForDiscord()
+            return PackageDocCatalog.formatLuaBasicsForDiscord()
         }
-        val doc = MachineDocCatalog.findByIdOrAlias(query) ?: return unknownPackageMessage(query)
-        return MachineDocCatalog.formatForDiscord(doc)
+        val doc = PackageDocCatalog.findByIdOrAlias(query) ?: return unknownPackageMessage(query)
+        return PackageDocCatalog.formatForDiscord(doc)
     }
 
     private fun unknownPackageMessage(query: String): String {
-        val validIds = MachineDocCatalog.all.joinToString("、") { "`${it.id}`" }
+        val validIds = PackageDocCatalog.all.joinToString("、") { "`${it.id}`" }
         return "找不到套件「$query」。可查詢的套件：$validIds。"
     }
 

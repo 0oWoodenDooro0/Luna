@@ -30,7 +30,7 @@ Phase 1 收斂為**「單圖開荒探測車 × 追日太陽能 × 每週交易�
 
 ## 3. Luna 整合架構與記憶體限制
 
-- **隔離子模組**：純 Kotlin 領域模型、模擬引擎、`MachineDocCatalog` 與獨立 SQLite（`./.data/factory-game.db`）位於 `:libs:factory-game`（零 Kord／零 Ktor 依賴）。
+- **隔離子模組**：純 Kotlin 領域模型、模擬引擎、`PackageDocCatalog` 與獨立 SQLite（`./.data/factory-game.db`）位於 `:libs:factory-game`（零 Kord／零 Ktor 依賴）。
 - **薄插件轉接層**：主專案 `FactoryGamePlugin`（`name = "factory-game"`，預設 `PLUGINS_FACTORY_GAME_ENABLED=false`）透過 `PluginContext.interactionRouter`、`pluginScope` 與 `dataDir` 掛載 `/factory` 指令（包含 `/factory docs <machine>`）。
 - **容器記憶體預算**：Luna 正式容器（`Dockerfile`）限制為 `-Xmx384m -XX:+UseSerialGC`。進入 Phase 1 Lua 沙盒實作前，須先於 `:libs:factory-game` 完成 20 人 × 多台機器 coroutine 與空轉攔截的壓測驗證。
 
