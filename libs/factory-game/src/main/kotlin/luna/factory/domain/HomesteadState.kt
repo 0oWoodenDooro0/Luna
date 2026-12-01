@@ -13,6 +13,7 @@ data class HomesteadState(
     val lastRescanGameMinutes: Double = 0.0,
     val credits: Long = 0L,
     val rover: RoverState = RoverState(),
+    val station: StationState = StationState(),
     val solarPanels: List<SolarPanelState> =
         listOf(SolarPanelState(id = "${FactoryConstants.SOLAR_PANEL_ID_PREFIX}1")),
     val grid: BaseGridState = BaseGridState(),

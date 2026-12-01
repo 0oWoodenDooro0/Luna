@@ -44,12 +44,15 @@ class FactoryGameService(
     private class ActiveHomestead(
         var state: HomesteadState,
         val roverRuntime: MachineLuaRuntime,
+        val stationRuntime: MachineLuaRuntime,
         val solarRuntimes: MutableMap<String, MachineLuaRuntime>,
         var pendingRoverAction: TimedActionResult? = null,
+        var pendingStationAction: TimedActionResult? = null,
         var dirty: Boolean = false,
     ) : AutoCloseable {
         override fun close() {
             roverRuntime.close()
+            stationRuntime.close()
             for (runtime in solarRuntimes.values) {
                 runtime.close()
             }
@@ -104,6 +107,10 @@ class FactoryGameService(
                     active.state.rover.firmware
                 }
 
+                machineId == FactoryConstants.STATION_MACHINE_ID -> {
+                    active.state.station.firmware
+                }
+
                 else -> {
                     active.state.solarPanels
                         .firstOrNull { it.id == machineId }
@@ -131,6 +138,15 @@ class FactoryGameService(
                             firmwareLength = state.rover.firmware.length,
                         ),
                     )
+                    add(
+                        MachineRuntimeStatus(
+                            machineId = active.stationRuntime.machineId,
+                            kind = MachineKind.STATION,
+                            status = active.stationRuntime.status,
+                            lastError = active.stationRuntime.lastError,
+                            firmwareLength = state.station.firmware.length,
+                        ),
+                    )
                     for (panel in state.solarPanels) {
                         val rt = active.solarRuntimes[panel.id]
                         if (rt != null) {
@@ -155,7 +171,9 @@ class FactoryGameService(
                 totalSolarOutputWhPerMin = SimulationEngine.totalSolarOutputWhPerMin(state),
                 netGridFlowWhPerMin = SimulationEngine.netGridFlowWhPerMin(state),
                 chargerTransferRateWhPerMin = SimulationEngine.chargerTransferRateWhPerMin(state),
-                canDispatchRescue = RoverActionProcessor.canDispatchRescue(state),
+                canDispatchRescue =
+                    state.rover.status == RoverStatus.STRANDED &&
+                        state.grid.batteryWh >= FactoryConstants.RESCUE_COST_WH,
                 weeklyDemand = WeeklyExchangeSchedule.demandFor(guildId, now),
                 machines = machines,
             )
@@ -182,6 +200,14 @@ class FactoryGameService(
                 machineId == FactoryConstants.ROVER_MACHINE_ID -> {
                     active.state = active.state.copy(rover = active.state.rover.copy(firmware = source))
                     active.roverRuntime.reloadFirmware(source)
+                    active.dirty = false
+                    repository.save(active.state)
+                    FirmwareUpdateOutcome(ok = true, machineId = machineId)
+                }
+
+                machineId == FactoryConstants.STATION_MACHINE_ID -> {
+                    active.state = active.state.copy(station = active.state.station.copy(firmware = source))
+                    active.stationRuntime.reloadFirmware(source)
                     active.dirty = false
                     repository.save(active.state)
                     FirmwareUpdateOutcome(ok = true, machineId = machineId)
@@ -240,9 +266,8 @@ class FactoryGameService(
             val active =
                 homesteads[HomesteadId(guildId, userId)]
                     ?: return ActionStartOutcome(
-                        ok = false,
+                        status = "homestead_not_found",
                         state = HomesteadState(HomesteadId(guildId, userId)),
-                        error = "Homestead not found",
                     )
             val outcome = RoverActionProcessor.dispatchRescue(active.state)
             if (outcome.ok) {
@@ -335,18 +360,26 @@ class FactoryGameService(
             active.solarRuntimes[panel.id]?.step(ctx)
         }
 
-        // 2. Step Rover coroutine (delivering any Timed Hardware Action result from previous tick)
+        // 2. Step Station coroutine (delivering any Timed Hardware Action result from previous tick)
+        val pendingStation = active.pendingStationAction
+        active.pendingStationAction = null
+        active.stationRuntime.step(ctx, pendingStation)
+
+        // 3. Step Rover coroutine (delivering any Timed Hardware Action result from previous tick)
         if (ctx.state.rover.status != RoverStatus.STRANDED) {
             val pending = active.pendingRoverAction
             active.pendingRoverAction = null
             active.roverRuntime.step(ctx, pending)
         }
 
-        // 3. Advance continuous 5-second physics & action timers
+        // 4. Advance continuous 5-second physics & action timers
         val tickResult = SimulationEngine.stepTick(ctx.state)
         active.state = tickResult.state
         if (tickResult.completedAction != null) {
             active.pendingRoverAction = tickResult.completedAction
+        }
+        if (tickResult.completedStationAction != null) {
+            active.pendingStationAction = tickResult.completedStationAction
         }
         active.dirty = true
     }
@@ -367,6 +400,12 @@ class FactoryGameService(
                 kind = MachineKind.ROVER,
                 firmware = state.rover.firmware,
             )
+        val stationRuntime =
+            MachineLuaRuntime(
+                machineId = FactoryConstants.STATION_MACHINE_ID,
+                kind = MachineKind.STATION,
+                firmware = state.station.firmware,
+            )
         val solarRuntimes = LinkedHashMap<String, MachineLuaRuntime>(state.solarPanels.size)
         for (panel in state.solarPanels) {
             solarRuntimes[panel.id] =
@@ -379,6 +418,7 @@ class FactoryGameService(
         return ActiveHomestead(
             state = state,
             roverRuntime = roverRuntime,
+            stationRuntime = stationRuntime,
             solarRuntimes = solarRuntimes,
         )
     }

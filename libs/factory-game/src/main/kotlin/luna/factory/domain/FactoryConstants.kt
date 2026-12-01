@@ -52,6 +52,8 @@ object FactoryConstants {
     const val SOLAR_DEFAULT_ANGLE_DEG: Double = 90.0
 
     // Base Grid & Charging Station & Rescue Drone
+    const val STATION_MACHINE_ID: String = "station"
+    const val STATION_CHARGE_TICKS: Int = 1
     const val SMALL_BATTERY_CAPACITY_WH: Double = 80.0
     const val SMALL_BATTERY_INITIAL_WH: Double = 50.0
     const val BASE_IDLE_DRAIN_WH_PER_MIN: Double = 2.0

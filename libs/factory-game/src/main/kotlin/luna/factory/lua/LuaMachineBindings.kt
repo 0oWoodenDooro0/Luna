@@ -10,7 +10,7 @@ import party.iroiro.luajava.JFunction
 import party.iroiro.luajava.Lua
 import party.iroiro.luajava.lua54.Lua54
 
-/** Registers programmable machine-scoped namespaces (`rover.*` or `solar.*`). */
+/** Registers programmable machine-scoped namespaces (`rover.*`, `solar.*`, or `station.*`). */
 internal object LuaMachineBindings {
     fun registerRover(
         lua: Lua54,
@@ -23,6 +23,70 @@ internal object LuaMachineBindings {
         registerRoverCargo(lua, ctxProvider)
         registerRoverBattery(lua, ctxProvider)
         lua.setGlobal("rover")
+    }
+
+    fun registerStation(
+        lua: Lua54,
+        ctxProvider: () -> MachineExecutionContext,
+    ) {
+        lua.createTable(0, 2) // station
+
+        lua.createTable(0, 3) // station.charger
+        LuaStackHelpers.registerFunction(
+            lua,
+            -1,
+            "isRoverInRange",
+            JFunction { l ->
+                val dist =
+                    ctxProvider()
+                        .state.rover.position
+                        .distanceTo(Vec2.ORIGIN)
+                l.push(dist <= FactoryConstants.CHARGER_RADIUS_M)
+                1
+            },
+        )
+        LuaStackHelpers.registerFunction(
+            lua,
+            -1,
+            "getTransferRate",
+            JFunction { l ->
+                l.push(SimulationEngine.chargerTransferRateWhPerMin(ctxProvider().state))
+                1
+            },
+        )
+        pushWrappedTimedAction(lua) { l ->
+            val ctx = ctxProvider()
+            ctx.recordHardwareCall()
+            val outcome = RoverActionProcessor.startCharge(ctx.state)
+            if (outcome.ok) {
+                ctx.state = outcome.state
+                l.pushNil()
+            } else {
+                LuaStackHelpers.pushActionStatus(l, outcome.status)
+            }
+            1
+        }
+        lua.setField(-2, "charge")
+        lua.setField(-2, "charger")
+
+        lua.createTable(0, 1) // station.rescue
+        LuaStackHelpers.registerFunction(
+            lua,
+            -1,
+            "dispatch",
+            JFunction { l ->
+                val ctx = ctxProvider()
+                ctx.recordHardwareCall()
+                val outcome = RoverActionProcessor.dispatchRescue(ctx.state)
+                if (outcome.ok) {
+                    ctx.state = outcome.state
+                }
+                LuaStackHelpers.pushActionStatus(l, outcome.status)
+                1
+            },
+        )
+        lua.setField(-2, "rescue")
+        lua.setGlobal("station")
     }
 
     fun registerSolarPanel(
@@ -203,7 +267,7 @@ internal object LuaMachineBindings {
                 ctx.state = outcome.state
                 l.pushNil()
             } else {
-                LuaStackHelpers.pushActionError(l, outcome.error ?: "Scan failed", includeEmptyRevealed = true)
+                LuaStackHelpers.pushActionStatus(l, outcome.status, includeEmptyRevealed = true)
             }
             1
         }
@@ -239,7 +303,7 @@ internal object LuaMachineBindings {
                 ctx.state = outcome.state
                 l.pushNil()
             } else {
-                LuaStackHelpers.pushActionError(l, outcome.error ?: "Mine failed")
+                LuaStackHelpers.pushActionStatus(l, outcome.status)
             }
             1
         }
@@ -278,7 +342,7 @@ internal object LuaMachineBindings {
                 ctx.state = outcome.state
                 l.pushNil()
             } else {
-                LuaStackHelpers.pushActionError(l, outcome.error ?: "Unload failed")
+                LuaStackHelpers.pushActionStatus(l, outcome.status)
             }
             1
         }

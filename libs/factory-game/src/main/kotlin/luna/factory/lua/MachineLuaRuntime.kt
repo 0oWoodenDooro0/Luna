@@ -12,6 +12,7 @@ import java.time.Instant
 enum class MachineKind {
     ROVER,
     SOLAR_PANEL,
+    STATION,
 }
 
 /** Runtime execution state of a programmable machine's Lua coroutine. */
@@ -109,6 +110,7 @@ class MachineLuaRuntime(
             when (kind) {
                 MachineKind.ROVER -> LuaMachineBindings.registerRover(state, ctxProvider)
                 MachineKind.SOLAR_PANEL -> LuaMachineBindings.registerSolarPanel(state, machineId, ctxProvider)
+                MachineKind.STATION -> LuaMachineBindings.registerStation(state, ctxProvider)
             }
 
             // Compile firmware chunk and create coroutine with instruction-count hook
