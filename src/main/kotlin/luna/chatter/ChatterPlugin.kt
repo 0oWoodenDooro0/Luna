@@ -19,7 +19,6 @@ import luna.chatter.schedule.KordSchedulePresencePort
 import luna.chatter.schedule.ScheduleBlock
 import luna.chatter.schedule.ScheduleCommand
 import luna.chatter.schedule.SqliteDailyScheduleStore
-import luna.core.JsonLogger
 import luna.core.ai.GeminiHttpClientFactory
 import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.SocialPeekFactory
@@ -391,33 +390,7 @@ class ChatterPlugin(
             logger.warn("Could not register /schedule command to Kord: {}", e.message)
         }
 
-        interactionRouter.registerSlashCommand(command.name) { interaction ->
-            try {
-                command.handle(interaction)
-                JsonLogger.log(
-                    layer = "COMMAND",
-                    component = command.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to interaction.user.id.toString(),
-                            "command" to command.name,
-                        ),
-                )
-            } catch (e: Exception) {
-                JsonLogger.error(
-                    layer = "COMMAND",
-                    component = command.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to interaction.user.id.toString(),
-                            "command" to command.name,
-                        ),
-                    errorMessage = e.message,
-                )
-            }
-        }
+        interactionRouter.registerCommand(command)
     }
 
     companion object {

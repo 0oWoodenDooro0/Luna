@@ -41,34 +41,7 @@ class SocialPreviewPlugin(
         previewCommand = command
         command.register(context.kord)
 
-        context.interactionRouter.registerSlashCommand(command.name) { interaction ->
-            try {
-                command.handle(interaction)
-                JsonLogger.log(
-                    layer = "COMMAND",
-                    component = command.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to interaction.user.id.toString(),
-                            "command" to command.name,
-                        ),
-                )
-            } catch (e: Exception) {
-                JsonLogger.error(
-                    layer = "COMMAND",
-                    component = command.javaClass.simpleName,
-                    operation = "handle",
-                    data =
-                        mapOf(
-                            "userId" to interaction.user.id.toString(),
-                            "command" to command.name,
-                        ),
-                    errorMessage = e.message,
-                )
-                throw e
-            }
-        }
+        context.interactionRouter.registerCommand(command)
 
         val client =
             clientFactory?.invoke(apiKey) ?: if (!apiKey.isNullOrBlank()) {

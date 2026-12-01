@@ -47,9 +47,7 @@ class FactoryGamePlugin(
         tickJob = service.startLoop(context.pluginScope)
 
         factoryCommand.register(context.kord)
-        context.interactionRouter.registerSlashCommand(factoryCommand.name) { interaction ->
-            factoryCommand.handle(interaction)
-        }
+        context.interactionRouter.registerCommand(factoryCommand)
         interactionHandler.registerRoutes(context.interactionRouter)
     }
 
