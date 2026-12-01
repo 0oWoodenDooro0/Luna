@@ -1,7 +1,13 @@
 package luna.plugin
 
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import luna.core.JsonLogger
 import java.util.ServiceLoader
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Luna Host infrastructure orchestrator helper responsible for discovering and managing
@@ -12,6 +18,7 @@ class PluginLoader(
     plugins: List<LunaPlugin>? = null,
 ) {
     private val _plugins = mutableListOf<LunaPlugin>()
+    private val pluginScopes = ConcurrentHashMap<String, CoroutineScope>()
     private var discovered = false
 
     val plugins: List<LunaPlugin>
@@ -69,8 +76,16 @@ class PluginLoader(
                 continue
             }
 
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("plugin-${plugin.name}"))
+            val scopedContext =
+                if (context is DefaultPluginContext) {
+                    context.withPluginScope(scope)
+                } else {
+                    ScopedPluginContext(context, scope)
+                }
             try {
-                plugin.initialize(context)
+                plugin.initialize(scopedContext)
+                pluginScopes[plugin.name] = scope
                 enabledPlugins.add(plugin)
                 JsonLogger.log(
                     layer = "PLUGIN",
@@ -79,6 +94,7 @@ class PluginLoader(
                     data = mapOf("plugin" to plugin.name),
                 )
             } catch (e: Exception) {
+                scope.cancel("Plugin '${plugin.name}' initialization failed")
                 JsonLogger.error(
                     layer = "PLUGIN",
                     component = "PluginLoader",
@@ -99,7 +115,7 @@ class PluginLoader(
         context: PluginContext,
     ): Boolean {
         val envKey = "PLUGINS_${plugin.name.replace('-', '_').uppercase()}_ENABLED"
-        return context.env.boolean(envKey, default = true)
+        return context.env.boolean(envKey, default = plugin.defaultEnabled)
     }
 
     /**
@@ -150,7 +166,14 @@ class PluginLoader(
                     data = mapOf("plugin" to plugin.name),
                     errorMessage = e.message,
                 )
+            } finally {
+                pluginScopes.remove(plugin.name)?.cancel("Plugin '${plugin.name}' shut down")
             }
         }
     }
 }
+
+private class ScopedPluginContext(
+    private val delegate: PluginContext,
+    override val pluginScope: CoroutineScope,
+) : PluginContext by delegate

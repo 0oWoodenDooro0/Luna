@@ -140,6 +140,7 @@ dependencies {
     implementation(project(":libs:socialpeek"))
     implementation(project(":libs:config"))
     implementation(project(":libs:mcp-data"))
+    implementation(project(":libs:factory-game"))
 }
 
 kotlin {

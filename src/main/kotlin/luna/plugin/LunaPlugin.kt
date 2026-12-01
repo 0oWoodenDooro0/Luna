@@ -12,6 +12,12 @@ interface LunaPlugin {
     val name: String
 
     /**
+     * Whether this plugin is enabled when its `PLUGINS_<NAME>_ENABLED` env variable is unset.
+     */
+    val defaultEnabled: Boolean
+        get() = true
+
+    /**
      * Called by Luna Host during startup to inject runtime capabilities and configure
      * event listeners, commands, and HTTP routes.
      */

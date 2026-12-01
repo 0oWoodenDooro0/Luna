@@ -4,3 +4,4 @@ luna.summarizer.SummarizerPlugin
 luna.curtly.CurtlyPlugin
 luna.mcp.McpPlugin
 luna.chatter.ChatterPlugin
+luna.factory.FactoryGamePlugin
