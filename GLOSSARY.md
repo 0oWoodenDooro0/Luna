@@ -329,7 +329,7 @@ The standalone Lua script bound one-to-one to a single programmable `Machine`—
 _Avoid_: Bot script, macro, shared array script, behavior tree
 
 **Machine Documentation Catalog**:
-The single-source-of-truth registry of `Factory Game` machine specifications and Lua module APIs shared between repository Markdown documentation and Discord's `/factory docs` command.
+The single-source-of-truth registry of `Factory Game` Lua 5.4 basics (`docs/factory-game/lua-basics.md`) and per-namespace package docs (`docs/factory-game/packages/*.md`) shared between repository Markdown documentation and Discord's `/factory docs` command.
 _Avoid_: Help text, command manual, wiki dump
 
 **Timed Hardware Action**:
@@ -337,11 +337,11 @@ A `Machine Module` Lua call with world side effects (such as `rover.scanner.scan
 _Avoid_: Blocking sleep, explicit yield, instant action
 
 **Sector Rescan**:
-The ore-vein replenishment mechanism in `Factory Game` that prunes depleted veins and populates unoccupied 2D coordinates with fresh unknown veins up to the map cap—running automatically once per game week (7 game days) and available manually as an anti-softlock fallback when all veins are depleted.
+The ore-vein replenishment mechanism in `Factory Game` that prunes depleted veins and populates unoccupied 2D coordinates with fresh unknown veins up to the map cap—running automatically once per game week (7 game days), with player-programmable triggering planned for a future phase.
 _Avoid_: Map reset, vein respawn timer, world wipe
 
 **Weekly Exchange**:
-The guild-wide shared ore buyback market in `Factory Game` that rotates every real-world Monday (`00:00 UTC+8`), accepting 3 of the 4 ore types at rotating credit prices to incentivize storage planning and adaptive mining firmware.
+The guild-wide shared order board in `Factory Game` that rotates every real-world Monday (`00:00 UTC+8`), publishing 6 randomized ore fulfillment orders (ore type, required quantity, and credit reward) to incentivize storage planning and adaptive mining firmware.
 _Avoid_: Global shop, daily market, player auction house
 
 

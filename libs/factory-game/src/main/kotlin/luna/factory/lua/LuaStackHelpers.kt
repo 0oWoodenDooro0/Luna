@@ -91,12 +91,20 @@ internal object LuaStackHelpers {
         lua.createTable(0, 2)
         lua.push(demand.week)
         lua.setField(-2, "week")
-        lua.createTable(0, demand.prices.size)
-        for ((ore, price) in demand.prices) {
-            lua.push(price)
-            lua.setField(-2, ore.id)
+        lua.createTable(demand.orders.size, 0)
+        demand.orders.forEachIndexed { idx, order ->
+            lua.createTable(0, 4)
+            lua.push(order.id.toLong())
+            lua.setField(-2, "id")
+            lua.push(order.ore.id)
+            lua.setField(-2, "ore")
+            lua.push(order.required.toLong())
+            lua.setField(-2, "required")
+            lua.push(order.rewardCr)
+            lua.setField(-2, "reward")
+            lua.rawSetI(-2, idx + 1)
         }
-        lua.setField(-2, "prices")
+        lua.setField(-2, "orders")
     }
 
     fun pushActionError(

@@ -84,9 +84,17 @@ data class ShopItem(
     val price: Long,
 )
 
-/** Guild-scoped weekly exchange demand table. */
+/** Single randomized weekly exchange fulfillment order. */
+data class WeeklyExchangeOrder(
+    val id: Int,
+    val ore: OreType,
+    val required: Int,
+    val rewardCr: Long,
+)
+
+/** Guild-scoped weekly exchange order board. */
 data class WeeklyExchangeDemand(
     val guildId: String,
     val week: Long,
-    val prices: Map<OreType, Long>,
+    val orders: List<WeeklyExchangeOrder>,
 )

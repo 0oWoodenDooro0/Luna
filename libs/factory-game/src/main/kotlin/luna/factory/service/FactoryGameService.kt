@@ -8,7 +8,6 @@ import kotlinx.coroutines.launch
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.HomesteadId
 import luna.factory.domain.HomesteadState
-import luna.factory.domain.OreType
 import luna.factory.domain.RoverStatus
 import luna.factory.domain.ShopSku
 import luna.factory.domain.TimedActionResult
@@ -25,7 +24,6 @@ import luna.factory.sim.RescanOutcome
 import luna.factory.sim.RoverActionProcessor
 import luna.factory.sim.SectorRescanProcessor
 import luna.factory.sim.SimulationEngine
-import luna.factory.sim.TradeOutcome
 import luna.factory.sim.WeeklyExchangeSchedule
 import luna.factory.storage.FactoryGameRepository
 import org.slf4j.LoggerFactory
@@ -207,30 +205,6 @@ class FactoryGameService(
             }
         }
     }
-
-    fun tradeOre(
-        guildId: String,
-        userId: String,
-        ore: OreType,
-        amount: Int,
-        now: Instant = clock.instant(),
-    ): TradeOutcome =
-        lock.withLock {
-            val active =
-                homesteads[HomesteadId(guildId, userId)]
-                    ?: return TradeOutcome(
-                        ok = false,
-                        state = HomesteadState(HomesteadId(guildId, userId)),
-                        error = "Homestead not found",
-                    )
-            val outcome = EconomyProcessor.tradeOre(active.state, ore, amount, now)
-            if (outcome.ok) {
-                active.state = outcome.state
-                active.dirty = false
-                repository.save(active.state)
-            }
-            outcome
-        }
 
     fun buyShopItem(
         guildId: String,

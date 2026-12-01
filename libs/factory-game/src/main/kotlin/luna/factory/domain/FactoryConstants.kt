@@ -69,6 +69,8 @@ object FactoryConstants {
     const val SHOP_SOLAR_PRICE_CR: Long = 120L
 
     // Weekly Exchange
-    const val EXCHANGE_ORE_SELECTION_COUNT: Int = 3
+    const val EXCHANGE_ORDER_COUNT: Int = 6
+    const val EXCHANGE_ORDER_MIN_QUANTITY: Int = 5
+    const val EXCHANGE_ORDER_MAX_QUANTITY: Int = 30
     const val EXCHANGE_UTC_OFFSET_HOURS: Int = 8
 }

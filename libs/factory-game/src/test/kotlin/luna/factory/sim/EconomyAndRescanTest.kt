@@ -2,10 +2,8 @@ package luna.factory.sim
 
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.HomesteadId
-import luna.factory.domain.OreType
 import luna.factory.domain.ShopSku
 import org.junit.jupiter.api.Test
-import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlin.test.assertEquals
@@ -57,7 +55,7 @@ class EconomyAndRescanTest {
     }
 
     @Test
-    fun `weekly exchange rotates on Monday 00_00 UTC+8 and selects 3 of 4 ores`() {
+    fun `weekly exchange rotates on Monday 00_00 UTC+8 and generates 6 random orders`() {
         val offset = ZoneOffset.ofHours(FactoryConstants.EXCHANGE_UTC_OFFSET_HOURS)
         val sundayNight = ZonedDateTime.of(2026, 11, 29, 23, 59, 0, 0, offset).toInstant()
         val mondayMidnight = ZonedDateTime.of(2026, 11, 30, 0, 0, 0, 0, offset).toInstant()
@@ -66,36 +64,20 @@ class EconomyAndRescanTest {
         val dSun = WeeklyExchangeSchedule.demandFor("guild-1", sundayNight)
         val dMon = WeeklyExchangeSchedule.demandFor("guild-1", mondayMidnight)
         val dWed = WeeklyExchangeSchedule.demandFor("guild-1", wednesday)
+        val dOtherGuild = WeeklyExchangeSchedule.demandFor("guild-2", mondayMidnight)
 
-        assertEquals(FactoryConstants.EXCHANGE_ORE_SELECTION_COUNT, dMon.prices.size)
-        assertEquals(dMon, dWed, "Same week should return identical demand")
+        assertEquals(FactoryConstants.EXCHANGE_ORDER_COUNT, dMon.orders.size)
+        assertEquals((1..6).toList(), dMon.orders.map { it.id })
+        dMon.orders.forEach { order ->
+            assertTrue(
+                order.required in FactoryConstants.EXCHANGE_ORDER_MIN_QUANTITY..FactoryConstants.EXCHANGE_ORDER_MAX_QUANTITY,
+                "Order #${order.id} quantity ${order.required} out of range",
+            )
+            assertTrue(order.rewardCr > 0L, "Order #${order.id} reward must be positive")
+        }
+        assertEquals(dMon, dWed, "Same week should return identical orders")
         assertNotEquals(dSun.week, dMon.week, "Week index should increment at Monday 00:00 UTC+8")
-    }
-
-    @Test
-    fun `trade accepts listed ore and rejects unlisted ore or insufficient stock`() {
-        val now = Instant.parse("2026-12-01T00:00:00Z")
-        val demand = WeeklyExchangeSchedule.demandFor("g1", now)
-        val listedOre = demand.prices.keys.first()
-        val unlistedOre = OreType.entries.first { it !in demand.prices.keys }
-
-        var state = HomesteadGenerator.create(HomesteadId("g1", "u1"), seed = 1L)
-        val (loadedStorage, _) = StorageProcessor.deposit(state.storage, listedOre, 5)
-        val (loadedBoth, _) = StorageProcessor.deposit(loadedStorage, unlistedOre, 5)
-        state = state.copy(storage = loadedBoth)
-
-        val badOre = EconomyProcessor.tradeOre(state, unlistedOre, 2, now)
-        assertFalse(badOre.ok, "Unlisted ore must be rejected by Weekly Exchange")
-        assertEquals(0L, badOre.state.credits)
-
-        val tooMuch = EconomyProcessor.tradeOre(state, listedOre, 10, now)
-        assertFalse(tooMuch.ok, "Selling more ore than stored must be rejected")
-
-        val valid = EconomyProcessor.tradeOre(state, listedOre, 3, now)
-        assertTrue(valid.ok, "Selling listed ore in stock should succeed")
-        val expectedCredits = 3L * demand.prices.getValue(listedOre)
-        assertEquals(expectedCredits, valid.state.credits)
-        assertEquals(2, valid.state.storage.countOf(listedOre))
+        assertNotEquals(dMon.orders, dOtherGuild.orders, "Different guilds should get distinct order rolls")
     }
 
     @Test

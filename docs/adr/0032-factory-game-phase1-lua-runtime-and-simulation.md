@@ -30,8 +30,8 @@ ADR 0031 established `:libs:factory-game`, `FactoryGamePlugin`, and the Phase 1 
 
 4. **Guild-Scoped Worlds, Schedules, and Dual-Track Discord Firmware Editing**:
    - Scope player bases and the `Weekly Exchange` by `guildId` (independent 2D homestead per `(guildId, userId)`; shared weekly exchange demand table per `guildId`). Gameplay subcommands require a guild context; `/factory docs` remains available everywhere.
-   - Rotate each guild's `Weekly Exchange` deterministically on real-world Monday `00:00 UTC+8` (selecting 3 of 4 ore types with rotating prices).
-   - Replenish each player's ore veins every **1 game week** (`7 game days = 140 minutes`): prune depleted veins (`remaining == 0`) and spawn fresh unknown veins in unoccupied coordinates back up to `12` while preserving active partially-mined veins. If all veins are depleted early, players may trigger a free emergency `Sector Rescan` (`/factory rescan`).
+   - Rotate each guild's `Weekly Exchange` deterministically on real-world Monday `00:00 UTC+8`, publishing **6 randomized ore orders** (single ore type, random quantity `5–30`, and randomized credit reward). Order fulfillment, rescue dispatch, and manual sector rescan are deferred to future programmable control rather than exposed as manual Discord buttons or slash commands.
+   - Replenish each player's ore veins every **1 game week** (`7 game days = 140 minutes`): prune depleted veins (`remaining == 0`) and spawn fresh unknown veins in unoccupied coordinates back up to `12` while preserving active partially-mined veins.
    - Support dual-track firmware editing in Discord: interactive **Modal** editing (pre-filled with current firmware, up to 4,000 chars) **and** `.lua` file attachment upload via `/factory edit machine:<id> file:<attachment>` (UTF-8, up to 64 KB) for external IDE users, both running syntax validation before hot-restarting the machine coroutine.
 
 ## Considered Options & Deferred Scope

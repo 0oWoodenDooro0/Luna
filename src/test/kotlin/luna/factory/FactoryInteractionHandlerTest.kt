@@ -82,7 +82,7 @@ class FactoryInteractionHandlerTest {
     }
 
     @Test
-    fun `dashboard buttons refresh, rescue, and rescan dispatch via InteractionRouter`() =
+    fun `dashboard refresh button dispatches via InteractionRouter and omits rescue and rescan buttons`() =
         runTest {
             val svc = createService()
             svc.startHomestead("1001", "2002")
@@ -117,43 +117,33 @@ class FactoryInteractionHandlerTest {
                     ?.firstOrNull(),
                 "Refresh should render updated embed",
             )
+            val buttonRow =
+                captured.modify
+                    ?.request
+                    ?.components
+                    ?.value
+                    ?.firstOrNull()
+            val buttons = buttonRow?.components?.value.orEmpty()
+            assertEquals(1, buttons.size, "Dashboard button row should contain only the refresh button")
+            assertEquals("重新整理", buttons.first().label.value)
 
-            val rescueBtn =
+            val unknownBtn =
                 mockk<ButtonInteraction>(relaxed = true) {
                     every { this@mockk.kord } returns kord
                     every { user } returns mockUser
-                    every { componentId } returns FactoryInteractionHandler.BTN_RESCUE
+                    every { componentId } returns "factory:btn:rescue"
                     every { data.guildId.value } returns Snowflake(1001L)
                     coEvery { deferEphemeralResponse() } returns deferred
                 }
-            assertTrue(router.dispatchButton(rescueBtn), "Rescue button should route via InteractionRouter")
+            assertTrue(router.dispatchButton(unknownBtn), "Unknown factory button should still route to handler")
             assertTrue(
                 captured.modify
                     ?.request
                     ?.content
                     ?.value
                     .orEmpty()
-                    .contains("無法出動"),
-                "Rescue on non-stranded rover should report error",
-            )
-
-            val rescanBtn =
-                mockk<ButtonInteraction>(relaxed = true) {
-                    every { this@mockk.kord } returns kord
-                    every { user } returns mockUser
-                    every { componentId } returns FactoryInteractionHandler.BTN_RESCAN
-                    every { data.guildId.value } returns Snowflake(1001L)
-                    coEvery { deferEphemeralResponse() } returns deferred
-                }
-            assertTrue(router.dispatchButton(rescanBtn), "Rescan button should route via InteractionRouter")
-            assertTrue(
-                captured.modify
-                    ?.request
-                    ?.content
-                    ?.value
-                    .orEmpty()
-                    .contains("無法執行"),
-                "Rescan with active veins should report error",
+                    .contains("未知的 Factory 按鈕"),
+                "Removed rescue button ID should fall back to unknown button message",
             )
         }
 

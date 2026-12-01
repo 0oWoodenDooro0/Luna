@@ -123,8 +123,19 @@ class FactoryCommandTest {
                     .orEmpty()
             assertTrue(startMsg.contains("伺服器"), "DM /factory start should be rejected with guild-only message")
 
+            val (docsDefaultDm, docsDefaultCaptured) =
+                mockSubCommandInteraction("docs", guildId = null)
+            command.handle(docsDefaultDm)
+            val docsDefaultMsg =
+                docsDefaultCaptured.modify
+                    ?.request
+                    ?.content
+                    ?.value
+                    .orEmpty()
+            assertTrue(docsDefaultMsg.contains("Lua 5.4"), "DM /factory docs with no args should return Lua 5.4 basics")
+
             val (docsDm, docsCaptured) =
-                mockSubCommandInteraction("docs", guildId = null, strings = mapOf("machine" to "rover"))
+                mockSubCommandInteraction("docs", guildId = null, strings = mapOf("package" to "rover"))
             command.handle(docsDm)
             val docsMsg =
                 docsCaptured.modify
@@ -132,11 +143,11 @@ class FactoryCommandTest {
                     ?.content
                     ?.value
                     .orEmpty()
-            assertTrue(docsMsg.contains("rover.nav"), "DM /factory docs should work and return rover docs")
+            assertTrue(docsMsg.contains("rover.nav"), "DM /factory docs package:rover should return rover package doc")
         }
 
     @Test
-    fun `start, dashboard, trade, shop, rescue, and rescan work end-to-end against FactoryGameService`() =
+    fun `start, dashboard, and shop work end-to-end against FactoryGameService`() =
         runTest {
             val svc = createService()
             val command = FactoryCommand(serviceProvider = { svc })
@@ -164,35 +175,16 @@ class FactoryCommandTest {
                     ?.value
                     ?.firstOrNull()
             assertNotNull(dashEmbed, "dashboard should include an embed")
-            assertTrue(
-                dashEmbed.title.value
-                    .orEmpty()
-                    .contains("Factory"),
-                "dashboard embed title should mention Factory",
-            )
+            assertEquals("Factory Game 基地儀表板", dashEmbed.title.value)
             val components =
                 dashCap.modify
                     ?.request
                     ?.components
                     ?.value
                     .orEmpty()
-            assertTrue(components.size >= 2, "dashboard should include button row and select menu row")
+            assertEquals(2, components.size, "dashboard should include button row and select menu row")
 
-            // 3. trade invalid ore / no stock
-            val (tradeIx, tradeCap) =
-                mockSubCommandInteraction("trade", strings = mapOf("ore" to "iron"), integers = mapOf("amount" to 5L))
-            command.handle(tradeIx)
-            assertTrue(
-                tradeCap.modify
-                    ?.request
-                    ?.content
-                    ?.value
-                    .orEmpty()
-                    .contains("失敗"),
-                "trade with empty storage should fail cleanly",
-            )
-
-            // 4. shop insufficient credits
+            // 3. shop insufficient credits
             val (shopIx, shopCap) = mockSubCommandInteraction("shop", strings = mapOf("item" to "battery"))
             command.handle(shopIx)
             assertTrue(
@@ -203,32 +195,6 @@ class FactoryCommandTest {
                     .orEmpty()
                     .contains("失敗"),
                 "shop without credits should fail cleanly",
-            )
-
-            // 5. rescue when not stranded
-            val (rescueIx, rescueCap) = mockSubCommandInteraction("rescue")
-            command.handle(rescueIx)
-            assertTrue(
-                rescueCap.modify
-                    ?.request
-                    ?.content
-                    ?.value
-                    .orEmpty()
-                    .contains("無法出動"),
-                "rescue when not stranded should fail cleanly",
-            )
-
-            // 6. rescan when active veins remain
-            val (rescanIx, rescanCap) = mockSubCommandInteraction("rescan")
-            command.handle(rescanIx)
-            assertTrue(
-                rescanCap.modify
-                    ?.request
-                    ?.content
-                    ?.value
-                    .orEmpty()
-                    .contains("無法執行"),
-                "rescan with active veins should fail cleanly",
             )
         }
 

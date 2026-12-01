@@ -21,7 +21,7 @@ Meanwhile, `Dockerfile` constrains the JVM to `-Xmx384m -XX:+UseSerialGC`, so th
 2. **Isolated `:libs:factory-game` Module & Thin `FactoryGamePlugin`**:
    - Place all `Factory Game` domain models, simulation rules, `Machine Documentation Catalog`, and independent SQLite persistence (`./.data/factory-game.db`, overridable via `FACTORY_GAME_DB_PATH`) in a framework-independent Gradle subproject `:libs:factory-game` (zero Kord and zero Ktor dependencies), mirroring ADR 0030 (`:libs:ledger`).
    - Register a thin `FactoryGamePlugin` (`name = "factory-game"`) in the root app using `ServiceLoader`, gated by `PLUGINS_FACTORY_GAME_ENABLED` (default `false` in `.env.example` while Phase 1 gameplay is staged).
-   - Expose `/factory` as the top-level slash command namespace, starting with `/factory docs <machine>` backed directly by `:libs:factory-game`'s `Machine Documentation Catalog` so Discord output and `docs/factory-game/machines/*.md` share one source of truth.
+   - Expose `/factory` as the top-level slash command namespace, starting with `/factory docs [package]` backed directly by `:libs:factory-game`'s `Machine Documentation Catalog` so Discord output shares one source of truth with `docs/factory-game/lua-basics.md` (default Lua 5.4 basics) and `docs/factory-game/packages/*.md` (per-namespace package docs).
 
 3. **Modular Machine & Hardware-Plugin Lua Model (Phase 1 Spec)**:
    - Every programmable `Machine` follows strict one-machine-one-file `Machine Firmware` (including each purchased Solar Panel having its own Lua file).

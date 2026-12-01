@@ -101,18 +101,6 @@ class FactoryInteractionHandler(
                 }
             }
 
-            BTN_RESCUE -> {
-                val response = interaction.deferEphemeralResponse()
-                val outcome = service.dispatchRescue(guildId, userId)
-                response.respond { content = FactoryDashboardFormatter.formatRescueOutcome(outcome) }
-            }
-
-            BTN_RESCAN -> {
-                val response = interaction.deferEphemeralResponse()
-                val outcome = service.manualRescan(guildId, userId)
-                response.respond { content = FactoryDashboardFormatter.formatRescanOutcome(outcome) }
-            }
-
             else -> {
                 interaction.deferEphemeralResponse().respond {
                     content = "未知的 Factory 按鈕操作。"
@@ -197,8 +185,6 @@ class FactoryInteractionHandler(
         const val MODAL_PREFIX: String = "factory:modal:"
 
         const val BTN_REFRESH: String = "factory:btn:refresh"
-        const val BTN_RESCUE: String = "factory:btn:rescue"
-        const val BTN_RESCAN: String = "factory:btn:rescan"
         const val SELECT_EDIT_MACHINE: String = "factory:select:edit"
         const val MODAL_EDIT_PREFIX: String = "factory:modal:edit:"
         const val MODAL_INPUT_FIRMWARE: String = "firmware"
@@ -218,16 +204,7 @@ class FactoryInteractionHandler(
             }
             builder.actionRow {
                 interactionButton(ButtonStyle.Secondary, BTN_REFRESH) {
-                    label = "🔄 重新整理"
-                }
-                interactionButton(ButtonStyle.Danger, BTN_RESCUE) {
-                    label = "🚁 呼叫救援"
-                    disabled = !snapshot.canDispatchRescue
-                }
-                val hasActiveVeins = snapshot.state.veins.any { !it.isDepleted }
-                interactionButton(ButtonStyle.Primary, BTN_RESCAN) {
-                    label = "🛰️ 全區掃描"
-                    disabled = hasActiveVeins
+                    label = "重新整理"
                 }
             }
             if (snapshot.machines.isNotEmpty()) {
