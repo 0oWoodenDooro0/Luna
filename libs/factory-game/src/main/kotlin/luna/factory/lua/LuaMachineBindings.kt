@@ -8,30 +8,48 @@ import luna.factory.sim.RoverActionProcessor
 import luna.factory.sim.SimulationEngine
 import party.iroiro.luajava.JFunction
 import party.iroiro.luajava.Lua
-import party.iroiro.luajava.lua54.Lua54
 
-/** Registers programmable machine-scoped namespaces (`rover.*`, `solar.*`, or `station.*`). */
+/** Registers programmable machine-scoped namespaces (`rover.*`, `solar.*`, or `station.*`) and read-only proxies. */
 internal object LuaMachineBindings {
     fun registerRover(
-        lua: Lua54,
+        lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
     ) {
-        lua.createTable(0, 5) // rover
-        registerRoverNav(lua, ctxProvider)
-        registerRoverScanner(lua, ctxProvider)
-        registerRoverDrill(lua, ctxProvider)
-        registerRoverCargo(lua, ctxProvider)
-        registerRoverBattery(lua, ctxProvider)
+        pushRoverTable(lua, ctxProvider, readOnly = false)
         lua.setGlobal("rover")
     }
 
+    fun pushRoverTable(
+        lua: Lua,
+        ctxProvider: () -> MachineExecutionContext,
+        readOnly: Boolean,
+    ) {
+        lua.createTable(0, if (readOnly) 4 else 5) // rover
+        registerRoverNav(lua, ctxProvider, readOnly)
+        registerRoverScanner(lua, ctxProvider, readOnly)
+        if (!readOnly) {
+            registerRoverDrill(lua, ctxProvider)
+        }
+        registerRoverCargo(lua, ctxProvider, readOnly)
+        registerRoverBattery(lua, ctxProvider)
+    }
+
     fun registerStation(
-        lua: Lua54,
+        lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
     ) {
-        lua.createTable(0, 2) // station
+        pushStationTable(lua, ctxProvider, readOnly = false)
+        lua.setGlobal("station")
+    }
 
-        lua.createTable(0, 3) // station.charger
+    fun pushStationTable(
+        lua: Lua,
+        ctxProvider: () -> MachineExecutionContext,
+        readOnly: Boolean,
+    ) {
+        lua.createTable(0, if (readOnly) 1 else 2) // station
+
+        lua.createTable(0, if (readOnly) 2 else 3) // station.charger
         LuaStackHelpers.registerFunction(
             lua,
             -1,
@@ -54,61 +72,76 @@ internal object LuaMachineBindings {
                 1
             },
         )
-        pushWrappedTimedAction(lua) { l ->
-            val ctx = ctxProvider()
-            ctx.recordHardwareCall()
-            val outcome = RoverActionProcessor.startCharge(ctx.state)
-            if (outcome.ok) {
-                ctx.state = outcome.state
-                l.pushNil()
-            } else {
-                LuaStackHelpers.pushActionStatus(l, outcome.status)
-            }
-            1
-        }
-        lua.setField(-2, "charge")
-        lua.setField(-2, "charger")
-
-        lua.createTable(0, 1) // station.rescue
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "dispatch",
-            JFunction { l ->
+        if (!readOnly) {
+            pushWrappedTimedAction(lua) { l ->
                 val ctx = ctxProvider()
                 ctx.recordHardwareCall()
-                val outcome = RoverActionProcessor.dispatchRescue(ctx.state)
+                val outcome = RoverActionProcessor.startCharge(ctx.state)
                 if (outcome.ok) {
                     ctx.state = outcome.state
+                    l.pushNil()
+                } else {
+                    LuaStackHelpers.pushActionStatus(l, outcome.status)
                 }
-                LuaStackHelpers.pushActionStatus(l, outcome.status)
                 1
-            },
-        )
-        lua.setField(-2, "rescue")
-        lua.setGlobal("station")
+            }
+            lua.setField(-2, "charge")
+        }
+        lua.setField(-2, "charger")
+
+        if (!readOnly) {
+            lua.createTable(0, 1) // station.rescue
+            LuaStackHelpers.registerFunction(
+                lua,
+                -1,
+                "dispatch",
+                JFunction { l ->
+                    val ctx = ctxProvider()
+                    ctx.recordHardwareCall()
+                    val outcome = RoverActionProcessor.dispatchRescue(ctx.state)
+                    if (outcome.ok) {
+                        ctx.state = outcome.state
+                    }
+                    LuaStackHelpers.pushActionStatus(l, outcome.status)
+                    1
+                },
+            )
+            lua.setField(-2, "rescue")
+        }
     }
 
     fun registerSolarPanel(
-        lua: Lua54,
+        lua: Lua,
         panelId: String,
         ctxProvider: () -> MachineExecutionContext,
     ) {
+        pushSolarPanelTable(lua, panelId, ctxProvider, readOnly = false)
+        lua.setGlobal("solar")
+    }
+
+    fun pushSolarPanelTable(
+        lua: Lua,
+        panelId: String,
+        ctxProvider: () -> MachineExecutionContext,
+        readOnly: Boolean,
+    ) {
         lua.createTable(0, 3) // solar
 
-        lua.createTable(0, 2) // solar.panel
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "setAngle",
-            JFunction { l ->
-                val degrees = LuaStackHelpers.requireFiniteNumber(l, 1, "degrees")
-                val ctx = ctxProvider()
-                ctx.recordHardwareCall()
-                ctx.state = SimulationEngine.setSolarPanelAngle(ctx.state, panelId, degrees)
-                0
-            },
-        )
+        lua.createTable(0, if (readOnly) 1 else 2) // solar.panel
+        if (!readOnly) {
+            LuaStackHelpers.registerFunction(
+                lua,
+                -1,
+                "setAngle",
+                JFunction { l ->
+                    val degrees = LuaStackHelpers.requireFiniteNumber(l, 1, "degrees")
+                    val ctx = ctxProvider()
+                    ctx.recordHardwareCall()
+                    ctx.state = SimulationEngine.setSolarPanelAngle(ctx.state, panelId, degrees)
+                    0
+                },
+            )
+        }
         LuaStackHelpers.registerFunction(
             lua,
             -1,
@@ -166,39 +199,41 @@ internal object LuaMachineBindings {
             },
         )
         lua.setField(-2, "power")
-        lua.setGlobal("solar")
     }
 
     private fun registerRoverNav(
-        lua: Lua54,
+        lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
+        readOnly: Boolean,
     ) {
-        lua.createTable(0, 7) // rover.nav
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "setTarget",
-            JFunction { l ->
-                val x = LuaStackHelpers.requireFiniteNumber(l, 1, "x")
-                val y = LuaStackHelpers.requireFiniteNumber(l, 2, "y")
-                val ctx = ctxProvider()
-                ctx.recordHardwareCall()
-                ctx.state = SimulationEngine.setRoverTarget(ctx.state, x, y)
-                0
-            },
-        )
-        LuaStackHelpers.registerFunction(
-            lua,
-            -1,
-            "setThrottle",
-            JFunction { l ->
-                val throttle = LuaStackHelpers.requireFiniteNumber(l, 1, "throttle")
-                val ctx = ctxProvider()
-                ctx.recordHardwareCall()
-                ctx.state = SimulationEngine.setRoverThrottle(ctx.state, throttle)
-                0
-            },
-        )
+        lua.createTable(0, if (readOnly) 5 else 7) // rover.nav
+        if (!readOnly) {
+            LuaStackHelpers.registerFunction(
+                lua,
+                -1,
+                "setTarget",
+                JFunction { l ->
+                    val x = LuaStackHelpers.requireFiniteNumber(l, 1, "x")
+                    val y = LuaStackHelpers.requireFiniteNumber(l, 2, "y")
+                    val ctx = ctxProvider()
+                    ctx.recordHardwareCall()
+                    ctx.state = SimulationEngine.setRoverTarget(ctx.state, x, y)
+                    0
+                },
+            )
+            LuaStackHelpers.registerFunction(
+                lua,
+                -1,
+                "setThrottle",
+                JFunction { l ->
+                    val throttle = LuaStackHelpers.requireFiniteNumber(l, 1, "throttle")
+                    val ctx = ctxProvider()
+                    ctx.recordHardwareCall()
+                    ctx.state = SimulationEngine.setRoverThrottle(ctx.state, throttle)
+                    0
+                },
+            )
+        }
         LuaStackHelpers.registerFunction(
             lua,
             -1,
@@ -255,23 +290,26 @@ internal object LuaMachineBindings {
     }
 
     private fun registerRoverScanner(
-        lua: Lua54,
+        lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
+        readOnly: Boolean,
     ) {
-        lua.createTable(0, 2) // rover.scanner
-        pushWrappedTimedAction(lua) { l ->
-            val ctx = ctxProvider()
-            ctx.recordHardwareCall()
-            val outcome = RoverActionProcessor.startScan(ctx.state)
-            if (outcome.ok) {
-                ctx.state = outcome.state
-                l.pushNil()
-            } else {
-                LuaStackHelpers.pushActionStatus(l, outcome.status, includeEmptyRevealed = true)
+        lua.createTable(0, if (readOnly) 1 else 2) // rover.scanner
+        if (!readOnly) {
+            pushWrappedTimedAction(lua) { l ->
+                val ctx = ctxProvider()
+                ctx.recordHardwareCall()
+                val outcome = RoverActionProcessor.startScan(ctx.state)
+                if (outcome.ok) {
+                    ctx.state = outcome.state
+                    l.pushNil()
+                } else {
+                    LuaStackHelpers.pushActionStatus(l, outcome.status, includeEmptyRevealed = true)
+                }
+                1
             }
-            1
+            lua.setField(-2, "scan")
         }
-        lua.setField(-2, "scan")
 
         LuaStackHelpers.registerFunction(
             lua,
@@ -291,7 +329,7 @@ internal object LuaMachineBindings {
     }
 
     private fun registerRoverDrill(
-        lua: Lua54,
+        lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
     ) {
         lua.createTable(0, 1) // rover.drill
@@ -312,10 +350,11 @@ internal object LuaMachineBindings {
     }
 
     private fun registerRoverCargo(
-        lua: Lua54,
+        lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
+        readOnly: Boolean,
     ) {
-        lua.createTable(0, 2) // rover.cargo
+        lua.createTable(0, if (readOnly) 1 else 2) // rover.cargo
         LuaStackHelpers.registerFunction(
             lua,
             -1,
@@ -334,24 +373,26 @@ internal object LuaMachineBindings {
                 1
             },
         )
-        pushWrappedTimedAction(lua) { l ->
-            val ctx = ctxProvider()
-            ctx.recordHardwareCall()
-            val outcome = RoverActionProcessor.startUnload(ctx.state)
-            if (outcome.ok) {
-                ctx.state = outcome.state
-                l.pushNil()
-            } else {
-                LuaStackHelpers.pushActionStatus(l, outcome.status)
+        if (!readOnly) {
+            pushWrappedTimedAction(lua) { l ->
+                val ctx = ctxProvider()
+                ctx.recordHardwareCall()
+                val outcome = RoverActionProcessor.startUnload(ctx.state)
+                if (outcome.ok) {
+                    ctx.state = outcome.state
+                    l.pushNil()
+                } else {
+                    LuaStackHelpers.pushActionStatus(l, outcome.status)
+                }
+                1
             }
-            1
+            lua.setField(-2, "unload")
         }
-        lua.setField(-2, "unload")
         lua.setField(-2, "cargo")
     }
 
     private fun registerRoverBattery(
-        lua: Lua54,
+        lua: Lua,
         ctxProvider: () -> MachineExecutionContext,
     ) {
         lua.createTable(0, 3) // rover.battery
@@ -393,7 +434,7 @@ internal object LuaMachineBindings {
      * stored in the registry, so valid actions yield cleanly from Lua without crossing a C-call boundary.
      */
     private fun pushWrappedTimedAction(
-        lua: Lua54,
+        lua: Lua,
         startFn: JFunction,
     ) {
         lua.getField(lua.luaNatives.getRegistryIndex(), LuaSandbox.HOST_HARNESS_REGISTRY_KEY)

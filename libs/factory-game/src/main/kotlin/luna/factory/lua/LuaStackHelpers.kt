@@ -18,12 +18,28 @@ internal object LuaStackHelpers {
         fn: JFunction,
     ) {
         val absTableIndex = if (tableIndex < 0) lua.top + tableIndex + 1 else tableIndex
+        pushWrappedApiFunction(lua, fn)
+        lua.setField(absTableIndex, name)
+    }
+
+    fun registerGlobalFunction(
+        lua: Lua,
+        name: String,
+        fn: JFunction,
+    ) {
+        pushWrappedApiFunction(lua, fn)
+        lua.setGlobal(name)
+    }
+
+    private fun pushWrappedApiFunction(
+        lua: Lua,
+        fn: JFunction,
+    ) {
         lua.getField(lua.luaNatives.getRegistryIndex(), LuaSandbox.HOST_HARNESS_REGISTRY_KEY)
         lua.getField(-1, "wrapApi")
         lua.remove(-2)
         lua.push(fn)
         lua.pCall(1, 1)
-        lua.setField(absTableIndex, name)
     }
 
     fun pushVec2(
@@ -168,12 +184,23 @@ internal object LuaStackHelpers {
         }
     }
 
+    fun requireString(
+        lua: Lua,
+        index: Int,
+        argName: String,
+    ): String {
+        if (lua.type(index) != Lua.LuaType.STRING) {
+            lua.error("Expected string for '$argName'")
+        }
+        return lua.toString(index) ?: ""
+    }
+
     fun requireFiniteNumber(
         lua: Lua,
         index: Int,
         argName: String,
     ): Double {
-        if (!lua.isNumber(index)) {
+        if (lua.type(index) != Lua.LuaType.NUMBER) {
             lua.error("Expected finite number for '$argName'")
         }
         val value = lua.toNumber(index)

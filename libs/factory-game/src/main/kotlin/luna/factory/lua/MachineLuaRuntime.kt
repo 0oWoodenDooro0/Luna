@@ -106,7 +106,7 @@ class MachineLuaRuntime(
             val ctxProvider: () -> MachineExecutionContext = {
                 activeContext ?: error("MachineExecutionContext accessed outside step()")
             }
-            LuaBaseTelemetryBindings.register(state, kind, ctxProvider)
+            LuaBaseTelemetryBindings.registerGetComponent(state, ctxProvider)
             when (kind) {
                 MachineKind.ROVER -> LuaMachineBindings.registerRover(state, ctxProvider)
                 MachineKind.SOLAR_PANEL -> LuaMachineBindings.registerSolarPanel(state, machineId, ctxProvider)
