@@ -184,12 +184,13 @@ class SummarizerPluginTest {
     @Test
     fun `reaction event listener attaches via context kord and triggers summarization`() =
         runTest {
-            val listenerJob = Job()
-            val testScope = CoroutineScope(Dispatchers.Unconfined + listenerJob)
+            val kordJob = Job()
+            val kordScope = CoroutineScope(Dispatchers.Unconfined + kordJob)
+            val pluginScope = CoroutineScope(Dispatchers.Unconfined + Job())
             val eventsFlow = MutableSharedFlow<Event>()
             val mockKord = mockk<Kord>(relaxed = true)
             every { mockKord.events } returns eventsFlow
-            every { mockKord.coroutineContext } returns testScope.coroutineContext
+            every { mockKord.coroutineContext } returns kordScope.coroutineContext
 
             val mockRouting = mockk<Routing>(relaxed = true)
             val testDb = createTestDb()
@@ -221,9 +222,11 @@ class SummarizerPluginTest {
                     routing = mockRouting,
                     database = testDb,
                     env = EnvReader.of("SUMMARY_EMOJI" to "📝"),
+                    pluginScope = pluginScope,
                 )
 
             plugin.initialize(context)
+            assertEquals(1, eventsFlow.subscriptionCount.value)
 
             // Setup mock Discord event via SummaryTestFixtures
             val targetMessage =
@@ -245,7 +248,10 @@ class SummarizerPluginTest {
             assertEquals("Important discussion to summarize via plugin", capturedInput?.content)
             assertEquals("TL;DR: Plugin successfully summarized context", replySent)
 
-            listenerJob.cancel()
+            // Cancelling pluginScope must cancel the reaction listener even while Kord stays active
+            pluginScope.coroutineContext[Job]?.cancel()
+            assertEquals(0, eventsFlow.subscriptionCount.value)
+            kordJob.cancel()
         }
 
     @Test

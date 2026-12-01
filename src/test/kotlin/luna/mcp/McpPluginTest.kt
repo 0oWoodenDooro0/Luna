@@ -4,7 +4,6 @@ import dev.kord.common.entity.Snowflake
 import dev.kord.core.Kord
 import dev.kord.core.entity.interaction.ChatInputCommandInteraction
 import dev.kord.core.event.Event
-import dev.kord.core.event.interaction.ChatInputCommandInteractionCreateEvent
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -14,12 +13,15 @@ import luna.config.EnvReader
 import luna.core.Command
 import luna.mcp.data.McpWebhookRecord
 import luna.plugin.DefaultPluginContext
+import luna.plugin.InteractionRouter
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class McpPluginTest {
     private fun createTestDb(): Database =
@@ -77,11 +79,12 @@ class McpPluginTest {
         }
 
     @Test
-    fun `initialize registers mcp command on kord and attaches interaction handler`() =
+    fun `initialize registers mcp command on kord and routes through interactionRouter`() =
         runTest {
             val db = createTestDb()
             val eventsFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventsFlow)
+            val router = InteractionRouter()
 
             val mockClientCommand =
                 mockk<Command>(relaxed = true) {
@@ -93,6 +96,7 @@ class McpPluginTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     database = db,
+                    interactionRouter = router,
                 )
 
             val plugin = McpPlugin(clientCommandFactory = { _, _, _ -> mockClientCommand })
@@ -102,20 +106,20 @@ class McpPluginTest {
             assertNotNull(plugin.webhookRepository)
             assertEquals(mockClientCommand, plugin.clientCommand)
             coVerify(exactly = 1) { mockClientCommand.register(mockKord) }
+            assertEquals(0, eventsFlow.subscriptionCount.value)
 
             val interaction =
                 mockk<ChatInputCommandInteraction>(relaxed = true) {
                     every { command.rootName } returns "mcp"
                     every { user.id } returns Snowflake(456789123L)
                 }
-            val event =
-                mockk<ChatInputCommandInteractionCreateEvent>(relaxed = true) {
-                    every { this@mockk.interaction } returns interaction
-                }
 
-            eventsFlow.emit(event)
+            assertTrue(
+                router.dispatchSlashCommand(interaction),
+                "mcp slash command should route through InteractionRouter",
+            )
 
-            coVerify(timeout = 3000, exactly = 1) { mockClientCommand.handle(interaction) }
+            coVerify(exactly = 1) { mockClientCommand.handle(interaction) }
         }
 
     @Test
@@ -124,6 +128,7 @@ class McpPluginTest {
             val db = createTestDb()
             val eventsFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventsFlow)
+            val router = InteractionRouter()
 
             val mockClientCommand =
                 mockk<Command>(relaxed = true) {
@@ -135,6 +140,7 @@ class McpPluginTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     database = db,
+                    interactionRouter = router,
                 )
 
             val plugin = McpPlugin(clientCommandFactory = { _, _, _ -> mockClientCommand })
@@ -144,12 +150,11 @@ class McpPluginTest {
                 mockk<ChatInputCommandInteraction>(relaxed = true) {
                     every { command.rootName } returns "preview"
                 }
-            val event =
-                mockk<ChatInputCommandInteractionCreateEvent>(relaxed = true) {
-                    every { this@mockk.interaction } returns otherInteraction
-                }
 
-            eventsFlow.emit(event)
+            assertFalse(
+                router.dispatchSlashCommand(otherInteraction),
+                "Unrelated slash command should not match McpPlugin route",
+            )
 
             coVerify(exactly = 0) { mockClientCommand.handle(any()) }
         }
@@ -164,7 +169,9 @@ class McpPluginTest {
             val configuredPlugin =
                 McpPlugin(clientCommandFactory = { _, _, baseUrl ->
                     capturedBaseUrl = baseUrl
-                    mockk(relaxed = true)
+                    mockk<Command>(relaxed = true) {
+                        every { name } returns "mcp"
+                    }
                 })
             configuredPlugin.initialize(
                 DefaultPluginContext(
@@ -179,7 +186,9 @@ class McpPluginTest {
             val blankPlugin =
                 McpPlugin(clientCommandFactory = { _, _, baseUrl ->
                     capturedBaseUrl = baseUrl
-                    mockk(relaxed = true)
+                    mockk<Command>(relaxed = true) {
+                        every { name } returns "mcp"
+                    }
                 })
             blankPlugin.initialize(
                 DefaultPluginContext(

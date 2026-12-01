@@ -3,8 +3,6 @@ package luna.chatter.memory
 import dev.kord.common.entity.Snowflake
 import dev.kord.core.Kord
 import dev.kord.core.entity.channel.MessageChannel
-import dev.kord.core.event.interaction.ChatInputCommandInteractionCreateEvent
-import dev.kord.core.on
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -16,6 +14,7 @@ import luna.core.ai.AiTraceRecorder
 import luna.core.ai.GeminiEmbeddingClient
 import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.NoOpAiTraceRecorder
+import luna.plugin.InteractionRouter
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.slf4j.LoggerFactory
 import java.io.Closeable
@@ -37,7 +36,6 @@ class ChatterMemoryService internal constructor(
 ) : Closeable {
     private val logger = LoggerFactory.getLogger(ChatterMemoryService::class.java)
 
-    private var commandJob: Job? = null
     private var observerJob: Job? = null
     private var tickerJob: Job? = null
 
@@ -48,42 +46,41 @@ class ChatterMemoryService internal constructor(
     suspend fun start(
         kord: Kord,
         scope: CoroutineScope,
+        interactionRouter: InteractionRouter,
         chatterEnabled: Boolean,
     ) {
         try {
             memoryCommand.register(kord)
-            commandJob =
-                kord.on<ChatInputCommandInteractionCreateEvent>(scope = scope) {
-                    if (interaction.command.rootName == memoryCommand.name) {
-                        try {
-                            memoryCommand.handle(interaction)
-                            JsonLogger.log(
-                                layer = "COMMAND",
-                                component = memoryCommand.javaClass.simpleName,
-                                operation = "handle",
-                                data =
-                                    mapOf(
-                                        "userId" to interaction.user.id.toString(),
-                                        "command" to memoryCommand.name,
-                                    ),
-                            )
-                        } catch (e: Exception) {
-                            JsonLogger.error(
-                                layer = "COMMAND",
-                                component = memoryCommand.javaClass.simpleName,
-                                operation = "handle",
-                                data =
-                                    mapOf(
-                                        "userId" to interaction.user.id.toString(),
-                                        "command" to memoryCommand.name,
-                                    ),
-                                errorMessage = e.message,
-                            )
-                        }
-                    }
-                }
         } catch (e: Exception) {
             logger.warn("Could not register /memory command to Kord: {}", e.message)
+        }
+
+        interactionRouter.registerSlashCommand(memoryCommand.name) { interaction ->
+            try {
+                memoryCommand.handle(interaction)
+                JsonLogger.log(
+                    layer = "COMMAND",
+                    component = memoryCommand.javaClass.simpleName,
+                    operation = "handle",
+                    data =
+                        mapOf(
+                            "userId" to interaction.user.id.toString(),
+                            "command" to memoryCommand.name,
+                        ),
+                )
+            } catch (e: Exception) {
+                JsonLogger.error(
+                    layer = "COMMAND",
+                    component = memoryCommand.javaClass.simpleName,
+                    operation = "handle",
+                    data =
+                        mapOf(
+                            "userId" to interaction.user.id.toString(),
+                            "command" to memoryCommand.name,
+                        ),
+                    errorMessage = e.message,
+                )
+            }
         }
 
         val activeDistiller = distiller
@@ -98,8 +95,6 @@ class ChatterMemoryService internal constructor(
     }
 
     override fun close() {
-        commandJob?.cancel()
-        commandJob = null
         observerJob?.cancel()
         observerJob = null
         tickerJob?.cancel()

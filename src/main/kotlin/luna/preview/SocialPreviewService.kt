@@ -54,7 +54,7 @@ object SocialPreviewService {
     fun register(
         kord: Kord,
         settingsStorage: PreviewSettingsStorage,
-        scope: CoroutineScope = safeScope(kord),
+        scope: CoroutineScope = kord,
         peekClient: SocialPeekClient = SocialPeek.defaultClient,
     ) {
         logger.info("SocialPreviewService registered successfully!")

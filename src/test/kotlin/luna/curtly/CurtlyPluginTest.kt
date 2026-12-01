@@ -1,6 +1,8 @@
 package luna.curtly
 
 import dev.kord.core.Kord
+import dev.kord.core.entity.interaction.ChatInputCommandInteraction
+import dev.kord.core.event.Event
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -10,19 +12,22 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
-import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import luna.config.EnvReader
 import luna.curtly.engine.ClickLogsEntries
 import luna.curtly.engine.UrlEntries
 import luna.plugin.DefaultPluginContext
+import luna.plugin.InteractionRouter
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -176,5 +181,67 @@ class CurtlyPluginTest {
             val noFollowClient = createClient { followRedirects = false }
             val loginRes = noFollowClient.get("/api/auth/discord/login")
             assertEquals(HttpStatusCode.InternalServerError, loginRes.status)
+        }
+
+    @Test
+    fun `curtly plugin routes shorten and myurls slash commands through interactionRouter without duplicate kord listeners`() =
+        testApplication {
+            val eventsFlow = MutableSharedFlow<Event>()
+            val mockKord =
+                mockk<Kord>(relaxed = true) {
+                    every { events } returns eventsFlow
+                }
+            val router = InteractionRouter()
+            val testDb = createTestDb()
+            val plugin = CurtlyPlugin()
+
+            application {
+                routing {
+                    val context =
+                        DefaultPluginContext(
+                            kord = mockKord,
+                            routing = this,
+                            database = testDb,
+                            env = EnvReader.of("BASE_URL" to "https://short.test/s/"),
+                            interactionRouter = router,
+                        )
+
+                    runBlocking {
+                        plugin.initialize(context)
+                    }
+                }
+            }
+
+            startApplication()
+
+            assertEquals(0, eventsFlow.subscriptionCount.value)
+
+            val shortenIx =
+                mockk<ChatInputCommandInteraction>(relaxed = true) {
+                    every { command.rootName } returns "shorten"
+                }
+            val myUrlsIx =
+                mockk<ChatInputCommandInteraction>(relaxed = true) {
+                    every { command.rootName } returns "myurls"
+                }
+            val otherIx =
+                mockk<ChatInputCommandInteraction>(relaxed = true) {
+                    every { command.rootName } returns "other"
+                }
+
+            runBlocking {
+                assertTrue(
+                    router.dispatchSlashCommand(shortenIx),
+                    "shorten command should route through InteractionRouter",
+                )
+                assertTrue(
+                    router.dispatchSlashCommand(myUrlsIx),
+                    "myurls command should route through InteractionRouter",
+                )
+                assertFalse(
+                    router.dispatchSlashCommand(otherIx),
+                    "Unrelated command should not match CurtlyPlugin routes",
+                )
+            }
         }
 }
