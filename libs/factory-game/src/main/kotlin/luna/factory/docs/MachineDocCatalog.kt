@@ -86,22 +86,21 @@ object MachineDocCatalog {
         }
     }
 
-    fun loadLuaBasicsMarkdown(): String {
-        val stream =
-            MachineDocCatalog::class.java.classLoader.getResourceAsStream(LUA_BASICS_RESOURCE_PATH)
-                ?: error("Missing bundled Lua basics documentation resource: $LUA_BASICS_RESOURCE_PATH (expected from $LUA_BASICS_DOC_PATH)")
-        return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
-    }
+    fun loadLuaBasicsMarkdown(): String =
+        loadBundledMarkdown(
+            resourcePath = LUA_BASICS_RESOURCE_PATH,
+            description = "Lua basics",
+            expectedDocPath = LUA_BASICS_DOC_PATH,
+        )
 
     fun formatLuaBasicsForDiscord(maxLength: Int = DISCORD_MESSAGE_LIMIT): String = truncate(loadLuaBasicsMarkdown(), maxLength)
 
-    fun loadMarkdown(doc: MachineDoc): String {
-        val resourcePath = "$RESOURCE_DIR/${doc.id}.md"
-        val stream =
-            MachineDocCatalog::class.java.classLoader.getResourceAsStream(resourcePath)
-                ?: error("Missing bundled package documentation resource: $resourcePath (expected from ${doc.docPath})")
-        return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
-    }
+    fun loadMarkdown(doc: MachineDoc): String =
+        loadBundledMarkdown(
+            resourcePath = "$RESOURCE_DIR/${doc.id}.md",
+            description = "package",
+            expectedDocPath = doc.docPath,
+        )
 
     fun formatForDiscord(
         doc: MachineDoc,
@@ -109,6 +108,17 @@ object MachineDocCatalog {
     ): String {
         val markdown = loadMarkdown(doc)
         return truncate(markdown, maxLength)
+    }
+
+    private fun loadBundledMarkdown(
+        resourcePath: String,
+        description: String,
+        expectedDocPath: String,
+    ): String {
+        val stream =
+            MachineDocCatalog::class.java.classLoader.getResourceAsStream(resourcePath)
+                ?: error("Missing bundled $description documentation resource: $resourcePath (expected from $expectedDocPath)")
+        return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
     }
 
     private fun truncate(
