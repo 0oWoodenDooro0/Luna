@@ -55,26 +55,26 @@ data class TimedActionState(
 
 /** Structured result returned when a Timed Hardware Action completes or fails preconditions. */
 sealed class TimedActionResult {
-    abstract val status: String
+    abstract val status: ActionStatus
 
     data class ScanCompleted(
-        override val status: String,
+        override val status: ActionStatus,
         val revealed: List<OreVein> = emptyList(),
     ) : TimedActionResult()
 
     data class MineCompleted(
-        override val status: String,
+        override val status: ActionStatus,
         val item: OreType? = null,
         val mined: Int = 0,
     ) : TimedActionResult()
 
     data class UnloadCompleted(
-        override val status: String,
+        override val status: ActionStatus,
         val unloaded: Int = 0,
     ) : TimedActionResult()
 
     data class ChargeCompleted(
-        override val status: String,
+        override val status: ActionStatus,
         val transferred: Double = 0.0,
     ) : TimedActionResult()
 }

@@ -1,5 +1,6 @@
 package luna.factory.sim
 
+import luna.factory.domain.ActionStatus
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.HomesteadState
 import luna.factory.domain.OreVein
@@ -241,7 +242,7 @@ object SimulationEngine {
         return ResolvedCharge(
             rover = rover.copy(batteryWh = nextRoverBattery, status = RoverStatus.RUNNING),
             baseBatteryWh = nextBaseBattery,
-            result = TimedActionResult.ChargeCompleted(status = ActionStartOutcome.STATUS_OK, transferred = transfer),
+            result = TimedActionResult.ChargeCompleted(status = ActionStatus.OK, transferred = transfer),
         )
     }
 
@@ -277,7 +278,7 @@ object SimulationEngine {
                     rover = rover.copy(activeAction = null),
                     veins = updatedVeins,
                     storage = storage,
-                    result = TimedActionResult.ScanCompleted(status = ActionStartOutcome.STATUS_OK, revealed = newlyRevealed),
+                    result = TimedActionResult.ScanCompleted(status = ActionStatus.OK, revealed = newlyRevealed),
                 )
             }
 
@@ -289,7 +290,7 @@ object SimulationEngine {
                         rover = rover.copy(activeAction = null),
                         veins = veins,
                         storage = storage,
-                        result = TimedActionResult.MineCompleted(status = "no_vein"),
+                        result = TimedActionResult.MineCompleted(status = ActionStatus.NO_VEIN),
                     )
                 } else {
                     val freeCargo = rover.cargo.freeSpace
@@ -308,7 +309,7 @@ object SimulationEngine {
                         rover = rover.copy(cargo = updatedCargo, activeAction = null),
                         veins = updatedVeins,
                         storage = storage,
-                        result = TimedActionResult.MineCompleted(status = ActionStartOutcome.STATUS_OK, item = vein.oreType, mined = mined),
+                        result = TimedActionResult.MineCompleted(status = ActionStatus.OK, item = vein.oreType, mined = mined),
                     )
                 }
             }
@@ -321,7 +322,7 @@ object SimulationEngine {
                         rover = rover.copy(activeAction = null),
                         veins = veins,
                         storage = storage,
-                        result = TimedActionResult.UnloadCompleted(status = "cargo_empty"),
+                        result = TimedActionResult.UnloadCompleted(status = ActionStatus.CARGO_EMPTY),
                     )
                 } else {
                     val (nextStorage, deposited) = StorageProcessor.deposit(storage, cargoItem, cargoCount)
@@ -338,9 +339,9 @@ object SimulationEngine {
                         storage = nextStorage,
                         result =
                             if (deposited > 0) {
-                                TimedActionResult.UnloadCompleted(status = ActionStartOutcome.STATUS_OK, unloaded = deposited)
+                                TimedActionResult.UnloadCompleted(status = ActionStatus.OK, unloaded = deposited)
                             } else {
-                                TimedActionResult.UnloadCompleted(status = "storage_full")
+                                TimedActionResult.UnloadCompleted(status = ActionStatus.STORAGE_FULL)
                             },
                     )
                 }

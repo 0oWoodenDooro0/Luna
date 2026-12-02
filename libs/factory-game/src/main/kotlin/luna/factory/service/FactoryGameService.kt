@@ -5,6 +5,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import luna.factory.domain.ActionStatus
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.HomesteadId
 import luna.factory.domain.HomesteadState
@@ -266,7 +267,7 @@ class FactoryGameService(
             val active =
                 homesteads[HomesteadId(guildId, userId)]
                     ?: return ActionStartOutcome(
-                        status = "homestead_not_found",
+                        status = ActionStatus.HOMESTEAD_NOT_FOUND,
                         state = HomesteadState(HomesteadId(guildId, userId)),
                     )
             val outcome = RoverActionProcessor.dispatchRescue(active.state)

@@ -1,5 +1,6 @@
 package luna.factory.docs
 
+import luna.factory.domain.ActionStatus
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -123,29 +124,50 @@ class PackageDocCatalogTest {
     }
 
     @Test
-    fun `rover and station docs specify exact status codes and station charger charge`() {
+    fun `rover and station docs match exact per-action ActionStatus contracts`() {
         val roverRaw = PackageDocCatalog.loadMarkdown(assertNotNull(PackageDocCatalog.findByIdOrAlias("rover")))
-        for (code in listOf(
-            "stranded",
-            "busy",
-            "low_battery",
-            "out_of_range",
-            "no_vein",
-            "vein_unscanned",
-            "cargo_full",
-            "cargo_mismatch",
-            "cargo_empty",
-            "storage_full",
-        )) {
-            assertTrue(roverRaw.contains("\"$code\""), "Rover doc must document status code \"$code\"")
-        }
+        assertEquals(
+            ActionStatus.SCAN_STATUSES.map { it.code }.toSet(),
+            extractActionStatusCodes(roverRaw, "scan"),
+            "rover.md scan() status union must match ActionStatus.SCAN_STATUSES",
+        )
+        assertEquals(
+            ActionStatus.MINE_STATUSES.map { it.code }.toSet(),
+            extractActionStatusCodes(roverRaw, "mine"),
+            "rover.md mine() status union must match ActionStatus.MINE_STATUSES",
+        )
+        assertEquals(
+            ActionStatus.UNLOAD_STATUSES.map { it.code }.toSet(),
+            extractActionStatusCodes(roverRaw, "unload"),
+            "rover.md unload() status union must match ActionStatus.UNLOAD_STATUSES",
+        )
 
         val stationRaw = PackageDocCatalog.loadMarkdown(assertNotNull(PackageDocCatalog.findByIdOrAlias("station")))
         assertTrue(stationRaw.contains("station.charger.charge()"), "Station doc must document station.charger.charge()")
         assertTrue(stationRaw.contains("station.rescue.dispatch()"), "Station doc must document station.rescue.dispatch()")
-        for (code in listOf("busy", "no_rover_in_range", "rover_stranded", "rover_full", "low_grid_battery", "rover_not_stranded")) {
-            assertTrue(stationRaw.contains("\"$code\""), "Station doc must document status code \"$code\"")
-        }
+        assertEquals(
+            ActionStatus.CHARGE_STATUSES.map { it.code }.toSet(),
+            extractActionStatusCodes(stationRaw, "charge"),
+            "station.md charge() status union must match ActionStatus.CHARGE_STATUSES",
+        )
+        assertEquals(
+            ActionStatus.DISPATCH_STATUSES.map { it.code }.toSet(),
+            extractActionStatusCodes(stationRaw, "dispatch"),
+            "station.md dispatch() status union must match ActionStatus.DISPATCH_STATUSES",
+        )
+    }
+
+    private fun extractActionStatusCodes(
+        markdown: String,
+        functionName: String,
+    ): Set<String> {
+        val lineRegex = Regex("""-\s+`$functionName\(\)\s*->\s*\{\s*status:\s*([^,}]+)""")
+        val match =
+            assertNotNull(
+                lineRegex.find(markdown),
+                "Expected signature line with status union for $functionName()",
+            )
+        return Regex(""""([a-z_]+)"""").findAll(match.groupValues[1]).map { it.groupValues[1] }.toSet()
     }
 
     @Test
