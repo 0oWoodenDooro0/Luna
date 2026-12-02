@@ -1,5 +1,6 @@
 package luna.factory.lua
 
+import luna.factory.domain.ActionStatus
 import luna.factory.domain.OreVein
 import luna.factory.domain.ShopItem
 import luna.factory.domain.StorageSlot
@@ -125,11 +126,11 @@ internal object LuaStackHelpers {
 
     fun pushActionStatus(
         lua: Lua,
-        status: String,
+        status: ActionStatus,
         includeEmptyRevealed: Boolean = false,
     ) {
         lua.createTable(0, 2)
-        lua.push(status)
+        lua.push(status.code)
         lua.setField(-2, "status")
         if (includeEmptyRevealed) {
             lua.createTable(0, 0)
@@ -144,7 +145,7 @@ internal object LuaStackHelpers {
         when (result) {
             is TimedActionResult.ScanCompleted -> {
                 lua.createTable(0, 2)
-                lua.push(result.status)
+                lua.push(result.status.code)
                 lua.setField(-2, "status")
                 lua.createTable(result.revealed.size, 0)
                 result.revealed.forEachIndexed { idx, vein ->
@@ -156,7 +157,7 @@ internal object LuaStackHelpers {
 
             is TimedActionResult.MineCompleted -> {
                 lua.createTable(0, 3)
-                lua.push(result.status)
+                lua.push(result.status.code)
                 lua.setField(-2, "status")
                 if (result.item != null) {
                     lua.push(result.item.id)
@@ -168,7 +169,7 @@ internal object LuaStackHelpers {
 
             is TimedActionResult.UnloadCompleted -> {
                 lua.createTable(0, 2)
-                lua.push(result.status)
+                lua.push(result.status.code)
                 lua.setField(-2, "status")
                 lua.push(result.unloaded.toLong())
                 lua.setField(-2, "unloaded")
@@ -176,7 +177,7 @@ internal object LuaStackHelpers {
 
             is TimedActionResult.ChargeCompleted -> {
                 lua.createTable(0, 2)
-                lua.push(result.status)
+                lua.push(result.status.code)
                 lua.setField(-2, "status")
                 lua.push(result.transferred)
                 lua.setField(-2, "transferred")

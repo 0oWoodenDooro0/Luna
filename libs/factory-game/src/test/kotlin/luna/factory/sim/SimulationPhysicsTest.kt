@@ -1,5 +1,6 @@
 package luna.factory.sim
 
+import luna.factory.domain.ActionStatus
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.HomesteadId
 import luna.factory.domain.RoverStatus
@@ -118,7 +119,7 @@ class SimulationPhysicsTest {
 
         // Explicit charge action transfers up to 0.8333 Wh, capped to 0.5 Wh needed to reach 50.0 Wh
         val started = RoverActionProcessor.startCharge(state)
-        assertEquals("ok", started.status)
+        assertEquals(ActionStatus.OK, started.status)
         state = SimulationEngine.stepTick(started.state).state
         assertEquals(50.0, state.rover.batteryWh, 1e-6)
         assertEquals(RoverStatus.RUNNING, state.rover.status)
@@ -139,7 +140,7 @@ class SimulationPhysicsTest {
         assertEquals(0.0, SimulationEngine.chargerTransferRateWhPerMin(idleInRange), 1e-6)
 
         val started = RoverActionProcessor.startCharge(idleInRange)
-        assertEquals("ok", started.status)
+        assertEquals(ActionStatus.OK, started.status)
         assertEquals(
             FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN,
             SimulationEngine.chargerTransferRateWhPerMin(started.state),
