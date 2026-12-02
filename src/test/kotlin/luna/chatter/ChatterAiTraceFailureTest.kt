@@ -176,6 +176,7 @@ class ChatterAiTraceFailureTest {
         run {
             val service =
                 ChatterService(
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
                     filter = ChatterNoiseFilter(),
                     decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = ""), traceRecorder = recorder),
                     chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = ""), traceRecorder = recorder),
@@ -203,6 +204,7 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
                     filter = ChatterNoiseFilter(),
                     decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
                     chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
@@ -239,6 +241,7 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
                     filter = ChatterNoiseFilter(),
                     decisionClient =
                         GeminiDecisionClient(
@@ -276,6 +279,7 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
                     filter = ChatterNoiseFilter(),
                     decisionClient =
                         GeminiDecisionClient(
@@ -345,6 +349,7 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
                     filter = ChatterNoiseFilter(),
                     decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
                     chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
@@ -367,6 +372,7 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
                     filter = ChatterNoiseFilter(),
                     decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
                     chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
