@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import luna.core.JsonLogger
+import org.slf4j.LoggerFactory
 import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
 
@@ -40,6 +41,12 @@ class PluginLoader(
         _plugins.addAll(loader.toList())
         discovered = true
 
+        if (_plugins.isEmpty()) {
+            logger.info("Discovered 0 plugin(s)")
+        } else {
+            logger.info("Discovered {} plugin(s): {}", _plugins.size, _plugins.joinToString(", ") { it.name })
+        }
+
         JsonLogger.log(
             layer = "PLUGIN",
             component = "PluginLoader",
@@ -66,7 +73,9 @@ class PluginLoader(
 
         val enabledPlugins = mutableListOf<LunaPlugin>()
         for (plugin in _plugins) {
+            val envKey = enabledEnvKey(plugin)
             if (!isPluginEnabled(plugin, context)) {
+                logger.info("Skipping plugin '{}' (reason=disabled_by_config, env={})", plugin.name, envKey)
                 JsonLogger.log(
                     layer = "PLUGIN",
                     component = "PluginLoader",
@@ -87,6 +96,7 @@ class PluginLoader(
                 plugin.initialize(scopedContext)
                 pluginScopes[plugin.name] = scope
                 enabledPlugins.add(plugin)
+                logger.info("Initialized plugin '{}'", plugin.name)
                 JsonLogger.log(
                     layer = "PLUGIN",
                     component = "PluginLoader",
@@ -110,13 +120,12 @@ class PluginLoader(
         _plugins.addAll(enabledPlugins)
     }
 
+    private fun enabledEnvKey(plugin: LunaPlugin): String = "PLUGINS_${plugin.name.replace('-', '_').uppercase()}_ENABLED"
+
     private fun isPluginEnabled(
         plugin: LunaPlugin,
         context: PluginContext,
-    ): Boolean {
-        val envKey = "PLUGINS_${plugin.name.replace('-', '_').uppercase()}_ENABLED"
-        return context.env.boolean(envKey, default = plugin.defaultEnabled)
-    }
+    ): Boolean = context.env.boolean(enabledEnvKey(plugin), default = plugin.defaultEnabled)
 
     /**
      * Signals all initialized plugins to start their active background jobs or listeners.
@@ -125,6 +134,7 @@ class PluginLoader(
         for (plugin in _plugins) {
             try {
                 plugin.start()
+                logger.info("Started plugin '{}'", plugin.name)
                 JsonLogger.log(
                     layer = "PLUGIN",
                     component = "PluginLoader",
@@ -152,6 +162,7 @@ class PluginLoader(
         for (plugin in _plugins.reversed()) {
             try {
                 plugin.shutdown()
+                logger.info("Shut down plugin '{}'", plugin.name)
                 JsonLogger.log(
                     layer = "PLUGIN",
                     component = "PluginLoader",
@@ -170,6 +181,10 @@ class PluginLoader(
                 pluginScopes.remove(plugin.name)?.cancel("Plugin '${plugin.name}' shut down")
             }
         }
+    }
+
+    companion object {
+        private val logger = LoggerFactory.getLogger(PluginLoader::class.java)
     }
 }
 
