@@ -1,11 +1,16 @@
 package luna.plugin
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import luna.config.ConfigValidationException
 import luna.config.EnvReader
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -331,4 +336,119 @@ class PluginLoaderTest {
                 "Exception message must name PLUGINS_SOCIAL_PREVIEW_ENABLED, got: ${ex.message}",
             )
         }
+
+    @Test
+    fun `plugin loader logs plugin name, skip reason, and env key to stdout logger when skipping disabled plugin`() =
+        runTest {
+            val plugin =
+                object : LunaPlugin {
+                    override val name: String = "factory-game"
+
+                    override suspend fun initialize(context: PluginContext) {}
+                }
+
+            val loader = PluginLoader(plugins = listOf(plugin))
+            val context =
+                DefaultPluginContext(
+                    kord = mockk(relaxed = true),
+                    routing = mockk(relaxed = true),
+                    database = mockk(relaxed = true),
+                    env = EnvReader.of(),
+                )
+
+            val events =
+                capturePluginLoaderLogs {
+                    loader.initializePlugins(context)
+                }
+
+            val infoMessages = events.filter { it.level == Level.INFO }.map { it.formattedMessage }
+            assertTrue(
+                infoMessages.any { msg ->
+                    msg.contains("factory-game") &&
+                        msg.contains("disabled_by_config") &&
+                        msg.contains("PLUGINS_FACTORY_GAME_ENABLED")
+                },
+                "Expected INFO log naming skipped plugin, reason, and env key, got: $infoMessages",
+            )
+        }
+
+    @Test
+    fun `plugin loader logs lifecycle summaries with plugin names for discover, initialize, start, and shutdown`() =
+        runTest {
+            val pluginA =
+                object : LunaPlugin {
+                    override val name: String = "plugin-alpha"
+
+                    override suspend fun initialize(context: PluginContext) {}
+                }
+
+            val emptyClassLoader =
+                object : ClassLoader(null) {
+                    override fun findResources(name: String) = java.util.Collections.emptyEnumeration<java.net.URL>()
+                }
+
+            val discoveryEvents =
+                capturePluginLoaderLogs {
+                    PluginLoader(classLoader = emptyClassLoader).loadPlugins()
+                }
+            val discoveryMessages = discoveryEvents.filter { it.level == Level.INFO }.map { it.formattedMessage }
+            assertTrue(
+                discoveryMessages.any { it == "Discovered 0 plugin(s)" },
+                "Expected clean empty discovery log, got: $discoveryMessages",
+            )
+
+            val nonEmptyDiscoveryEvents =
+                capturePluginLoaderLogs {
+                    val discovered = PluginLoader().loadPlugins()
+                    assertTrue(discovered.isNotEmpty(), "Expected classpath ServiceLoader to discover at least one plugin")
+                }
+            val nonEmptyDiscoveryMessages = nonEmptyDiscoveryEvents.filter { it.level == Level.INFO }.map { it.formattedMessage }
+            assertTrue(
+                nonEmptyDiscoveryMessages.any { it.startsWith("Discovered ") && it.contains("plugin(s): ") },
+                "Expected non-empty discovery log listing plugin names, got: $nonEmptyDiscoveryMessages",
+            )
+
+            val loader = PluginLoader(plugins = listOf(pluginA))
+            val context =
+                DefaultPluginContext(
+                    kord = mockk(relaxed = true),
+                    routing = mockk(relaxed = true),
+                    database = mockk(relaxed = true),
+                    env = EnvReader.of("PLUGINS_PLUGIN_ALPHA_ENABLED" to "true"),
+                )
+
+            val lifecycleEvents =
+                capturePluginLoaderLogs {
+                    loader.initializePlugins(context)
+                    loader.startPlugins()
+                    loader.shutdownPlugins()
+                }
+
+            val infoMessages = lifecycleEvents.filter { it.level == Level.INFO }.map { it.formattedMessage }
+            assertTrue(
+                infoMessages.any { it.contains("Initialized") && it.contains("plugin-alpha") },
+                "Expected INFO log for initialized plugin, got: $infoMessages",
+            )
+            assertTrue(
+                infoMessages.any { it.contains("Started") && it.contains("plugin-alpha") },
+                "Expected INFO log for started plugin, got: $infoMessages",
+            )
+            assertTrue(
+                infoMessages.any { it.contains("Shut down") && it.contains("plugin-alpha") },
+                "Expected INFO log for shut down plugin, got: $infoMessages",
+            )
+        }
+
+    private suspend fun capturePluginLoaderLogs(block: suspend () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger(PluginLoader::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        return try {
+            block()
+            appender.list.toList()
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
 }
