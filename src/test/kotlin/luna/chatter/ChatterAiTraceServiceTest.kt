@@ -79,6 +79,7 @@ class ChatterAiTraceServiceTest {
             val customGenerator = mockk<ChatterGenerator>(relaxed = true)
             val customService =
                 ChatterService(
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
                     decisionClient = customDecisionClient,
                     chatterGenerator = customGenerator,
                     channelPort = FakeChatterChannelPort(),
@@ -121,6 +122,7 @@ class ChatterAiTraceServiceTest {
         val generator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder)
         val service =
             ChatterService(
+                personaStateProvider = CircadianPersonaDrift(enabled = false),
                 filter = filter,
                 decisionClient = decisionClient,
                 chatterGenerator = generator,
@@ -221,6 +223,7 @@ class ChatterAiTraceServiceTest {
             val channelPort = FakeChatterChannelPort()
             val service =
                 ChatterService(
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
                     filter = filter,
                     decisionClient = decisionClient,
                     chatterGenerator = generator,
@@ -325,6 +328,7 @@ class ChatterAiTraceServiceTest {
             val httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine)
             val service =
                 ChatterService(
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
                     filter = ChatterNoiseFilter(),
                     decisionClient =
                         GeminiDecisionClient(
@@ -434,6 +438,7 @@ class ChatterAiTraceServiceTest {
         val httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine)
         val service =
             ChatterService(
+                personaStateProvider = CircadianPersonaDrift(enabled = false),
                 filter = ChatterNoiseFilter(),
                 decisionClient =
                     GeminiDecisionClient(
