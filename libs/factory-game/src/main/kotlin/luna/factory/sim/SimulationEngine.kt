@@ -15,7 +15,7 @@ import kotlin.math.min
 /** Result of advancing one simulation tick, including any completed Timed Hardware Actions. */
 data class TickStepResult(
     val state: HomesteadState,
-    val completedAction: TimedActionResult? = null,
+    val completedRoverAction: TimedActionResult? = null,
     val completedStationAction: TimedActionResult? = null,
     val autoRescanTriggered: Boolean = false,
 )
@@ -38,7 +38,7 @@ object SimulationEngine {
 
     fun chargerTransferRateWhPerMin(state: HomesteadState): Double {
         if (state.station.activeAction?.type != TimedActionType.CHARGE) return 0.0
-        if (RoverActionProcessor.chargePreconditionFailure(state.rover, state.grid.batteryWh) != null) return 0.0
+        if (StationActionProcessor.chargePreconditionFailure(state.rover, state.grid.batteryWh) != null) return 0.0
         return FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN
     }
 
@@ -90,7 +90,7 @@ object SimulationEngine {
         var rover = state.rover
         var veins = state.veins
         var storage = state.storage
-        var completedAction: TimedActionResult? = null
+        var completedRoverAction: TimedActionResult? = null
 
         val activeAction = rover.activeAction
         if (activeAction != null) {
@@ -100,7 +100,7 @@ object SimulationEngine {
                 rover = resolved.rover
                 veins = resolved.veins
                 storage = resolved.storage
-                completedAction = resolved.result
+                completedRoverAction = resolved.result
             } else {
                 rover = rover.copy(activeAction = activeAction.copy(remainingTicks = nextTicks))
             }
@@ -155,7 +155,7 @@ object SimulationEngine {
 
         return TickStepResult(
             state = nextState,
-            completedAction = completedAction,
+            completedRoverAction = completedRoverAction,
             completedStationAction = completedStationAction,
             autoRescanTriggered = autoRescanTriggered,
         )
@@ -225,7 +225,7 @@ object SimulationEngine {
         baseBatteryWh: Double,
         dtMinutes: Double,
     ): ResolvedCharge {
-        val failure = RoverActionProcessor.chargePreconditionFailure(rover, baseBatteryWh)
+        val failure = StationActionProcessor.chargePreconditionFailure(rover, baseBatteryWh)
         if (failure != null) {
             return ResolvedCharge(
                 rover = rover,

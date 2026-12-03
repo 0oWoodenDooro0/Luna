@@ -118,7 +118,7 @@ class SimulationPhysicsTest {
         assertEquals(RoverStatus.RUNNING, state.rover.status)
 
         // Explicit charge action transfers up to 0.8333 Wh, capped to 0.5 Wh needed to reach 50.0 Wh
-        val started = RoverActionProcessor.startCharge(state)
+        val started = StationActionProcessor.startCharge(state)
         assertEquals(ActionStatus.OK, started.status)
         state = SimulationEngine.stepTick(started.state).state
         assertEquals(50.0, state.rover.batteryWh, 1e-6)
@@ -139,7 +139,7 @@ class SimulationPhysicsTest {
             )
         assertEquals(0.0, SimulationEngine.chargerTransferRateWhPerMin(idleInRange), 1e-6)
 
-        val started = RoverActionProcessor.startCharge(idleInRange)
+        val started = StationActionProcessor.startCharge(idleInRange)
         assertEquals(ActionStatus.OK, started.status)
         assertEquals(
             FactoryConstants.CHARGER_MAX_RATE_WH_PER_MIN,

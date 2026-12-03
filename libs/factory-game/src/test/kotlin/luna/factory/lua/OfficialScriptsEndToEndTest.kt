@@ -112,7 +112,7 @@ class OfficialScriptsEndToEndTest {
 
                     val stepResult = SimulationEngine.stepTick(ctx.state)
                     ctx.state = stepResult.state
-                    pendingRoverAction = stepResult.completedAction
+                    pendingRoverAction = stepResult.completedRoverAction
                 }
 
                 assertTrue(

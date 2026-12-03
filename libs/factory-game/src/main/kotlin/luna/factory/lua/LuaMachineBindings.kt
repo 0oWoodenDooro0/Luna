@@ -7,6 +7,7 @@ import luna.factory.sim.ActionStartOutcome
 import luna.factory.sim.DayNightCycle
 import luna.factory.sim.RoverActionProcessor
 import luna.factory.sim.SimulationEngine
+import luna.factory.sim.StationActionProcessor
 import party.iroiro.luajava.JFunction
 import party.iroiro.luajava.Lua
 
@@ -74,7 +75,7 @@ internal object LuaMachineBindings {
             },
         )
         if (!readOnly) {
-            registerTimedAction(lua, "charge", ctxProvider) { RoverActionProcessor.startCharge(it) }
+            registerTimedAction(lua, "charge", ctxProvider) { StationActionProcessor.startCharge(it) }
         }
         lua.setField(-2, "charger")
 
@@ -87,7 +88,7 @@ internal object LuaMachineBindings {
                 JFunction { l ->
                     val ctx = ctxProvider()
                     ctx.recordHardwareCall()
-                    val outcome = RoverActionProcessor.dispatchRescue(ctx.state)
+                    val outcome = StationActionProcessor.dispatchRescue(ctx.state)
                     if (outcome.ok) {
                         ctx.state = outcome.state
                     }
