@@ -183,7 +183,7 @@ class MachineLuaRuntimeTest {
             assertNotNull(ctx.state.rover.activeAction, "Scan should be active")
             val tick1 = SimulationEngine.stepTick(ctx.state)
             ctx.state = tick1.state
-            pendingResult = tick1.completedAction
+            pendingResult = tick1.completedRoverAction
             assertTrue(pendingResult is TimedActionResult.ScanCompleted, "Scan should finish after 1 tick")
 
             // Tick 2: resumes scan, starts mine (2 ticks), yields
@@ -192,14 +192,14 @@ class MachineLuaRuntimeTest {
             assertEquals(MachineExecutionState.WAITING_ACTION, runtime.status)
             val tick2 = SimulationEngine.stepTick(ctx.state)
             ctx.state = tick2.state
-            assertNull(tick2.completedAction, "Mine must still be in progress after 1 tick")
+            assertNull(tick2.completedRoverAction, "Mine must still be in progress after 1 tick")
 
             // Tick 3: mine still waiting, finishes on 2nd tick
             runtime.step(ctx, null)
             assertEquals(MachineExecutionState.WAITING_ACTION, runtime.status)
             val tick3 = SimulationEngine.stepTick(ctx.state)
             ctx.state = tick3.state
-            pendingResult = tick3.completedAction
+            pendingResult = tick3.completedRoverAction
             assertTrue(pendingResult is TimedActionResult.MineCompleted, "Mine should finish after 2 ticks")
 
             // Tick 4: resumes mine, starts unload (1 tick), yields
@@ -208,7 +208,7 @@ class MachineLuaRuntimeTest {
             assertEquals(MachineExecutionState.WAITING_ACTION, runtime.status)
             val tick4 = SimulationEngine.stepTick(ctx.state)
             ctx.state = tick4.state
-            pendingResult = tick4.completedAction
+            pendingResult = tick4.completedRoverAction
             assertTrue(pendingResult is TimedActionResult.UnloadCompleted, "Unload should finish after 1 tick")
 
             // Tick 5: resumes unload, sets target (42, 42), finishes script

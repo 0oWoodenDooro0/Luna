@@ -22,9 +22,9 @@ import luna.factory.sim.EconomyProcessor
 import luna.factory.sim.HomesteadGenerator
 import luna.factory.sim.PurchaseOutcome
 import luna.factory.sim.RescanOutcome
-import luna.factory.sim.RoverActionProcessor
 import luna.factory.sim.SectorRescanProcessor
 import luna.factory.sim.SimulationEngine
+import luna.factory.sim.StationActionProcessor
 import luna.factory.sim.WeeklyExchangeSchedule
 import luna.factory.storage.FactoryGameRepository
 import org.slf4j.LoggerFactory
@@ -270,7 +270,7 @@ class FactoryGameService(
                         status = ActionStatus.HOMESTEAD_NOT_FOUND,
                         state = HomesteadState(HomesteadId(guildId, userId)),
                     )
-            val outcome = RoverActionProcessor.dispatchRescue(active.state)
+            val outcome = StationActionProcessor.dispatchRescue(active.state)
             if (outcome.ok) {
                 active.state = outcome.state
                 active.dirty = false
@@ -376,8 +376,8 @@ class FactoryGameService(
         // 4. Advance continuous 5-second physics & action timers
         val tickResult = SimulationEngine.stepTick(ctx.state)
         active.state = tickResult.state
-        if (tickResult.completedAction != null) {
-            active.pendingRoverAction = tickResult.completedAction
+        if (tickResult.completedRoverAction != null) {
+            active.pendingRoverAction = tickResult.completedRoverAction
         }
         if (tickResult.completedStationAction != null) {
             active.pendingStationAction = tickResult.completedStationAction
