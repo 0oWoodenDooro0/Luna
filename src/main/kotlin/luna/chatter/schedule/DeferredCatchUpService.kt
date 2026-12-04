@@ -8,15 +8,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import luna.chatter.BoundedChannelBurstCoordinator
-import luna.chatter.ChatterChannelPort
 import luna.chatter.ChatterConfig
-import luna.chatter.ChatterContextCollector
-import luna.chatter.ChatterGenerator
 import luna.chatter.ChatterNoiseFilter
-import luna.chatter.KordChatterChannelAdapter
-import luna.chatter.PersonaStateProvider
-import luna.chatter.emoji.ChatterEmojiService
-import luna.chatter.emoji.DefaultChatterEmojiService
+import luna.chatter.ChatterTurnExecutor
+import luna.chatter.DeferredTurnRequest
+import luna.chatter.DirectInteractionType
 import luna.chatter.memory.AffinityTier
 import luna.chatter.memory.ChatterMemoryStore
 import luna.chatter.resolveAuthorId
@@ -26,7 +22,6 @@ import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceTrigger
 import luna.core.ai.DiscordMentionResolver
-import luna.core.ai.NoOpAiTraceRecorder
 import luna.core.ai.ResolvedSliceMentions
 import luna.core.ai.withAiTraceSession
 import org.slf4j.LoggerFactory
@@ -50,44 +45,25 @@ data class CatchUpTimingPort(
  * 1. Queries pending [CatchUpWatermark] records from [scheduleStore] (filtered to allowed channels).
  * 2. Fetches missed messages per channel bounded by `catchUpMaxMessages` and `catchUpMaxAgeHours`.
  * 3. Runs lightweight LLM triage via [triageClient], prioritizing direct mentions/replies and capping ambient items.
- * 4. Delegates selected `REPLY` / `REACT` deliveries to [DeferredCatchUpDeliveryExecutor] with staggered delays
+ * 4. Delegates selected `REPLY` / `REACT` deliveries to [turnExecutor] with staggered delays
  *    coordinated through [burstCoordinator] so live incoming chat never collides.
  * 5. Immediately aborts remaining items/channels if [scheduleProvider] transitions back to `BUSY` or `SLEEPING`.
  * 6. Advances/clears the channel's [CatchUpWatermark] once reviewed and records catch-up runs in `AI Trace`.
  */
 class DeferredCatchUpService(
+    private val turnExecutor: ChatterTurnExecutor,
     private val scheduleStore: DailyScheduleStore,
     private val scheduleProvider: DailyScheduleProvider,
     private val triageClient: DeferredCatchUpTriageClient,
-    private val chatterGenerator: ChatterGenerator,
-    private val filter: ChatterNoiseFilter,
-    private val contextCollector: ChatterContextCollector,
-    private val channelPort: ChatterChannelPort = KordChatterChannelAdapter,
     private val catchUpChannelPort: CatchUpChannelPort,
     private val burstCoordinator: BoundedChannelBurstCoordinator,
-    private val personaStateProvider: PersonaStateProvider,
-    private val emojiService: ChatterEmojiService = DefaultChatterEmojiService(),
     private val memoryStore: ChatterMemoryStore? = null,
-    private val traceRecorder: AiTraceRecorder = NoOpAiTraceRecorder,
-    private val config: ChatterConfig = ChatterConfig(),
     private val timing: CatchUpTimingPort = CatchUpTimingPort(),
 ) {
     private val logger = LoggerFactory.getLogger(DeferredCatchUpService::class.java)
-    private val deliveryExecutor =
-        DeferredCatchUpDeliveryExecutor(
-            chatterGenerator = chatterGenerator,
-            filter = filter,
-            contextCollector = contextCollector,
-            channelPort = channelPort,
-            burstCoordinator = burstCoordinator,
-            personaStateProvider = personaStateProvider,
-            emojiService = emojiService,
-            traceRecorder = traceRecorder,
-            config = config,
-            scheduleProvider = scheduleProvider,
-            randomProvider = timing.randomProvider,
-            logger = logger,
-        )
+    private val filter: ChatterNoiseFilter get() = turnExecutor.filter
+    private val traceRecorder: AiTraceRecorder get() = turnExecutor.traceRecorder
+    private val config: ChatterConfig get() = turnExecutor.config
 
     /**
      * Entry point wired to [DailyScheduleCoordinator]'s `onBecomeAvailable` hook.
@@ -319,19 +295,35 @@ class DeferredCatchUpService(
             val candidate = candidatesById[selection.messageId]
             val directInteraction =
                 when {
-                    candidate?.isDirectMention == true -> luna.chatter.DirectInteractionType.MENTION
-                    candidate?.isReplyToLuna == true -> luna.chatter.DirectInteractionType.DIRECT_REPLY
-                    else -> luna.chatter.DirectInteractionType.NONE
+                    candidate?.isDirectMention == true -> DirectInteractionType.MENTION
+                    candidate?.isReplyToLuna == true -> DirectInteractionType.DIRECT_REPLY
+                    else -> DirectInteractionType.NONE
                 }
             val delivered =
-                deliveryExecutor.deliverSelection(
-                    targetMessage = targetMessage,
-                    selection = selection,
+                burstCoordinator.executeWithDirectInteraction(
+                    channelId = targetMessage.channelId,
+                    messageId = targetMessage.id,
+                    authorId = resolveAuthorId(targetMessage),
                     directInteraction = directInteraction,
-                    eligibleMessages = eligibleMessages,
-                    selfId = selfId,
-                    current = current,
-                )
+                    canProceedAfterWait = { !isUnavailableNow() },
+                ) { effectiveDirectInteraction, markDispatching ->
+                    if (isUnavailableNow()) {
+                        return@executeWithDirectInteraction false
+                    }
+                    turnExecutor.executeDeferredTurn(
+                        DeferredTurnRequest(
+                            targetMessage = targetMessage,
+                            selection = selection,
+                            directInteraction = effectiveDirectInteraction,
+                            eligibleMessages = eligibleMessages,
+                            selfId = selfId,
+                            currentBlock = current,
+                            markDispatching = markDispatching,
+                            isUnavailableBeforeReplyDispatch = { isUnavailableWithoutConversationEdit() },
+                            isUnavailableBeforeReactDispatch = { isUnavailableNow() },
+                        ),
+                    )
+                }
             if (delivered) {
                 deliveredAny = true
             }
@@ -373,6 +365,12 @@ class DeferredCatchUpService(
     private fun isUnavailableNow(): Boolean {
         if (!scheduleProvider.isEnabled()) return false
         return scheduleProvider.currentBlock()?.availability?.isUnavailable == true
+    }
+
+    private fun isUnavailableWithoutConversationEdit(): Boolean {
+        if (!scheduleProvider.isEnabled()) return false
+        val block = scheduleProvider.currentBlock() ?: return false
+        return block.availability.isUnavailable && !block.adjustedByConversation
     }
 
     private fun isEligibleCandidate(

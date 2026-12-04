@@ -124,14 +124,17 @@ class ChatterGuildEmojiPolicyServiceTest {
                 }
             val service =
                 ChatterService(
-                    filter = filter,
-                    decisionClient = decisionClient,
-                    chatterGenerator = chatterGenerator,
-                    channelPort = channelPort,
-                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = filter,
+                            decisionClient = decisionClient,
+                            chatterGenerator = chatterGenerator,
+                            channelPort = channelPort,
+                            contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                            randomProvider = { _, _ -> 0L },
+                            personaStateProvider = fixedPersonaProvider(),
+                        ),
                     burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                    randomProvider = { _, _ -> 0L },
-                    personaStateProvider = fixedPersonaProvider(),
                 )
 
             val handled = service.processMessage(message)
@@ -160,7 +163,7 @@ class ChatterGuildEmojiPolicyServiceTest {
     @Test
     fun `ChatterService degrades safely with observable debug and warn logs on DM empty guild or failed lookup`() =
         runTest {
-            val serviceLogger = LoggerFactory.getLogger(ChatterService::class.java) as Logger
+            val serviceLogger = LoggerFactory.getLogger(ChatterTurnExecutor::class.java) as Logger
             val previousLevel = serviceLogger.level
             serviceLogger.level = Level.DEBUG
             val appender = ListAppender<ILoggingEvent>().apply { start() }
@@ -207,14 +210,17 @@ class ChatterGuildEmojiPolicyServiceTest {
                 val dmChannelPort = FakeChatterChannelPort()
                 val dmService =
                     ChatterService(
-                        filter = filter,
-                        decisionClient = decisionClient,
-                        chatterGenerator = chatterGenerator,
-                        channelPort = dmChannelPort,
-                        contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                        turnExecutor =
+                            ChatterTurnExecutor(
+                                filter = filter,
+                                decisionClient = decisionClient,
+                                chatterGenerator = chatterGenerator,
+                                channelPort = dmChannelPort,
+                                contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                                randomProvider = { _, _ -> 0L },
+                                personaStateProvider = fixedPersonaProvider(),
+                            ),
                         burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                        randomProvider = { _, _ -> 0L },
-                        personaStateProvider = fixedPersonaProvider(),
                     )
                 assertTrue(dmService.processMessage(dmMessage), "DM message should be handled")
                 assertEquals(listOf("收到"), dmChannelPort.allDeliveredTexts)
@@ -238,14 +244,17 @@ class ChatterGuildEmojiPolicyServiceTest {
                     }
                 val failService =
                     ChatterService(
-                        filter = filter,
-                        decisionClient = decisionClient,
-                        chatterGenerator = chatterGenerator,
-                        channelPort = failChannelPort,
-                        contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                        turnExecutor =
+                            ChatterTurnExecutor(
+                                filter = filter,
+                                decisionClient = decisionClient,
+                                chatterGenerator = chatterGenerator,
+                                channelPort = failChannelPort,
+                                contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                                randomProvider = { _, _ -> 0L },
+                                personaStateProvider = fixedPersonaProvider(),
+                            ),
                         burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                        randomProvider = { _, _ -> 0L },
-                        personaStateProvider = fixedPersonaProvider(),
                     )
                 assertTrue(failService.processMessage(mentionMessage), "Failed guild emoji lookup must still deliver reply")
                 assertEquals(listOf("收到"), failChannelPort.allDeliveredTexts)

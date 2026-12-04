@@ -109,15 +109,18 @@ class ChatterSilentReactionConcurrencyAndPluginTest {
         val channelPort = FakeChatterChannelPort()
         val service =
             ChatterService(
-                filter = filter,
-                decisionClient = decisionClient,
-                chatterGenerator = chatterGenerator,
-                channelPort = channelPort,
-                contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                traceRecorder = recorder,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient = decisionClient,
+                        chatterGenerator = chatterGenerator,
+                        channelPort = channelPort,
+                        contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                        traceRecorder = recorder,
+                        randomProvider = { _, _ -> 1000L },
+                        personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
+                    ),
                 burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 100L),
-                randomProvider = { _, _ -> 1000L },
-                personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
             )
 
         val msg1 = ChatterAiTraceTestSupport.createMockMessage(id = 301L, channelId = 501L, content = "第一則")

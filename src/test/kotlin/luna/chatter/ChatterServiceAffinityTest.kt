@@ -111,17 +111,20 @@ class ChatterServiceAffinityTest {
     ): ChatterService {
         every { fixture.chatterGenerator.memoryStore } returns memoryStore
         return ChatterService(
-            decisionClient = fixture.decisionClient,
-            chatterGenerator = fixture.chatterGenerator,
-            filter = fixture.filter,
-            contextCollector = fixture.contextCollector,
-            channelPort = fixture.channelPort,
-            traceRecorder = traceRecorder,
-            personaStateProvider = CircadianPersonaDrift(enabled = false),
-            config =
-                ChatterConfig(
-                    decision = ChatterConfig.Decision(threshold = baseThreshold),
-                    reactionThreshold = reactionThreshold,
+            turnExecutor =
+                ChatterTurnExecutor(
+                    decisionClient = fixture.decisionClient,
+                    chatterGenerator = fixture.chatterGenerator,
+                    filter = fixture.filter,
+                    contextCollector = fixture.contextCollector,
+                    channelPort = fixture.channelPort,
+                    traceRecorder = traceRecorder,
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
+                    config =
+                        ChatterConfig(
+                            decision = ChatterConfig.Decision(threshold = baseThreshold),
+                            reactionThreshold = reactionThreshold,
+                        ),
                 ),
         )
     }
@@ -195,7 +198,7 @@ class ChatterServiceAffinityTest {
     @Test
     fun `getUserRelationship failure fails open to NEUTRAL with warning log`() =
         runTest {
-            val logger = LoggerFactory.getLogger(ChatterService::class.java) as Logger
+            val logger = LoggerFactory.getLogger(ChatterTurnExecutor::class.java) as Logger
             val appender = ListAppender<ILoggingEvent>().apply { start() }
             logger.addAppender(appender)
             try {

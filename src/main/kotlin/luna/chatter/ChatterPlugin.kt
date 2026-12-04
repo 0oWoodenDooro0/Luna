@@ -270,17 +270,22 @@ class ChatterPlugin(
             }.getOrElse { DefaultChatterEmojiService() }
         this.emojiService = emojiServiceInstance
 
-        val chatterService =
-            ChatterService(
+        val turnExecutor =
+            ChatterTurnExecutor(
                 decisionClient = client,
                 chatterGenerator = generator,
                 filter = noiseFilter,
                 contextCollector = collector,
                 traceRecorder = traceRecorder,
-                burstCoordinator = coordinator,
                 personaStateProvider = drift,
                 emojiService = emojiServiceInstance,
                 config = chatterConfig,
+            )
+
+        val chatterService =
+            ChatterService(
+                turnExecutor = turnExecutor,
+                burstCoordinator = coordinator,
                 scheduleProvider = initializedScheduleCoordinator,
                 scheduleStore = initializedScheduleStore,
             )
@@ -303,20 +308,13 @@ class ChatterPlugin(
                 )
             val catchUpService =
                 DeferredCatchUpService(
+                    turnExecutor = turnExecutor,
                     scheduleStore = scheduleSt,
                     scheduleProvider = scheduleCoord,
                     triageClient = triageClient,
-                    chatterGenerator = generator,
-                    filter = noiseFilter,
-                    contextCollector = collector,
-                    channelPort = KordChatterChannelAdapter,
                     catchUpChannelPort = KordCatchUpChannelAdapter(context.kord),
                     burstCoordinator = coordinator,
-                    personaStateProvider = drift,
-                    emojiService = emojiServiceInstance,
                     memoryStore = initializedMemoryService?.memoryStore,
-                    traceRecorder = traceRecorder,
-                    config = chatterConfig,
                 )
             this.deferredCatchUpService = catchUpService
             scheduleCoord.setOnBecomeAvailableListener { previous, current ->

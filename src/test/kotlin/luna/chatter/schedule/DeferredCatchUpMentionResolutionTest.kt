@@ -157,17 +157,21 @@ class DeferredCatchUpMentionResolutionTest {
 
             val service =
                 DeferredCatchUpService(
+                    turnExecutor =
+                        luna.chatter.ChatterTurnExecutor(
+                            chatterGenerator = mockk(relaxed = true),
+                            filter = ChatterNoiseFilter(config = config.filter),
+                            contextCollector = mockk<ChatterContextCollector>(relaxed = true),
+                            channelPort = mockk(relaxed = true),
+                            personaStateProvider = CircadianPersonaDrift(timezone = "Asia/Taipei", enabled = false, scheduleProvider = scheduleProvider),
+                            config = config,
+                            randomProvider = { _, _ -> 0L },
+                        ),
                     scheduleStore = store,
                     scheduleProvider = scheduleProvider,
                     triageClient = triageClient,
-                    chatterGenerator = mockk(relaxed = true),
-                    filter = ChatterNoiseFilter(config = config.filter),
-                    contextCollector = mockk<ChatterContextCollector>(relaxed = true),
-                    channelPort = mockk(relaxed = true),
                     catchUpChannelPort = catchUpPort,
                     burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L, mentionDebounceMs = 1L, maxDebounceMs = 6_000L),
-                    personaStateProvider = CircadianPersonaDrift(timezone = "Asia/Taipei", enabled = false, scheduleProvider = scheduleProvider),
-                    config = config,
                     timing =
                         CatchUpTimingPort(
                             clock = fixedClock,
@@ -306,17 +310,21 @@ class DeferredCatchUpMentionResolutionTest {
 
             val service =
                 DeferredCatchUpService(
+                    turnExecutor =
+                        luna.chatter.ChatterTurnExecutor(
+                            chatterGenerator = mockk(relaxed = true),
+                            filter = ChatterNoiseFilter(config = config.filter),
+                            contextCollector = mockk<ChatterContextCollector>(relaxed = true),
+                            channelPort = mockk(relaxed = true),
+                            personaStateProvider = CircadianPersonaDrift(timezone = "Asia/Taipei", enabled = false, scheduleProvider = scheduleProvider),
+                            config = config,
+                            randomProvider = { _, _ -> 0L },
+                        ),
                     scheduleStore = store,
                     scheduleProvider = scheduleProvider,
                     triageClient = triageClient,
-                    chatterGenerator = mockk(relaxed = true),
-                    filter = ChatterNoiseFilter(config = config.filter),
-                    contextCollector = mockk<ChatterContextCollector>(relaxed = true),
-                    channelPort = mockk(relaxed = true),
                     catchUpChannelPort = catchUpPort,
                     burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L, mentionDebounceMs = 1L, maxDebounceMs = 6_000L),
-                    personaStateProvider = CircadianPersonaDrift(timezone = "Asia/Taipei", enabled = false, scheduleProvider = scheduleProvider),
-                    config = config,
                     timing = CatchUpTimingPort(clock = fixedClock, randomProvider = { _, _ -> 0L }, staggerDelayFn = { }),
                 )
 
@@ -463,18 +471,22 @@ class DeferredCatchUpMentionResolutionTest {
 
             val service =
                 DeferredCatchUpService(
+                    turnExecutor =
+                        luna.chatter.ChatterTurnExecutor(
+                            chatterGenerator = generator,
+                            filter = ChatterNoiseFilter(config = config.filter),
+                            contextCollector = contextCollector,
+                            channelPort = channelPort,
+                            personaStateProvider = CircadianPersonaDrift(timezone = "Asia/Taipei", enabled = false, scheduleProvider = scheduleProvider),
+                            traceRecorder = traceRecorder,
+                            config = config,
+                            randomProvider = { _, _ -> 0L },
+                        ),
                     scheduleStore = store,
                     scheduleProvider = scheduleProvider,
                     triageClient = triageClient,
-                    chatterGenerator = generator,
-                    filter = ChatterNoiseFilter(config = config.filter),
-                    contextCollector = contextCollector,
-                    channelPort = channelPort,
                     catchUpChannelPort = catchUpPort,
                     burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L, mentionDebounceMs = 1L, maxDebounceMs = 6_000L),
-                    personaStateProvider = CircadianPersonaDrift(timezone = "Asia/Taipei", enabled = false, scheduleProvider = scheduleProvider),
-                    traceRecorder = traceRecorder,
-                    config = config,
                     timing = CatchUpTimingPort(clock = fixedClock, randomProvider = { _, _ -> 0L }, staggerDelayFn = { }),
                 )
 

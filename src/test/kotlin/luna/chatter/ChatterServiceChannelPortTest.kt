@@ -111,16 +111,19 @@ class ChatterServiceChannelPortTest {
         serviceConfig: ChatterConfig = ChatterConfig(),
     ): ChatterService =
         ChatterService(
-            filter = filter,
-            decisionClient = decisionClient,
-            chatterGenerator = chatterGenerator,
-            contextCollector = contextCollector,
-            traceRecorder = traceRecorder,
-            randomProvider = randomProvider,
-            personaStateProvider = CircadianPersonaDrift(enabled = false),
-            emojiService = emojiService,
-            channelPort = channelPort,
-            config = serviceConfig,
+            turnExecutor =
+                ChatterTurnExecutor(
+                    filter = filter,
+                    decisionClient = decisionClient,
+                    chatterGenerator = chatterGenerator,
+                    contextCollector = contextCollector,
+                    traceRecorder = traceRecorder,
+                    randomProvider = randomProvider,
+                    personaStateProvider = CircadianPersonaDrift(enabled = false),
+                    emojiService = emojiService,
+                    channelPort = channelPort,
+                    config = serviceConfig,
+                ),
         )
 
     @Test
@@ -152,7 +155,7 @@ class ChatterServiceChannelPortTest {
                     typingError = IllegalStateException("typing 429")
                     afterMessagesError = IllegalStateException("after fetch failed")
                 }
-            val serviceLogger = LoggerFactory.getLogger(ChatterService::class.java) as Logger
+            val serviceLogger = LoggerFactory.getLogger(ChatterTurnExecutor::class.java) as Logger
             val engineLogger = LoggerFactory.getLogger(ChatterDeliveryEngine::class.java) as Logger
             val serviceAppender = ListAppender<ILoggingEvent>().apply { start() }
             val engineAppender = ListAppender<ILoggingEvent>().apply { start() }

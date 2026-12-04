@@ -135,22 +135,26 @@ class DeferredCatchUpScheduleEditTest {
             PreparedChatterContext(transcript = "Alice: hello")
 
         return DeferredCatchUpService(
+            turnExecutor =
+                luna.chatter.ChatterTurnExecutor(
+                    chatterGenerator = chatterGenerator,
+                    filter = ChatterNoiseFilter(config = config.filter),
+                    contextCollector = contextCollector,
+                    channelPort = channelPort,
+                    personaStateProvider =
+                        CircadianPersonaDrift(
+                            timezone = "Asia/Taipei",
+                            enabled = false,
+                            scheduleProvider = scheduleProvider,
+                        ),
+                    config = config,
+                    randomProvider = { _, _ -> 0L },
+                ),
             scheduleStore = scheduleStore,
             scheduleProvider = scheduleProvider,
             triageClient = triageClient,
-            chatterGenerator = chatterGenerator,
-            filter = ChatterNoiseFilter(config = config.filter),
-            contextCollector = contextCollector,
-            channelPort = channelPort,
             catchUpChannelPort = catchUpChannelPort,
             burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L, mentionDebounceMs = 1L, maxDebounceMs = 6_000L),
-            personaStateProvider =
-                CircadianPersonaDrift(
-                    timezone = "Asia/Taipei",
-                    enabled = false,
-                    scheduleProvider = scheduleProvider,
-                ),
-            config = config,
             timing =
                 CatchUpTimingPort(
                     clock = fixedClock,

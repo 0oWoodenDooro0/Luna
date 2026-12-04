@@ -193,18 +193,22 @@ class DeferredCatchUpServiceTest {
             )
 
         return DeferredCatchUpService(
+            turnExecutor =
+                luna.chatter.ChatterTurnExecutor(
+                    chatterGenerator = chatterGenerator,
+                    filter = noiseFilter,
+                    contextCollector = contextCollector,
+                    channelPort = channelPort,
+                    personaStateProvider = personaStateProvider,
+                    traceRecorder = traceRecorder,
+                    config = config,
+                    randomProvider = { _, _ -> 0L },
+                ),
             scheduleStore = scheduleStore,
             scheduleProvider = scheduleProvider,
             triageClient = triageClient,
-            chatterGenerator = chatterGenerator,
-            filter = noiseFilter,
-            contextCollector = contextCollector,
-            channelPort = channelPort,
             catchUpChannelPort = catchUpChannelPort,
             burstCoordinator = burstCoordinator,
-            personaStateProvider = personaStateProvider,
-            traceRecorder = traceRecorder,
-            config = config,
             timing =
                 CatchUpTimingPort(
                     clock = fixedClock,

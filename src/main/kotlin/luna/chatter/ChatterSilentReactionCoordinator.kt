@@ -12,6 +12,20 @@ import luna.core.ai.AiTraceSession
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
+internal data class SilentReactionRequest(
+    val message: Message,
+    val decisionContext: ChatterDecisionContext,
+    val personaState: PersonaState,
+    val noul: Double,
+    val confidence: Double?,
+    val effectiveThreshold: Double,
+    val reactionThreshold: Double,
+    val readingScope: ReadingSimulationScope,
+    val session: AiTraceSession,
+    val markDispatching: () -> Boolean,
+    val emojiTurn: ChatterEmojiTurn,
+)
+
 /**
  * Coordinates the `Silent Reaction Path` when `Participation Decision` falls between
  * `reactionThreshold` and `effectiveThreshold`.
@@ -21,19 +35,19 @@ internal class ChatterSilentReactionCoordinator(
     private val deliveryEngine: ChatterDeliveryEngine,
     private val logger: Logger = LoggerFactory.getLogger(ChatterSilentReactionCoordinator::class.java),
 ) {
-    suspend fun handleSilentReactionPath(
-        message: Message,
-        decisionContext: ChatterDecisionContext,
-        personaState: PersonaState,
-        noul: Double,
-        confidence: Double?,
-        effectiveThreshold: Double,
-        reactionThreshold: Double,
-        readingScope: ReadingSimulationScope,
-        session: AiTraceSession,
-        markDispatching: () -> Boolean,
-        emojiTurn: ChatterEmojiTurn,
-    ): Boolean {
+    suspend fun handleSilentReactionPath(request: SilentReactionRequest): Boolean {
+        val message = request.message
+        val decisionContext = request.decisionContext
+        val personaState = request.personaState
+        val noul = request.noul
+        val confidence = request.confidence
+        val effectiveThreshold = request.effectiveThreshold
+        val reactionThreshold = request.reactionThreshold
+        val readingScope = request.readingScope
+        val session = request.session
+        val markDispatching = request.markDispatching
+        val emojiTurn = request.emojiTurn
+
         val tracePrefix = if (decisionContext.coldReaction) "[COLD_REACT] " else ""
         if (emojiTurn.isReactionOnCooldown()) {
             logger.debug("Silent reaction skipped for message {} in channel {} due to reaction cooldown", message.id, message.channelId)

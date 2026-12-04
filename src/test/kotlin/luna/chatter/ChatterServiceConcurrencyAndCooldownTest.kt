@@ -73,11 +73,14 @@ class ChatterServiceConcurrencyAndCooldownTest {
                 }
             val pipelineService =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = realCollector,
-                    channelPort = channelPort,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = realCollector,
+                            channelPort = channelPort,
+                        ),
                 )
 
             coEvery { fixture.decisionClient.decide(any(), any(), any()) } returns ParticipationDecision(shouldParticipate = true, noul = 0.9)
@@ -150,12 +153,15 @@ class ChatterServiceConcurrencyAndCooldownTest {
 
             val guardedService =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
-                    traceRecorder = countingTraceRecorder,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                            traceRecorder = countingTraceRecorder,
+                        ),
                     burstCoordinator = coordinator,
                 )
 
@@ -194,11 +200,14 @@ class ChatterServiceConcurrencyAndCooldownTest {
 
             val guardedService =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                        ),
                     burstCoordinator = coordinator,
                 )
 
@@ -262,12 +271,15 @@ class ChatterServiceConcurrencyAndCooldownTest {
                 }
             val throwingService =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = FakeChatterChannelPort(),
-                    traceRecorder = throwingTraceRecorder,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = FakeChatterChannelPort(),
+                            traceRecorder = throwingTraceRecorder,
+                        ),
                     burstCoordinator = coordinator,
                 )
             val failingMention =

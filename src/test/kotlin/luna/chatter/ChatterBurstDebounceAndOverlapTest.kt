@@ -52,16 +52,19 @@ class ChatterBurstDebounceAndOverlapTest {
                 }
             val service =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
-                    randomProvider = { min, max ->
-                        assertEquals(800L, min)
-                        assertEquals(2_000L, max)
-                        1_600L
-                    },
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                            randomProvider = { min, max ->
+                                assertEquals(800L, min)
+                                assertEquals(2_000L, max)
+                                1_600L
+                            },
+                        ),
                 )
 
             coEvery { fixture.decisionClient.decide(any(), any(), any()) } coAnswers {
@@ -139,12 +142,15 @@ class ChatterBurstDebounceAndOverlapTest {
                 }
             val service =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
-                    randomProvider = { _, _ -> 900L },
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                            randomProvider = { _, _ -> 900L },
+                        ),
                 )
 
             coEvery { fixture.decisionClient.decide(any(), any(), any()) } coAnswers {
@@ -184,12 +190,15 @@ class ChatterBurstDebounceAndOverlapTest {
             val channelPort = FakeChatterChannelPort()
             val service =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
-                    randomProvider = { _, _ -> 2_000L },
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                            randomProvider = { _, _ -> 2_000L },
+                        ),
                 )
 
             // 1. Decision returns false
@@ -242,14 +251,17 @@ class ChatterBurstDebounceAndOverlapTest {
 
         val service =
             ChatterService(
-                filter = fixture.filter,
-                decisionClient = fixture.decisionClient,
-                chatterGenerator = fixture.chatterGenerator,
-                contextCollector = fixture.contextCollector,
-                channelPort = channelPort,
-                traceRecorder = recorder,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = fixture.filter,
+                        decisionClient = fixture.decisionClient,
+                        chatterGenerator = fixture.chatterGenerator,
+                        contextCollector = fixture.contextCollector,
+                        channelPort = channelPort,
+                        traceRecorder = recorder,
+                        randomProvider = { _, _ -> 1_000L },
+                    ),
                 burstCoordinator = coordinator,
-                randomProvider = { _, _ -> 1_000L },
             )
 
         val regJob = service.register(mockKord, scope = this)
@@ -319,13 +331,16 @@ class ChatterBurstDebounceAndOverlapTest {
             val channelPort = FakeChatterChannelPort()
             val service =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                            randomProvider = { _, _ -> 800L },
+                        ),
                     burstCoordinator = coordinator,
-                    randomProvider = { _, _ -> 800L },
                 )
 
             assertFalse(

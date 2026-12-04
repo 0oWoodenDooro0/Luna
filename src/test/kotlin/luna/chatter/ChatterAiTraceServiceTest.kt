@@ -79,10 +79,13 @@ class ChatterAiTraceServiceTest {
             val customGenerator = mockk<ChatterGenerator>(relaxed = true)
             val customService =
                 ChatterService(
-                    personaStateProvider = CircadianPersonaDrift(enabled = false),
-                    decisionClient = customDecisionClient,
-                    chatterGenerator = customGenerator,
-                    channelPort = FakeChatterChannelPort(),
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            personaStateProvider = CircadianPersonaDrift(enabled = false),
+                            decisionClient = customDecisionClient,
+                            chatterGenerator = customGenerator,
+                            channelPort = FakeChatterChannelPort(),
+                        ),
                 )
 
             val plugin =
@@ -122,12 +125,15 @@ class ChatterAiTraceServiceTest {
         val generator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder)
         val service =
             ChatterService(
-                personaStateProvider = CircadianPersonaDrift(enabled = false),
-                filter = filter,
-                decisionClient = decisionClient,
-                chatterGenerator = generator,
-                channelPort = FakeChatterChannelPort(),
-                traceRecorder = recorder,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        personaStateProvider = CircadianPersonaDrift(enabled = false),
+                        filter = filter,
+                        decisionClient = decisionClient,
+                        chatterGenerator = generator,
+                        channelPort = FakeChatterChannelPort(),
+                        traceRecorder = recorder,
+                    ),
             )
 
         // 1. Bot message
@@ -223,12 +229,15 @@ class ChatterAiTraceServiceTest {
             val channelPort = FakeChatterChannelPort()
             val service =
                 ChatterService(
-                    personaStateProvider = CircadianPersonaDrift(enabled = false),
-                    filter = filter,
-                    decisionClient = decisionClient,
-                    chatterGenerator = generator,
-                    channelPort = channelPort,
-                    traceRecorder = recorder,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            personaStateProvider = CircadianPersonaDrift(enabled = false),
+                            filter = filter,
+                            decisionClient = decisionClient,
+                            chatterGenerator = generator,
+                            channelPort = channelPort,
+                            traceRecorder = recorder,
+                        ),
                 )
 
             val selfId = Snowflake(9999L)
@@ -328,22 +337,25 @@ class ChatterAiTraceServiceTest {
             val httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine)
             val service =
                 ChatterService(
-                    personaStateProvider = CircadianPersonaDrift(enabled = false),
-                    filter = ChatterNoiseFilter(),
-                    decisionClient =
-                        GeminiDecisionClient(
-                            config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.7)),
-                            httpClient = httpClient,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            personaStateProvider = CircadianPersonaDrift(enabled = false),
+                            filter = ChatterNoiseFilter(),
+                            decisionClient =
+                                GeminiDecisionClient(
+                                    config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.7)),
+                                    httpClient = httpClient,
+                                    traceRecorder = recorder,
+                                ),
+                            chatterGenerator =
+                                ChatterGenerator(
+                                    config = ChatterConfig(apiKey = "secret-key"),
+                                    httpClient = httpClient,
+                                    traceRecorder = recorder,
+                                ),
+                            channelPort = FakeChatterChannelPort(),
                             traceRecorder = recorder,
                         ),
-                    chatterGenerator =
-                        ChatterGenerator(
-                            config = ChatterConfig(apiKey = "secret-key"),
-                            httpClient = httpClient,
-                            traceRecorder = recorder,
-                        ),
-                    channelPort = FakeChatterChannelPort(),
-                    traceRecorder = recorder,
                 )
 
             val message =
@@ -438,22 +450,25 @@ class ChatterAiTraceServiceTest {
         val httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine)
         val service =
             ChatterService(
-                personaStateProvider = CircadianPersonaDrift(enabled = false),
-                filter = ChatterNoiseFilter(),
-                decisionClient =
-                    GeminiDecisionClient(
-                        config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.7)),
-                        httpClient = httpClient,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        personaStateProvider = CircadianPersonaDrift(enabled = false),
+                        filter = ChatterNoiseFilter(),
+                        decisionClient =
+                            GeminiDecisionClient(
+                                config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.7)),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        chatterGenerator =
+                            ChatterGenerator(
+                                config = ChatterConfig(apiKey = "secret-key", searchGroundingEnabled = true),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        channelPort = FakeChatterChannelPort(),
                         traceRecorder = recorder,
                     ),
-                chatterGenerator =
-                    ChatterGenerator(
-                        config = ChatterConfig(apiKey = "secret-key", searchGroundingEnabled = true),
-                        httpClient = httpClient,
-                        traceRecorder = recorder,
-                    ),
-                channelPort = FakeChatterChannelPort(),
-                traceRecorder = recorder,
             )
 
         val message =
