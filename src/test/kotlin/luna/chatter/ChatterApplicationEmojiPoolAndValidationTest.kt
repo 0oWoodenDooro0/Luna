@@ -324,19 +324,22 @@ class ChatterApplicationEmojiPoolAndValidationTest {
                 }
             val service =
                 ChatterService(
-                    filter = filter,
-                    decisionClient =
-                        GeminiDecisionClient(
-                            ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
-                            createClient(mockEngine),
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = filter,
+                            decisionClient =
+                                GeminiDecisionClient(
+                                    ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
+                                    createClient(mockEngine),
+                                ),
+                            chatterGenerator = ChatterGenerator(ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45), createClient(mockEngine)),
+                            channelPort = channelPort,
+                            contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                            randomProvider = { _, _ -> 0L },
+                            personaStateProvider = fixedPersonaProvider(),
+                            emojiService = emojiService,
                         ),
-                    chatterGenerator = ChatterGenerator(ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45), createClient(mockEngine)),
-                    channelPort = channelPort,
-                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
                     burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                    randomProvider = { _, _ -> 0L },
-                    personaStateProvider = fixedPersonaProvider(),
-                    emojiService = emojiService,
                 )
 
             // 1. DM / no-guild fallback: Application Emojis still injected, guild section omitted, delivered reply preserves app emoji

@@ -196,25 +196,28 @@ class ChatterEmojiCadenceAndReactionPromptTest {
                 val filter = ChatterNoiseFilter()
                 val service =
                     ChatterService(
-                        filter = filter,
-                        decisionClient =
-                            GeminiDecisionClient(
-                                ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
-                                createClient(mockEngine),
+                        turnExecutor =
+                            ChatterTurnExecutor(
+                                filter = filter,
+                                decisionClient =
+                                    GeminiDecisionClient(
+                                        ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
+                                        createClient(mockEngine),
+                                        traceRecorder = recorder,
+                                    ),
+                                chatterGenerator =
+                                    ChatterGenerator(
+                                        ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
+                                        createClient(mockEngine),
+                                        traceRecorder = recorder,
+                                    ),
+                                channelPort = FakeChatterChannelPort(),
+                                contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
                                 traceRecorder = recorder,
+                                randomProvider = { _, _ -> 0L },
+                                personaStateProvider = fixedPersonaProvider(),
                             ),
-                        chatterGenerator =
-                            ChatterGenerator(
-                                ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
-                                createClient(mockEngine),
-                                traceRecorder = recorder,
-                            ),
-                        channelPort = FakeChatterChannelPort(),
-                        contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                        traceRecorder = recorder,
                         burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                        randomProvider = { _, _ -> 0L },
-                        personaStateProvider = fixedPersonaProvider(),
                     )
 
                 assertFalse(
@@ -296,22 +299,7 @@ class ChatterEmojiCadenceAndReactionPromptTest {
                 FakeChatterChannelPort().apply {
                     guildEmojis = listOf(guildEmoji)
                 }
-            val service =
-                ChatterService(
-                    filter = filter,
-                    decisionClient =
-                        GeminiDecisionClient(
-                            ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
-                            createClient(mockEngine),
-                        ),
-                    chatterGenerator = ChatterGenerator(ChatterConfig(apiKey = "secret-key"), createClient(mockEngine)),
-                    channelPort = channelPort,
-                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                    burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                    randomProvider = { _, _ -> 0L },
-                    personaStateProvider = fixedPersonaProvider(),
-                    emojiService = emojiService,
-                )
+            val service = createFailingService(filter, mockEngine, channelPort, emojiService)
 
             fun guildMsg(
                 id: Long,
@@ -387,26 +375,29 @@ class ChatterEmojiCadenceAndReactionPromptTest {
 
             val service =
                 ChatterService(
-                    filter = filter,
-                    decisionClient =
-                        GeminiDecisionClient(
-                            config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
-                            httpClient = createClient(mockEngine),
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = filter,
+                            decisionClient =
+                                GeminiDecisionClient(
+                                    config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
+                                    httpClient = createClient(mockEngine),
+                                    traceRecorder = recorder,
+                                ),
+                            chatterGenerator =
+                                ChatterGenerator(
+                                    config = ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
+                                    httpClient = createClient(mockEngine),
+                                    traceRecorder = recorder,
+                                ),
+                            channelPort = channelPort,
+                            contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
                             traceRecorder = recorder,
+                            randomProvider = { _, _ -> 0L },
+                            personaStateProvider = fixedPersonaProvider(),
+                            emojiService = emojiService,
                         ),
-                    chatterGenerator =
-                        ChatterGenerator(
-                            config = ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
-                            httpClient = createClient(mockEngine),
-                            traceRecorder = recorder,
-                        ),
-                    channelPort = channelPort,
-                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                    traceRecorder = recorder,
                     burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                    randomProvider = { _, _ -> 0L },
-                    personaStateProvider = fixedPersonaProvider(),
-                    emojiService = emojiService,
                 )
 
             // Turn 1: delivers 🔥 reaction without starting text reply cooldown
@@ -521,19 +512,10 @@ class ChatterEmojiCadenceAndReactionPromptTest {
                     reactionError = RuntimeException("Missing Add Reactions permission")
                 }
             val failingService =
-                ChatterService(
+                createFailingService(
                     filter = filter,
-                    decisionClient =
-                        GeminiDecisionClient(
-                            ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
-                            createClient(mockEngine),
-                        ),
-                    chatterGenerator = ChatterGenerator(ChatterConfig(apiKey = "secret-key"), createClient(mockEngine)),
+                    engine = mockEngine,
                     channelPort = replyFailPort,
-                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                    burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                    randomProvider = { _, _ -> 0L },
-                    personaStateProvider = fixedPersonaProvider(),
                     emojiService = emojiService,
                 )
 
@@ -571,24 +553,12 @@ class ChatterEmojiCadenceAndReactionPromptTest {
                     reactionError = RuntimeException("Missing Add Reactions permission")
                 }
             val reactionFailingService =
-                ChatterService(
+                createFailingService(
                     filter = filter,
-                    decisionClient =
-                        GeminiDecisionClient(
-                            ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
-                            createClient(reactionFailingEngine),
-                        ),
-                    chatterGenerator =
-                        ChatterGenerator(
-                            ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
-                            createClient(reactionFailingEngine),
-                        ),
+                    engine = reactionFailingEngine,
                     channelPort = reactionFailPort,
-                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                    burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                    randomProvider = { _, _ -> 0L },
-                    personaStateProvider = fixedPersonaProvider(),
                     emojiService = emojiService,
+                    reactionThreshold = 0.45,
                 )
 
             val reactMsg = ChatterAiTraceTestSupport.createMockMessage(id = 22L, channelId = 502L, content = "失敗表態測試")
@@ -597,4 +567,34 @@ class ChatterEmojiCadenceAndReactionPromptTest {
             assertFalse(checkTurn.isReactionOnCooldown(), "Failed reaction delivery must not trigger reaction cooldown")
             assertEquals(emptyList(), checkTurn.prepareReactionEmojis().recentReactions)
         }
+
+    private fun createFailingService(
+        filter: ChatterNoiseFilter,
+        engine: MockEngine,
+        channelPort: ChatterChannelPort,
+        emojiService: DefaultChatterEmojiService,
+        reactionThreshold: Double = ChatterConfig.DEFAULT_REACTION_THRESHOLD,
+    ): ChatterService =
+        ChatterService(
+            turnExecutor =
+                ChatterTurnExecutor(
+                    filter = filter,
+                    decisionClient =
+                        GeminiDecisionClient(
+                            ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
+                            createClient(engine),
+                        ),
+                    chatterGenerator =
+                        ChatterGenerator(
+                            ChatterConfig(apiKey = "secret-key", reactionThreshold = reactionThreshold),
+                            createClient(engine),
+                        ),
+                    channelPort = channelPort,
+                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                    randomProvider = { _, _ -> 0L },
+                    personaStateProvider = fixedPersonaProvider(),
+                    emojiService = emojiService,
+                ),
+            burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
+        )
 }

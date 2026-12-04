@@ -114,14 +114,17 @@ class DailyScheduleChatterGatingTest {
         val channelPort = FakeChatterChannelPort()
         val service =
             ChatterService(
-                decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
-                chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
-                filter = ChatterNoiseFilter(),
-                channelPort = channelPort,
-                traceRecorder = recorder,
-                personaStateProvider = CircadianPersonaDrift(scheduleProvider = scheduleProvider),
-                randomProvider = { _, _ -> 0L },
-                config = ChatterConfig(apiKey = "secret-key"),
+                turnExecutor =
+                    luna.chatter.ChatterTurnExecutor(
+                        decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
+                        chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
+                        filter = ChatterNoiseFilter(),
+                        channelPort = channelPort,
+                        traceRecorder = recorder,
+                        personaStateProvider = CircadianPersonaDrift(scheduleProvider = scheduleProvider),
+                        randomProvider = { _, _ -> 0L },
+                        config = ChatterConfig(apiKey = "secret-key"),
+                    ),
                 scheduleProvider = scheduleProvider,
                 scheduleStore = scheduleStore,
             )
@@ -226,19 +229,22 @@ class DailyScheduleChatterGatingTest {
         val channelPort = FakeChatterChannelPort()
         val service =
             ChatterService(
-                decisionClient =
-                    GeminiDecisionClient(
-                        config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
-                        httpClient = httpClient,
+                turnExecutor =
+                    luna.chatter.ChatterTurnExecutor(
+                        decisionClient =
+                            GeminiDecisionClient(
+                                config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
+                        filter = ChatterNoiseFilter(),
+                        channelPort = channelPort,
                         traceRecorder = recorder,
+                        personaStateProvider = drift,
+                        randomProvider = { _, _ -> 0L },
+                        config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
                     ),
-                chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
-                filter = ChatterNoiseFilter(),
-                channelPort = channelPort,
-                traceRecorder = recorder,
-                personaStateProvider = drift,
-                randomProvider = { _, _ -> 0L },
-                config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70)),
                 scheduleProvider = scheduleProvider,
             )
 

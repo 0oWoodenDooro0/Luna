@@ -140,7 +140,13 @@ class ChatterServicePluginAndUrlTest {
                     ?.decisionMessageCount,
             )
             assertEquals(32, customPlugin.contextCollector?.decisionMessageCount)
-            assertEquals(32, customPlugin.service?.contextCollector?.decisionMessageCount)
+            assertEquals(
+                32,
+                customPlugin.service
+                    ?.turnExecutor
+                    ?.contextCollector
+                    ?.decisionMessageCount,
+            )
             customPlugin.shutdown()
 
             val defaultContext =
@@ -170,7 +176,13 @@ class ChatterServicePluginAndUrlTest {
                     ?.decisionMessageCount,
             )
             assertEquals(15, defaultPlugin.contextCollector?.decisionMessageCount)
-            assertEquals(15, defaultPlugin.service?.contextCollector?.decisionMessageCount)
+            assertEquals(
+                15,
+                defaultPlugin.service
+                    ?.turnExecutor
+                    ?.contextCollector
+                    ?.decisionMessageCount,
+            )
             defaultPlugin.shutdown()
         }
 
@@ -318,14 +330,7 @@ class ChatterServicePluginAndUrlTest {
                     },
                 )
             val channelPort = FakeChatterChannelPort()
-            val urlService =
-                ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = customCollector,
-                    channelPort = channelPort,
-                )
+            val urlService = createUrlService(customCollector, channelPort)
 
             val urlMessage =
                 fixture.createMockMessage(
@@ -381,14 +386,7 @@ class ChatterServicePluginAndUrlTest {
                     },
                 )
             val channelPort = FakeChatterChannelPort()
-            val urlService =
-                ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = customCollector,
-                    channelPort = channelPort,
-                )
+            val urlService = createUrlService(customCollector, channelPort)
 
             val urlMessage =
                 fixture.createMockMessage(
@@ -449,7 +447,7 @@ class ChatterServicePluginAndUrlTest {
 
             assertEquals(6, customPlugin.maxImages)
             assertEquals(6, customPlugin.contextCollector?.maxImages)
-            assertSame(customPlugin.contextCollector, customPlugin.service?.contextCollector)
+            assertSame(customPlugin.contextCollector, customPlugin.service?.turnExecutor?.contextCollector)
             assertFalse(customPlugin.chatterGenerator?.config?.searchGroundingEnabled ?: true)
             assertFalse(customPlugin.chatterGenerator?.config?.urlContextEnabled ?: true)
             assertSame(customPlugin.burstCoordinator, customPlugin.service?.burstCoordinator)
@@ -472,7 +470,7 @@ class ChatterServicePluginAndUrlTest {
 
             assertEquals(10, defaultPlugin.maxImages)
             assertEquals(10, defaultPlugin.contextCollector?.maxImages)
-            assertSame(defaultPlugin.contextCollector, defaultPlugin.service?.contextCollector)
+            assertSame(defaultPlugin.contextCollector, defaultPlugin.service?.turnExecutor?.contextCollector)
             assertTrue(defaultPlugin.chatterGenerator?.config?.searchGroundingEnabled ?: false)
             assertTrue(defaultPlugin.chatterGenerator?.config?.urlContextEnabled ?: false)
             assertEquals(30_000L, defaultPlugin.filter?.cooldownDurationMs)
@@ -522,14 +520,7 @@ class ChatterServicePluginAndUrlTest {
                 FakeChatterChannelPort().apply {
                     historyMessages = priorMessages
                 }
-            val largeDecisionService =
-                ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = largeDecisionCollector,
-                    channelPort = largePort,
-                )
+            val largeDecisionService = createUrlService(largeDecisionCollector, largePort)
 
             assertFalse(
                 largeDecisionService.processMessage(triggeringMsg),
@@ -564,19 +555,26 @@ class ChatterServicePluginAndUrlTest {
                 FakeChatterChannelPort().apply {
                     historyMessages = priorMessages
                 }
-            val smallDecisionService =
-                ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = smallDecisionCollector,
-                    channelPort = smallPort,
-                )
-
+            val smallDecisionService = createUrlService(smallDecisionCollector, smallPort)
             assertFalse(
                 smallDecisionService.processMessage(triggeringMsg),
                 "Expected decision rejection for smallDecisionService",
             )
             assertEquals(listOf(15), smallPort.recordedBeforeLimits)
         }
+
+    private fun createUrlService(
+        contextCollector: ChatterContextCollector,
+        channelPort: ChatterChannelPort,
+    ): ChatterService =
+        ChatterService(
+            turnExecutor =
+                ChatterTurnExecutor(
+                    filter = fixture.filter,
+                    decisionClient = fixture.decisionClient,
+                    chatterGenerator = fixture.chatterGenerator,
+                    contextCollector = contextCollector,
+                    channelPort = channelPort,
+                ),
+        )
 }

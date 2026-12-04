@@ -82,13 +82,16 @@ class ChatterServiceMomentumTest {
             )
         fixture.service =
             ChatterService(
-                filter = fixture.filter,
-                decisionClient = fixture.decisionClient,
-                chatterGenerator = fixture.chatterGenerator,
-                contextCollector = fixture.contextCollector,
-                channelPort = fixture.channelPort,
-                traceRecorder = traceRecorder,
-                personaStateProvider = CircadianPersonaDrift(enabled = false),
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = fixture.filter,
+                        decisionClient = fixture.decisionClient,
+                        chatterGenerator = fixture.chatterGenerator,
+                        contextCollector = fixture.contextCollector,
+                        channelPort = fixture.channelPort,
+                        traceRecorder = traceRecorder,
+                        personaStateProvider = CircadianPersonaDrift(enabled = false),
+                    ),
             )
     }
 

@@ -176,12 +176,15 @@ class ChatterAiTraceFailureTest {
         run {
             val service =
                 ChatterService(
-                    personaStateProvider = CircadianPersonaDrift(enabled = false),
-                    filter = ChatterNoiseFilter(),
-                    decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = ""), traceRecorder = recorder),
-                    chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = ""), traceRecorder = recorder),
-                    channelPort = FakeChatterChannelPort(),
-                    traceRecorder = recorder,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            personaStateProvider = CircadianPersonaDrift(enabled = false),
+                            filter = ChatterNoiseFilter(),
+                            decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = ""), traceRecorder = recorder),
+                            chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = ""), traceRecorder = recorder),
+                            channelPort = FakeChatterChannelPort(),
+                            traceRecorder = recorder,
+                        ),
                 )
             val msg =
                 ChatterAiTraceTestSupport.createMockMessage(
@@ -204,13 +207,16 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
-                    personaStateProvider = CircadianPersonaDrift(enabled = false),
-                    filter = ChatterNoiseFilter(),
-                    decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
-                    chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
-                    channelPort = FakeChatterChannelPort(),
-                    contextCollector = emptyCollector,
-                    traceRecorder = recorder,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            personaStateProvider = CircadianPersonaDrift(enabled = false),
+                            filter = ChatterNoiseFilter(),
+                            decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
+                            chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
+                            channelPort = FakeChatterChannelPort(),
+                            contextCollector = emptyCollector,
+                            traceRecorder = recorder,
+                        ),
                 )
             val msg =
                 ChatterAiTraceTestSupport.createMockMessage(
@@ -241,18 +247,21 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
-                    personaStateProvider = CircadianPersonaDrift(enabled = false),
-                    filter = ChatterNoiseFilter(),
-                    decisionClient =
-                        GeminiDecisionClient(
-                            config = ChatterConfig(apiKey = "k"),
-                            httpClient = ChatterAiTraceTestSupport.createHttpClient(decisionEngine),
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            personaStateProvider = CircadianPersonaDrift(enabled = false),
+                            filter = ChatterNoiseFilter(),
+                            decisionClient =
+                                GeminiDecisionClient(
+                                    config = ChatterConfig(apiKey = "k"),
+                                    httpClient = ChatterAiTraceTestSupport.createHttpClient(decisionEngine),
+                                    traceRecorder = recorder,
+                                ),
+                            chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
+                            channelPort = FakeChatterChannelPort(),
+                            contextCollector = failingReplyCollector,
                             traceRecorder = recorder,
                         ),
-                    chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
-                    channelPort = FakeChatterChannelPort(),
-                    contextCollector = failingReplyCollector,
-                    traceRecorder = recorder,
                 )
             val msg =
                 ChatterAiTraceTestSupport.createMockMessage(
@@ -279,22 +288,25 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
-                    personaStateProvider = CircadianPersonaDrift(enabled = false),
-                    filter = ChatterNoiseFilter(),
-                    decisionClient =
-                        GeminiDecisionClient(
-                            config = ChatterConfig(apiKey = "k"),
-                            httpClient = httpClient,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            personaStateProvider = CircadianPersonaDrift(enabled = false),
+                            filter = ChatterNoiseFilter(),
+                            decisionClient =
+                                GeminiDecisionClient(
+                                    config = ChatterConfig(apiKey = "k"),
+                                    httpClient = httpClient,
+                                    traceRecorder = recorder,
+                                ),
+                            chatterGenerator =
+                                ChatterGenerator(
+                                    config = ChatterConfig(apiKey = "k", searchGroundingEnabled = false),
+                                    httpClient = httpClient,
+                                    traceRecorder = recorder,
+                                ),
+                            channelPort = channelPort,
                             traceRecorder = recorder,
                         ),
-                    chatterGenerator =
-                        ChatterGenerator(
-                            config = ChatterConfig(apiKey = "k", searchGroundingEnabled = false),
-                            httpClient = httpClient,
-                            traceRecorder = recorder,
-                        ),
-                    channelPort = channelPort,
-                    traceRecorder = recorder,
                 )
             val msg =
                 ChatterAiTraceTestSupport.createMockMessage(
@@ -349,13 +361,16 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
-                    personaStateProvider = CircadianPersonaDrift(enabled = false),
-                    filter = ChatterNoiseFilter(),
-                    decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
-                    chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
-                    channelPort = FakeChatterChannelPort(),
-                    contextCollector = failingDecisionCollector,
-                    traceRecorder = recorder,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            personaStateProvider = CircadianPersonaDrift(enabled = false),
+                            filter = ChatterNoiseFilter(),
+                            decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
+                            chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
+                            channelPort = FakeChatterChannelPort(),
+                            contextCollector = failingDecisionCollector,
+                            traceRecorder = recorder,
+                        ),
                 )
             val msg = ChatterAiTraceTestSupport.createMockMessage(id = 851L, content = "Does anyone know Kotlin?")
             assertFalse(service.processMessage(msg))
@@ -372,13 +387,16 @@ class ChatterAiTraceFailureTest {
                 }
             val service =
                 ChatterService(
-                    personaStateProvider = CircadianPersonaDrift(enabled = false),
-                    filter = ChatterNoiseFilter(),
-                    decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
-                    chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
-                    channelPort = FakeChatterChannelPort(),
-                    contextCollector = failingReplyCollector,
-                    traceRecorder = recorder,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            personaStateProvider = CircadianPersonaDrift(enabled = false),
+                            filter = ChatterNoiseFilter(),
+                            decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
+                            chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "k"), traceRecorder = recorder),
+                            channelPort = FakeChatterChannelPort(),
+                            contextCollector = failingReplyCollector,
+                            traceRecorder = recorder,
+                        ),
                 )
             val msg =
                 ChatterAiTraceTestSupport.createMockMessage(

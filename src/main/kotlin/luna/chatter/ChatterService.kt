@@ -7,53 +7,27 @@ import dev.kord.core.event.guild.EmojisUpdateEvent
 import dev.kord.core.event.message.MessageCreateEvent
 import dev.kord.core.event.message.ReactionAddEvent
 import dev.kord.core.on
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import luna.chatter.emoji.ChatterEmojiService
-import luna.chatter.emoji.DefaultChatterEmojiService
 import luna.chatter.schedule.ChatterScheduleGate
 import luna.chatter.schedule.DailyScheduleProvider
 import luna.chatter.schedule.DailyScheduleStore
-import luna.core.ai.AiTraceDiscordContext
-import luna.core.ai.AiTraceFailureCategory
-import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
-import luna.core.ai.AiTraceSession
-import luna.core.ai.AiTraceTrigger
-import luna.core.ai.NoOpAiTraceRecorder
-import luna.core.ai.withAiTraceSession
 import org.slf4j.LoggerFactory
-import kotlin.random.Random
 
 /**
- * Service orchestrating the Chatter auto-reply pipeline:
- * 1. Pre-filtering incoming messages (noise, bot, command, cooldown, allowed channels).
- * 2. Coordinating per-channel burst debounce windows and pre-send cancellation via [burstCoordinator].
- * 3. Overlapping silent reading simulation (0.8s–2.0s via [randomProvider]) with participation decision and
- *    routing intermediate scores into the Silent Reaction Path or full reply generation.
- * 4. Triggering typing and length-paced typing delay (`min(charCount * 120ms, 4000ms)`) via [channelPort]
- *    and [ChatterDeliveryEngine] only when non-blank text reply output is ready.
- * 5. Locking dispatch, counting intervening post-trigger messages via [channelPort], delivering up to 3 segmented messages
- *    with asymmetric reply threading, and refreshing [filter]'s cooldown cache.
+ * Discord event ingress, pre-filtering, schedule gating, and `Burst Debounce Window` coordinator
+ * for the `Chatter Pipeline`, delegating turn execution to [ChatterTurnExecutor].
  */
 class ChatterService(
-    val decisionClient: GeminiDecisionClient,
-    val chatterGenerator: ChatterGenerator,
-    val filter: ChatterNoiseFilter = ChatterNoiseFilter(),
-    val contextCollector: ChatterContextCollector = ChatterContextCollector(noiseFilter = filter),
-    val channelPort: ChatterChannelPort = KordChatterChannelAdapter,
-    val traceRecorder: AiTraceRecorder = NoOpAiTraceRecorder,
+    val turnExecutor: ChatterTurnExecutor,
+    val filter: ChatterNoiseFilter = turnExecutor.filter,
     val burstCoordinator: BoundedChannelBurstCoordinator = BoundedChannelBurstCoordinator(),
-    val personaStateProvider: PersonaStateProvider = CircadianPersonaDrift(enabled = false),
-    val emojiService: ChatterEmojiService = DefaultChatterEmojiService(),
-    val randomProvider: (minInclusive: Long, maxInclusive: Long) -> Long = { min, max ->
-        Random.nextLong(min, max + 1)
-    },
-    val config: ChatterConfig = ChatterConfig(),
+    val emojiService: ChatterEmojiService = turnExecutor.emojiService,
+    val traceRecorder: AiTraceRecorder = turnExecutor.traceRecorder,
+    val config: ChatterConfig = turnExecutor.config,
     val scheduleProvider: DailyScheduleProvider? = null,
     val scheduleStore: DailyScheduleStore? = null,
 ) {
@@ -61,39 +35,12 @@ class ChatterService(
 
     @Volatile
     private var backgroundScope: CoroutineScope? = null
-    private val deliveryEngine =
-        ChatterDeliveryEngine(
-            channelPort = channelPort,
-            randomProvider = randomProvider,
-        )
-    private val silentReactionCoordinator =
-        ChatterSilentReactionCoordinator(
-            chatterGenerator = chatterGenerator,
-            deliveryEngine = deliveryEngine,
-            logger = logger,
-        )
     private val scheduleGate =
         ChatterScheduleGate(
             scheduleProvider = scheduleProvider,
             scheduleStore = scheduleStore,
             traceRecorder = traceRecorder,
             apiKey = config.apiKey,
-        )
-    private val participationEvaluator =
-        ChatterParticipationEvaluator(
-            contextCollector = contextCollector,
-            decisionClient = decisionClient,
-            silentReactionCoordinator = silentReactionCoordinator,
-            logger = logger,
-        )
-    private val replyPipeline =
-        ChatterReplyPipeline(
-            contextCollector = contextCollector,
-            chatterGenerator = chatterGenerator,
-            silentReactionCoordinator = silentReactionCoordinator,
-            deliveryEngine = deliveryEngine,
-            filter = filter,
-            logger = logger,
         )
 
     private data class TriggerSnapshot(
@@ -191,173 +138,18 @@ class ChatterService(
             directInteraction = directInteraction,
             canProceedAfterWait = { filter.shouldEvaluate(message, isDirectMention = isDirectMention, kordSelfId = snapshot.selfId) },
         ) { effectiveDirectInteraction, markDispatching ->
-            runTracedSession(
-                message = message,
-                snapshot = snapshot,
-                channelId = channelId,
-                isDirectMention = effectiveDirectInteraction.isDirect,
-                trigger = effectiveDirectInteraction.toAiTraceTrigger(),
-                markDispatching = markDispatching,
-            )
-        }
-    }
-
-    private suspend fun runTracedSession(
-        message: Message,
-        snapshot: TriggerSnapshot,
-        channelId: Snowflake,
-        isDirectMention: Boolean,
-        trigger: AiTraceTrigger,
-        markDispatching: () -> Boolean,
-    ): Boolean {
-        val session =
-            traceRecorder.startSession(
-                pipeline = AiTracePipeline.CHATTER,
-                trigger = trigger,
-                discord =
-                    AiTraceDiscordContext(
-                        guildId = snapshot.guildId?.toString(),
-                        channelId = channelId.toString(),
-                        messageId = message.id.toString(),
-                        authorId = snapshot.authorId?.toString(),
-                        reactingUserId = null,
-                        isDirectMention = isDirectMention,
-                    ),
-            )
-        session.registerSecret(config.apiKey)
-
-        return try {
-            withAiTraceSession(session) {
-                processEvaluatedMessage(message, snapshot, isDirectMention, session, markDispatching)
-            }
-        } catch (e: BurstInterruptedCancellationException) {
-            logger.debug("Pre-send cancellation skipped Chatter run for message {}: {}", message.id, e.message)
-            session.skip(reason = e.message ?: "Cancelled by newer channel message before send")
-            false
-        } catch (e: CancellationException) {
-            session.skip(reason = e.message ?: "Cancelled before send")
-            throw e
-        } catch (e: Exception) {
-            logger.error("Unexpected error in ChatterService.processMessage: {}", e.message, e)
-            session.fail(
-                AiTraceFailureCategory.UNEXPECTED_ERROR,
-                "Unexpected error in ChatterService.processMessage: ${e.message}",
-            )
-            false
-        } finally {
-            session.finish()
-        }
-    }
-
-    private suspend fun processEvaluatedMessage(
-        message: Message,
-        snapshot: TriggerSnapshot,
-        isDirectMention: Boolean,
-        session: AiTraceSession,
-        markDispatching: () -> Boolean,
-    ): Boolean {
-        scheduleGate.activeUnavailableBlock()?.let { unavailableBlock ->
-            scheduleGate.recordDeferredInSession(
-                message = message,
-                guildId = snapshot.guildId,
-                isBotAuthor = snapshot.isBotAuthor,
-                session = session,
-                block = unavailableBlock,
-            )
-            return false
-        }
-
-        return deliveryEngine.withReadingSimulation {
-            val readingScope = this
-            val baseThreshold = config.decision.threshold
-            val personaState = personaStateProvider.currentState(baseThreshold)
-            val resolved =
-                ChatterAffinityHelper.resolveThresholdAndRecordTrace(
-                    memoryStore = chatterGenerator.memoryStore,
-                    context =
-                        ChatterAffinityHelper.ThresholdTraceContext(
-                            guildId = snapshot.guildId,
-                            authorId = snapshot.authorId,
-                            personaState = personaState,
-                            reactionThreshold = config.reactionThreshold,
-                            momentumState = filter.currentMomentumState(message.channelId),
-                            configuredMomentumBoost = config.momentumThresholdBoost,
-                            fatigueState = filter.currentFatigueState(message.channelId),
-                        ),
-                    session = session,
-                    logger = logger,
-                )
-            val relationship = resolved.relationship
-            val effectiveThreshold = resolved.effectiveThreshold
-            val reactionThreshold = resolved.effectiveReactionThreshold
-            scheduleGate.recordActiveScheduleInSession(session, personaState.scheduleBlock)
-
-            // 2. Gathers recent messages from channel slice to construct state / history
-            val fetchLimit = maxOf(contextCollector.decisionMessageCount, contextCollector.historyMessageCount)
-            val previousMessages =
-                try {
-                    channelPort.fetchMessagesBefore(message, fetchLimit)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logger.warn("Failed to fetch channel history for message {}: {}", message.id, e.message)
-                    emptyList()
-                }
-            currentCoroutineContext().ensureActive()
-
-            val allRaw = previousMessages + message
-            val emojiTurn =
-                emojiService.beginTurn(
-                    channelId = message.channelId,
-                    guildId = snapshot.guildId,
-                    guildEmojisProvider = { resolveGuildCustomEmojis(message) },
-                    applicationEmojisProvider = { channelPort.listApplicationEmojis(message) },
-                    preScanScope = backgroundScope,
-                )
-
-            // 3. Participation evaluation: bypass for direct bot mentions
-            if (!isDirectMention) {
-                val evaluation =
-                    participationEvaluator.evaluate(
-                        ParticipationEvaluationContext(
-                            message = message,
-                            allRaw = allRaw,
-                            selfId = snapshot.selfId,
-                            authorId = snapshot.authorId,
-                            personaState = personaState,
-                            relationship = relationship,
-                            baseThreshold = baseThreshold,
-                            effectiveThreshold = effectiveThreshold,
-                            reactionThreshold = reactionThreshold,
-                            emojiTurn = emojiTurn,
-                            readingScope = readingScope,
-                            session = session,
-                            markDispatching = markDispatching,
-                        ),
-                    )
-                if (evaluation is ParticipationEvaluationResult.Completed) {
-                    return@withReadingSimulation evaluation.outcome
-                }
-            } else {
-                logger.info("Direct bot mention detected on message {}; bypassing decision evaluation", message.id)
-            }
-
-            replyPipeline.execute(
-                ReplyPipelineContext(
+            turnExecutor.executeLiveTurn(
+                LiveTurnRequest(
                     message = message,
-                    allRaw = allRaw,
                     selfId = snapshot.selfId,
                     guildId = snapshot.guildId,
                     authorId = snapshot.authorId,
-                    isDirectMention = isDirectMention,
-                    personaState = personaState,
-                    relationship = relationship,
-                    effectiveThreshold = effectiveThreshold,
-                    reactionThreshold = reactionThreshold,
-                    emojiTurn = emojiTurn,
-                    readingScope = readingScope,
-                    session = session,
+                    isBotAuthor = snapshot.isBotAuthor,
+                    isDirectMention = effectiveDirectInteraction.isDirect,
+                    trigger = effectiveDirectInteraction.toAiTraceTrigger(),
                     markDispatching = markDispatching,
+                    backgroundScope = backgroundScope,
+                    scheduleGate = scheduleGate,
                 ),
             )
         }
@@ -371,25 +163,4 @@ class ChatterService(
             isBotAuthor = runCatching { message.author?.isBot }.getOrNull() ?: false,
             content = runCatching { message.content }.getOrNull().orEmpty(),
         )
-
-    private suspend fun resolveGuildCustomEmojis(message: Message): List<GuildCustomEmoji> {
-        val guildEmojis =
-            try {
-                channelPort.listGuildCustomEmojis(message).toAvailableGuildCustomEmojis()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logger.warn(
-                    "Failed to resolve guild emojis for message {} in channel {}: {}",
-                    message.id,
-                    message.channelId,
-                    e.message,
-                )
-                return emptyList()
-            }
-        if (guildEmojis.isEmpty()) {
-            logger.debug("No guild custom emojis available for message {} in channel {}", message.id, message.channelId)
-        }
-        return guildEmojis
-    }
 }

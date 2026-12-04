@@ -149,15 +149,18 @@ class ChatterSilentReactionServiceTest {
             }
         val service =
             ChatterService(
-                filter = filter,
-                decisionClient = decisionClient,
-                chatterGenerator = chatterGenerator,
-                channelPort = channelPort,
-                contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                traceRecorder = recorder,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient = decisionClient,
+                        chatterGenerator = chatterGenerator,
+                        channelPort = channelPort,
+                        contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                        traceRecorder = recorder,
+                        randomProvider = { min, _ -> min },
+                        personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.82, driftEnabled = true),
+                    ),
                 burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                randomProvider = { min, _ -> min },
-                personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.82, driftEnabled = true),
             )
 
         val result = service.processMessage(message)
@@ -261,15 +264,18 @@ class ChatterSilentReactionServiceTest {
 
             val service =
                 ChatterService(
-                    filter = filter,
-                    decisionClient = decisionClient,
-                    chatterGenerator = chatterGenerator,
-                    channelPort = channelPort,
-                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = filter,
+                            decisionClient = decisionClient,
+                            chatterGenerator = chatterGenerator,
+                            channelPort = channelPort,
+                            contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                            randomProvider = { _, _ -> 0L },
+                            personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
+                            config = ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
+                        ),
                     burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                    randomProvider = { _, _ -> 0L },
-                    personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
-                    config = ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
                 )
 
             val handled = service.processMessage(message)
@@ -319,15 +325,18 @@ class ChatterSilentReactionServiceTest {
         val channelPort = FakeChatterChannelPort()
         val service1 =
             ChatterService(
-                filter = filter,
-                decisionClient = decisionClient,
-                chatterGenerator = genStandard,
-                channelPort = channelPort,
-                contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                traceRecorder = recorder,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient = decisionClient,
+                        chatterGenerator = genStandard,
+                        channelPort = channelPort,
+                        contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                        traceRecorder = recorder,
+                        randomProvider = { _, _ -> 0L },
+                        personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
+                    ),
                 burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                randomProvider = { _, _ -> 0L },
-                personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
             )
         assertFalse(
             service1.processMessage(ChatterAiTraceTestSupport.createMockMessage(id = 103L, channelId = 203L)),
@@ -345,16 +354,19 @@ class ChatterSilentReactionServiceTest {
             )
         val service2 =
             ChatterService(
-                filter = filter,
-                decisionClient = decisionClient,
-                chatterGenerator = genInverted,
-                channelPort = channelPort,
-                contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                traceRecorder = recorder,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient = decisionClient,
+                        chatterGenerator = genInverted,
+                        channelPort = channelPort,
+                        contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                        traceRecorder = recorder,
+                        randomProvider = { _, _ -> 0L },
+                        personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
+                        config = invertedConfig,
+                    ),
                 burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                randomProvider = { _, _ -> 0L },
-                personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
-                config = invertedConfig,
             )
         assertFalse(
             service2.processMessage(ChatterAiTraceTestSupport.createMockMessage(id = 104L, channelId = 204L)),
@@ -375,7 +387,7 @@ class ChatterSilentReactionServiceTest {
     fun `strict no-fallback on REACTION_SELECT failure or reactionSender error records SKIPPED trace, warns, and skips cooldown`(
         @TempDir tempDir: Path,
     ) = runTest {
-        val serviceLogger = LoggerFactory.getLogger(ChatterService::class.java) as Logger
+        val serviceLogger = LoggerFactory.getLogger(ChatterTurnExecutor::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         serviceLogger.addAppender(appender)
 
@@ -426,16 +438,19 @@ class ChatterSilentReactionServiceTest {
             // 1. Reaction API returns HTTP 503 -> no fallback reaction
             val serviceApiFail =
                 ChatterService(
-                    filter = filter,
-                    decisionClient = decisionClient,
-                    chatterGenerator = chatterGenerator,
-                    channelPort = channelPort1,
-                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                    traceRecorder = recorder,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = filter,
+                            decisionClient = decisionClient,
+                            chatterGenerator = chatterGenerator,
+                            channelPort = channelPort1,
+                            contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                            traceRecorder = recorder,
+                            randomProvider = { _, _ -> 0L },
+                            personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
+                            config = ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
+                        ),
                     burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                    randomProvider = { _, _ -> 0L },
-                    personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
-                    config = ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
                 )
             assertFalse(
                 serviceApiFail.processMessage(ChatterAiTraceTestSupport.createMockMessage(id = 105L, channelId = 205L)),
@@ -451,16 +466,19 @@ class ChatterSilentReactionServiceTest {
                 }
             val serviceSenderFail =
                 ChatterService(
-                    filter = filter,
-                    decisionClient = decisionClient,
-                    chatterGenerator = chatterGenerator,
-                    channelPort = channelPort2,
-                    contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
-                    traceRecorder = recorder,
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = filter,
+                            decisionClient = decisionClient,
+                            chatterGenerator = chatterGenerator,
+                            channelPort = channelPort2,
+                            contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null }),
+                            traceRecorder = recorder,
+                            randomProvider = { _, _ -> 0L },
+                            personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
+                            config = ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
+                        ),
                     burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L),
-                    randomProvider = { _, _ -> 0L },
-                    personaStateProvider = fixedPersonaProvider(effectiveThreshold = 0.70),
-                    config = ChatterConfig(apiKey = "secret-key", reactionThreshold = 0.45),
                 )
             assertFalse(
                 serviceSenderFail.processMessage(ChatterAiTraceTestSupport.createMockMessage(id = 106L, channelId = 206L)),

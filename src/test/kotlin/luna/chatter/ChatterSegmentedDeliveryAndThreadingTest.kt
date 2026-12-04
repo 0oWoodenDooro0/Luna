@@ -57,12 +57,15 @@ class ChatterSegmentedDeliveryAndThreadingTest {
                 }
             val zeroNonLunaService =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = portA,
-                    randomProvider = { _, _ -> 800L },
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = portA,
+                            randomProvider = { _, _ -> 800L },
+                        ),
                 )
             val triggerA =
                 fixture.createMockMessage(
@@ -92,12 +95,15 @@ class ChatterSegmentedDeliveryAndThreadingTest {
                 }
             val oneNonLunaService =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = portB,
-                    randomProvider = { _, _ -> 800L },
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = portB,
+                            randomProvider = { _, _ -> 800L },
+                        ),
                 )
             val triggerB =
                 fixture.createMockMessage(
@@ -155,15 +161,18 @@ class ChatterSegmentedDeliveryAndThreadingTest {
                 }
             val service =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
-                    randomProvider = { min, max ->
-                        randomCalls.add(min to max)
-                        if (min == 800L) 1_000L else 1_100L
-                    },
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                            randomProvider = { min, max ->
+                                randomCalls.add(min to max)
+                                if (min == 800L) 1_000L else 1_100L
+                            },
+                        ),
                 )
 
             val run = async { service.processMessage(trigger) }
@@ -226,12 +235,15 @@ class ChatterSegmentedDeliveryAndThreadingTest {
                 }
             val service =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
-                    randomProvider = { _, _ -> 800L },
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                            randomProvider = { _, _ -> 800L },
+                        ),
                 )
 
             assertTrue(service.processMessage(ambientTrigger), "Expected processMessage to succeed for ambient reply")
@@ -267,12 +279,15 @@ class ChatterSegmentedDeliveryAndThreadingTest {
 
                 val service =
                     ChatterService(
-                        filter = fixture.filter,
-                        decisionClient = fixture.decisionClient,
-                        chatterGenerator = fixture.chatterGenerator,
-                        contextCollector = fixture.contextCollector,
-                        channelPort = channelPort,
-                        randomProvider = { _, _ -> 800L },
+                        turnExecutor =
+                            ChatterTurnExecutor(
+                                filter = fixture.filter,
+                                decisionClient = fixture.decisionClient,
+                                chatterGenerator = fixture.chatterGenerator,
+                                contextCollector = fixture.contextCollector,
+                                channelPort = channelPort,
+                                randomProvider = { _, _ -> 800L },
+                            ),
                     )
 
                 assertTrue(
@@ -334,12 +349,15 @@ class ChatterSegmentedDeliveryAndThreadingTest {
 
             val service =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
-                    randomProvider = { _, _ -> 800L },
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                            randomProvider = { _, _ -> 800L },
+                        ),
                 )
 
             val firstRun = async { service.processMessage(trigger1) }
@@ -372,12 +390,15 @@ class ChatterSegmentedDeliveryAndThreadingTest {
             val channelPort = FakeChatterChannelPort()
             val service =
                 ChatterService(
-                    filter = fixture.filter,
-                    decisionClient = fixture.decisionClient,
-                    chatterGenerator = fixture.chatterGenerator,
-                    contextCollector = fixture.contextCollector,
-                    channelPort = channelPort,
-                    randomProvider = { _, _ -> 800L },
+                    turnExecutor =
+                        ChatterTurnExecutor(
+                            filter = fixture.filter,
+                            decisionClient = fixture.decisionClient,
+                            chatterGenerator = fixture.chatterGenerator,
+                            contextCollector = fixture.contextCollector,
+                            channelPort = channelPort,
+                            randomProvider = { _, _ -> 800L },
+                        ),
                 )
 
             val msg = fixture.createMockMessage(id = 600L, channelId = channelId, content = "long segmented test")
@@ -411,7 +432,7 @@ class ChatterSegmentedDeliveryAndThreadingTest {
             plugin.initialize(context)
 
             val service = assertNotNull(plugin.service)
-            assertEquals(KordChatterChannelAdapter, service.channelPort)
+            assertEquals(KordChatterChannelAdapter, service.turnExecutor.channelPort)
 
             val mockChannel = mockk<MessageChannel>(relaxed = true)
             val triggerMsg = fixture.createMockMessage(id = 700L, channelId = 800L)
@@ -420,7 +441,7 @@ class ChatterSegmentedDeliveryAndThreadingTest {
             every { triggerMsg.channel } returns mockChannel
             every { mockChannel.getMessagesAfter(Snowflake(700L), 10) } returns flowOf(after1, after2)
 
-            val fetched = service.channelPort.fetchMessagesAfter(triggerMsg, 10)
+            val fetched = service.turnExecutor.channelPort.fetchMessagesAfter(triggerMsg, 10)
             assertEquals(listOf(after1, after2), fetched)
 
             plugin.shutdown()

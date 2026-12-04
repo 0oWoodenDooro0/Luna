@@ -42,12 +42,15 @@ internal class ChatterServiceTestSupport {
 
         service =
             ChatterService(
-                filter = filter,
-                decisionClient = decisionClient,
-                chatterGenerator = chatterGenerator,
-                contextCollector = contextCollector,
-                channelPort = channelPort,
-                personaStateProvider = CircadianPersonaDrift(enabled = false),
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient = decisionClient,
+                        chatterGenerator = chatterGenerator,
+                        contextCollector = contextCollector,
+                        channelPort = channelPort,
+                        personaStateProvider = CircadianPersonaDrift(enabled = false),
+                    ),
             )
     }
 

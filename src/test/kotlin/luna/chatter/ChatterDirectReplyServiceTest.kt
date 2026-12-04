@@ -115,11 +115,14 @@ class ChatterDirectReplyServiceTest {
             }
         val service =
             ChatterService(
-                filter = filter,
-                decisionClient = decisionClient,
-                chatterGenerator = generator,
-                channelPort = channelPort,
-                traceRecorder = recorder,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient = decisionClient,
+                        chatterGenerator = generator,
+                        channelPort = channelPort,
+                        traceRecorder = recorder,
+                    ),
             )
 
         val lunaChatter =
@@ -209,11 +212,14 @@ class ChatterDirectReplyServiceTest {
         val channelPort = FakeChatterChannelPort()
         val service =
             ChatterService(
-                filter = filter,
-                decisionClient = decisionClient,
-                chatterGenerator = generator,
-                channelPort = channelPort,
-                traceRecorder = recorder,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient = decisionClient,
+                        chatterGenerator = generator,
+                        channelPort = channelPort,
+                        traceRecorder = recorder,
+                    ),
             )
 
         val selfId = Snowflake(9999L)
@@ -285,12 +291,15 @@ class ChatterDirectReplyServiceTest {
         val filter = ChatterNoiseFilter()
         val service =
             ChatterService(
-                filter = filter,
-                decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
-                chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
-                channelPort = FakeChatterChannelPort(),
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
+                        chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
+                        channelPort = FakeChatterChannelPort(),
+                        traceRecorder = recorder,
+                    ),
                 burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 200L, mentionDebounceMs = 200L, maxDebounceMs = 1_000L),
-                traceRecorder = recorder,
             )
 
         val selfId = Snowflake(9999L)

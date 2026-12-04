@@ -120,18 +120,22 @@ class DeferredCatchUpAffinityTest {
             }
 
         return DeferredCatchUpService(
+            turnExecutor =
+                luna.chatter.ChatterTurnExecutor(
+                    chatterGenerator = mockk<ChatterGenerator>(relaxed = true),
+                    filter = ChatterNoiseFilter(config = config.filter),
+                    contextCollector = mockk<ChatterContextCollector>(relaxed = true),
+                    channelPort = mockk<ChatterChannelPort>(relaxed = true),
+                    personaStateProvider = CircadianPersonaDrift(timezone = "Asia/Taipei", enabled = false, scheduleProvider = scheduleProvider),
+                    config = config,
+                    randomProvider = { _, _ -> 0L },
+                ),
             scheduleStore = scheduleStore,
             scheduleProvider = scheduleProvider,
             triageClient = triageClient,
-            chatterGenerator = mockk<ChatterGenerator>(relaxed = true),
-            filter = ChatterNoiseFilter(config = config.filter),
-            contextCollector = mockk<ChatterContextCollector>(relaxed = true),
-            channelPort = mockk<ChatterChannelPort>(relaxed = true),
             catchUpChannelPort = catchUpChannelPort,
             burstCoordinator = BoundedChannelBurstCoordinator(debounceMs = 1L, mentionDebounceMs = 1L, maxDebounceMs = 6_000L),
-            personaStateProvider = CircadianPersonaDrift(timezone = "Asia/Taipei", enabled = false, scheduleProvider = scheduleProvider),
             memoryStore = memoryStore,
-            config = config,
             timing =
                 CatchUpTimingPort(
                     clock = fixedClock,

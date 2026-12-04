@@ -93,23 +93,26 @@ class ChatterPersonaDriftServiceAndTraceTest {
         val channelPort = FakeChatterChannelPort()
         val service =
             ChatterService(
-                filter = ChatterNoiseFilter(),
-                decisionClient =
-                    GeminiDecisionClient(
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = ChatterNoiseFilter(),
+                        decisionClient =
+                            GeminiDecisionClient(
+                                config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.7)),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        chatterGenerator =
+                            ChatterGenerator(
+                                config = ChatterConfig(apiKey = "secret-key", searchGroundingEnabled = false),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        channelPort = channelPort,
+                        traceRecorder = recorder,
+                        personaStateProvider = drift,
                         config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.7)),
-                        httpClient = httpClient,
-                        traceRecorder = recorder,
                     ),
-                chatterGenerator =
-                    ChatterGenerator(
-                        config = ChatterConfig(apiKey = "secret-key", searchGroundingEnabled = false),
-                        httpClient = httpClient,
-                        traceRecorder = recorder,
-                    ),
-                channelPort = channelPort,
-                traceRecorder = recorder,
-                personaStateProvider = drift,
-                config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.7)),
             )
 
         val message =
@@ -172,23 +175,26 @@ class ChatterPersonaDriftServiceAndTraceTest {
         val chatterConfig = ChatterConfig(apiKey = "secret-key", reactionThreshold = 1.0, decision = ChatterConfig.Decision(threshold = 0.7))
         val service =
             ChatterService(
-                filter = ChatterNoiseFilter(),
-                decisionClient =
-                    GeminiDecisionClient(
-                        config = chatterConfig,
-                        httpClient = httpClient,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = ChatterNoiseFilter(),
+                        decisionClient =
+                            GeminiDecisionClient(
+                                config = chatterConfig,
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        chatterGenerator =
+                            ChatterGenerator(
+                                config = chatterConfig,
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        channelPort = FakeChatterChannelPort(),
                         traceRecorder = recorder,
-                    ),
-                chatterGenerator =
-                    ChatterGenerator(
+                        personaStateProvider = drift,
                         config = chatterConfig,
-                        httpClient = httpClient,
-                        traceRecorder = recorder,
                     ),
-                channelPort = FakeChatterChannelPort(),
-                traceRecorder = recorder,
-                personaStateProvider = drift,
-                config = chatterConfig,
             )
 
         val message =
@@ -244,22 +250,25 @@ class ChatterPersonaDriftServiceAndTraceTest {
         val httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine)
         val service =
             ChatterService(
-                filter = ChatterNoiseFilter(),
-                decisionClient =
-                    GeminiDecisionClient(
-                        config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.7)),
-                        httpClient = httpClient,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = ChatterNoiseFilter(),
+                        decisionClient =
+                            GeminiDecisionClient(
+                                config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.7)),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        chatterGenerator =
+                            ChatterGenerator(
+                                config = ChatterConfig(apiKey = "secret-key", searchGroundingEnabled = false),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        channelPort = FakeChatterChannelPort(),
                         traceRecorder = recorder,
+                        personaStateProvider = drift,
                     ),
-                chatterGenerator =
-                    ChatterGenerator(
-                        config = ChatterConfig(apiKey = "secret-key", searchGroundingEnabled = false),
-                        httpClient = httpClient,
-                        traceRecorder = recorder,
-                    ),
-                channelPort = FakeChatterChannelPort(),
-                traceRecorder = recorder,
-                personaStateProvider = drift,
             )
 
         val selfId = Snowflake(9999L)
@@ -320,7 +329,7 @@ class ChatterPersonaDriftServiceAndTraceTest {
         assertTrue(provider is CircadianPersonaDrift)
         assertEquals("Asia/Tokyo", provider.resolvedTimezone)
         assertFalse(provider.enabled)
-        assertEquals(provider, plugin.service?.personaStateProvider)
+        assertEquals(provider, plugin.service?.turnExecutor?.personaStateProvider)
 
         val state = provider.currentState(0.7)
         assertFalse(state.driftEnabled)
@@ -358,20 +367,23 @@ class ChatterPersonaDriftServiceAndTraceTest {
         val config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70))
         val service =
             ChatterService(
-                decisionClient = GeminiDecisionClient(config = config, httpClient = httpClient, traceRecorder = recorder),
-                chatterGenerator =
-                    ChatterGenerator(
-                        config = config.copy(searchGroundingEnabled = false),
-                        httpClient = httpClient,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        decisionClient = GeminiDecisionClient(config = config, httpClient = httpClient, traceRecorder = recorder),
+                        chatterGenerator =
+                            ChatterGenerator(
+                                config = config.copy(searchGroundingEnabled = false),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        channelPort = FakeChatterChannelPort(),
                         traceRecorder = recorder,
+                        randomProvider = { _, _ -> 0L },
+                        config = config,
                     ),
-                channelPort = FakeChatterChannelPort(),
-                traceRecorder = recorder,
-                randomProvider = { _, _ -> 0L },
-                config = config,
             )
 
-        val defaultProvider = service.personaStateProvider
+        val defaultProvider = service.turnExecutor.personaStateProvider
         assertTrue(defaultProvider is CircadianPersonaDrift, "Default personaStateProvider should be CircadianPersonaDrift")
         assertFalse(defaultProvider.enabled, "Default ChatterService personaStateProvider should have circadian drift disabled")
 
@@ -425,7 +437,7 @@ class ChatterPersonaDriftServiceAndTraceTest {
             val provider = assertNotNull(plugin.personaStateProvider)
             assertTrue(provider is CircadianPersonaDrift, "ChatterPlugin should wire CircadianPersonaDrift")
             assertTrue(provider.enabled, "ChatterPlugin should keep circadian drift enabled by default")
-            assertEquals(provider, plugin.service?.personaStateProvider)
+            assertEquals(provider, plugin.service?.turnExecutor?.personaStateProvider)
             assertTrue(provider.currentState(0.70).driftEnabled, "Production plugin persona state should have driftEnabled=true")
         } finally {
             plugin.shutdown()

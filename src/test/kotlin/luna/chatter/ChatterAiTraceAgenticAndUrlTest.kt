@@ -92,24 +92,27 @@ class ChatterAiTraceAgenticAndUrlTest {
         val channelPort = FakeChatterChannelPort()
         val service =
             ChatterService(
-                filter = filter,
-                decisionClient =
-                    GeminiDecisionClient(
-                        config = ChatterConfig(apiKey = apiKey),
-                        httpClient = httpClient,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient =
+                            GeminiDecisionClient(
+                                config = ChatterConfig(apiKey = apiKey),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        chatterGenerator =
+                            ChatterGenerator(
+                                config = ChatterConfig(apiKey = apiKey, searchGroundingEnabled = true),
+                                httpClient = httpClient,
+                                pollingDelayMs = 1L,
+                                maxPollingAttempts = 5,
+                                traceRecorder = recorder,
+                            ),
+                        channelPort = channelPort,
+                        contextCollector = collector,
                         traceRecorder = recorder,
                     ),
-                chatterGenerator =
-                    ChatterGenerator(
-                        config = ChatterConfig(apiKey = apiKey, searchGroundingEnabled = true),
-                        httpClient = httpClient,
-                        pollingDelayMs = 1L,
-                        maxPollingAttempts = 5,
-                        traceRecorder = recorder,
-                    ),
-                channelPort = channelPort,
-                contextCollector = collector,
-                traceRecorder = recorder,
             )
 
         val selfId = Snowflake(9999L)
@@ -213,24 +216,27 @@ class ChatterAiTraceAgenticAndUrlTest {
         val filter = ChatterNoiseFilter()
         val service =
             ChatterService(
-                filter = filter,
-                decisionClient =
-                    GeminiDecisionClient(
-                        config = ChatterConfig(apiKey = apiKey),
-                        httpClient = httpClient,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient =
+                            GeminiDecisionClient(
+                                config = ChatterConfig(apiKey = apiKey),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        chatterGenerator =
+                            ChatterGenerator(
+                                config = ChatterConfig(apiKey = apiKey, searchGroundingEnabled = true),
+                                httpClient = httpClient,
+                                pollingDelayMs = 1L,
+                                maxPollingAttempts = 2,
+                                traceRecorder = recorder,
+                            ),
+                        channelPort = FakeChatterChannelPort(),
+                        contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { longVideoPost }),
                         traceRecorder = recorder,
                     ),
-                chatterGenerator =
-                    ChatterGenerator(
-                        config = ChatterConfig(apiKey = apiKey, searchGroundingEnabled = true),
-                        httpClient = httpClient,
-                        pollingDelayMs = 1L,
-                        maxPollingAttempts = 2,
-                        traceRecorder = recorder,
-                    ),
-                channelPort = FakeChatterChannelPort(),
-                contextCollector = ChatterContextCollector(noiseFilter = filter, peekResolver = { longVideoPost }),
-                traceRecorder = recorder,
             )
 
         val selfId = Snowflake(9999L)
@@ -408,29 +414,32 @@ class ChatterAiTraceAgenticAndUrlTest {
         val channelPort = FakeChatterChannelPort()
         val service =
             ChatterService(
-                filter = filter,
-                decisionClient =
-                    GeminiDecisionClient(
-                        config = ChatterConfig(apiKey = apiKey),
-                        httpClient = httpClient,
+                turnExecutor =
+                    ChatterTurnExecutor(
+                        filter = filter,
+                        decisionClient =
+                            GeminiDecisionClient(
+                                config = ChatterConfig(apiKey = apiKey),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        chatterGenerator =
+                            ChatterGenerator(
+                                config = ChatterConfig(apiKey = apiKey, searchGroundingEnabled = true, urlContextEnabled = true),
+                                httpClient = httpClient,
+                                traceRecorder = recorder,
+                            ),
+                        channelPort = channelPort,
+                        contextCollector =
+                            ChatterContextCollector(
+                                noiseFilter = filter,
+                                peekResolver = {
+                                    peekCalled = true
+                                    null
+                                },
+                            ),
                         traceRecorder = recorder,
                     ),
-                chatterGenerator =
-                    ChatterGenerator(
-                        config = ChatterConfig(apiKey = apiKey, searchGroundingEnabled = true, urlContextEnabled = true),
-                        httpClient = httpClient,
-                        traceRecorder = recorder,
-                    ),
-                channelPort = channelPort,
-                contextCollector =
-                    ChatterContextCollector(
-                        noiseFilter = filter,
-                        peekResolver = {
-                            peekCalled = true
-                            null
-                        },
-                    ),
-                traceRecorder = recorder,
             )
 
         val msg = ChatterAiTraceTestSupport.createMockMessage(id = 990L, channelId = 991L, content = "推薦看一下 $webUrl")
