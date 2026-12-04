@@ -48,7 +48,7 @@ class ChatterService(
     val channelPort: ChatterChannelPort = KordChatterChannelAdapter,
     val traceRecorder: AiTraceRecorder = NoOpAiTraceRecorder,
     val burstCoordinator: BoundedChannelBurstCoordinator = BoundedChannelBurstCoordinator(),
-    val personaStateProvider: PersonaStateProvider = CircadianPersonaDrift(),
+    val personaStateProvider: PersonaStateProvider = CircadianPersonaDrift(enabled = false),
     val emojiService: ChatterEmojiService = DefaultChatterEmojiService(),
     val randomProvider: (minInclusive: Long, maxInclusive: Long) -> Long = { min, max ->
         Random.nextLong(min, max + 1)
