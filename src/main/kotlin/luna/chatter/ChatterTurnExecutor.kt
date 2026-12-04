@@ -255,18 +255,7 @@ class ChatterTurnExecutor(
         baseThreshold: Double,
     ): Boolean? {
         val message = context.message
-        val decisionContext = collectDecisionContext(context) ?: return false
-        currentCoroutineContext().ensureActive()
-
-        if (decisionContext.transcript.isBlank() && decisionContext.images.isEmpty()) {
-            logger.debug("Assembled decision dialogue state is blank; skipping evaluation")
-            context.session.fail(AiTraceFailureCategory.CONTEXT_ERROR, "Assembled decision dialogue state is blank")
-            return false
-        }
-
-        val annotatedTranscript = context.emojiTurn.annotateTranscript(decisionContext.transcript)
-        currentCoroutineContext().ensureActive()
-        val annotatedContext = decisionContext.copy(transcript = annotatedTranscript)
+        val annotatedContext = prepareAnnotatedDecisionContext(context) ?: return false
 
         val decision = evaluateDecision(annotatedContext, context) ?: return false
         currentCoroutineContext().ensureActive()
@@ -298,20 +287,41 @@ class ChatterTurnExecutor(
         context: TurnExecutionContext,
         isUnavailableBeforeDispatch: () -> Boolean,
     ): Boolean {
-        val decisionContext = collectDecisionContext(context) ?: return false
-        currentCoroutineContext().ensureActive()
-        if (decisionContext.transcript.isBlank() && decisionContext.images.isEmpty()) {
-            context.session.fail(AiTraceFailureCategory.CONTEXT_ERROR, "Assembled decision dialogue state is blank")
-            return false
-        }
-        if (isUnavailableBeforeDispatch()) {
-            context.session.skip(reason = "Deferred catch-up aborted before reaction dispatch: schedule unavailable")
-            return false
-        }
-        val annotatedContext = decisionContext.copy(transcript = context.emojiTurn.annotateTranscript(decisionContext.transcript))
+        val annotatedContext =
+            prepareAnnotatedDecisionContext(
+                context = context,
+                abortReasonIfUnavailable = {
+                    if (isUnavailableBeforeDispatch()) {
+                        "Deferred catch-up aborted before reaction dispatch: schedule unavailable"
+                    } else {
+                        null
+                    }
+                },
+            ) ?: return false
         return silentReactionCoordinator.handleSilentReactionPath(
             context.toSilentReactionRequest(annotatedContext, noul = 1.0, confidence = 1.0),
         )
+    }
+
+    private suspend fun prepareAnnotatedDecisionContext(
+        context: TurnExecutionContext,
+        abortReasonIfUnavailable: (() -> String?)? = null,
+    ): ChatterDecisionContext? {
+        val decisionContext = collectDecisionContext(context) ?: return null
+        currentCoroutineContext().ensureActive()
+        if (decisionContext.transcript.isBlank() && decisionContext.images.isEmpty()) {
+            logger.debug("Assembled decision dialogue state is blank; skipping evaluation")
+            context.session.fail(AiTraceFailureCategory.CONTEXT_ERROR, "Assembled decision dialogue state is blank")
+            return null
+        }
+        val abortReason = abortReasonIfUnavailable?.invoke()
+        if (abortReason != null) {
+            context.session.skip(reason = abortReason)
+            return null
+        }
+        val annotatedTranscript = context.emojiTurn.annotateTranscript(decisionContext.transcript)
+        currentCoroutineContext().ensureActive()
+        return decisionContext.copy(transcript = annotatedTranscript)
     }
 
     private suspend fun collectDecisionContext(context: TurnExecutionContext): ChatterDecisionContext? =
@@ -400,6 +410,10 @@ class ChatterTurnExecutor(
                 }
 
                 is ChatterPromptBuilder.DisengagementOutcome.ColdReact -> {
+                    if (isUnavailableBeforeDispatch()) {
+                        context.session.skip(reason = "Deferred catch-up aborted before cold reaction dispatch: schedule unavailable")
+                        return false
+                    }
                     return handleColdReact(context, replyContext, preparedEmojis)
                 }
 

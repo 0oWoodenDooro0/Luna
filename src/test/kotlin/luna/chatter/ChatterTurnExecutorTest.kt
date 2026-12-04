@@ -428,4 +428,48 @@ class ChatterTurnExecutorTest {
             assertEquals(AiTraceOutcome.SKIPPED, traceRecorder.records.last().outcome, "Should skip trace")
             assertTrue(fixture.channelPort.addedReactions.isEmpty(), "Should not add reaction")
         }
+
+    @Test
+    fun `deferred COLD_REACT skips when schedule becomes unavailable before dispatch`() =
+        runTest {
+            val guildId = Snowflake(500L)
+            val authorId = Snowflake(201L)
+            val memoryStore = mockk<ChatterMemoryStore>(relaxed = true)
+            every {
+                memoryStore.getUserRelationship(guildId = guildId.toString(), userId = authorId.toString())
+            } returns UserRelationship(guildId = guildId.toString(), userId = authorId.toString(), affinityScore = -70)
+            every { fixture.chatterGenerator.memoryStore } returns memoryStore
+
+            val executor = createExecutor()
+            val message =
+                fixture.createMockMessage(
+                    id = 26L,
+                    channelId = 100L,
+                    authorId = 201L,
+                    content = "<@9999> 喂",
+                    mentionedUserIds = setOf(Snowflake(9999L)),
+                )
+            attachGuildId(message, guildId)
+            coEvery { fixture.chatterGenerator.generateReply(any<ChatterInput>()) } returns "[COLD_REACT]"
+            coEvery { fixture.chatterGenerator.selectReactionEmoji(any()) } returns "👍"
+
+            val result =
+                executor.executeDeferredTurn(
+                    DeferredTurnRequest(
+                        targetMessage = message,
+                        selection = CatchUpTriageSelection(messageId = "26", action = CatchUpAction.REPLY),
+                        directInteraction = DirectInteractionType.MENTION,
+                        eligibleMessages = listOf(message),
+                        selfId = Snowflake(9999L),
+                        currentBlock = sampleScheduleBlock(),
+                        markDispatching = { true },
+                        isUnavailableBeforeReplyDispatch = { true },
+                        isUnavailableBeforeReactDispatch = { false },
+                    ),
+                )
+
+            assertFalse(result, "Unavailable schedule before COLD_REACT dispatch should skip")
+            assertEquals(AiTraceOutcome.SKIPPED, traceRecorder.records.last().outcome, "Should skip trace")
+            assertTrue(fixture.channelPort.addedReactions.isEmpty(), "Should not add cold reaction")
+        }
 }
