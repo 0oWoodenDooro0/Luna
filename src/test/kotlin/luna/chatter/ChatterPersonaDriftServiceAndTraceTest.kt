@@ -331,4 +331,105 @@ class ChatterPersonaDriftServiceAndTraceTest {
         plugin.shutdown()
         recorder.flushAndClose()
     }
+
+    @Test
+    fun `ChatterService defaults personaStateProvider to disabled circadian drift for deterministic threshold evaluation`(
+        @TempDir tempDir: Path,
+    ) = runTest {
+        val mockEngine =
+            MockEngine { request ->
+                if (request.url.encodedPath.endsWith("/decisions")) {
+                    respond(
+                        content = """{"answers":{"should_participate":{"type":"noul","noul":0.71,"confidence":0.71}}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                } else {
+                    respond(
+                        content = """{"id":"int-default-drift","status":"completed","finish_reason":"STOP","output_text":"確定性測試回覆"}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+
+        val httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine)
+        val recorder = JsonlAiTraceRecorder(traceDir = tempDir, clock = ChatterAiTraceTestSupport.fixedClock)
+        val config = ChatterConfig(apiKey = "secret-key", decision = ChatterConfig.Decision(threshold = 0.70))
+        val service =
+            ChatterService(
+                decisionClient = GeminiDecisionClient(config = config, httpClient = httpClient, traceRecorder = recorder),
+                chatterGenerator =
+                    ChatterGenerator(
+                        config = config.copy(searchGroundingEnabled = false),
+                        httpClient = httpClient,
+                        traceRecorder = recorder,
+                    ),
+                channelPort = FakeChatterChannelPort(),
+                traceRecorder = recorder,
+                randomProvider = { _, _ -> 0L },
+                config = config,
+            )
+
+        val defaultProvider = service.personaStateProvider
+        assertTrue(defaultProvider is CircadianPersonaDrift, "Default personaStateProvider should be CircadianPersonaDrift")
+        assertFalse(defaultProvider.enabled, "Default ChatterService personaStateProvider should have circadian drift disabled")
+
+        val state = defaultProvider.currentState(0.70)
+        assertFalse(state.driftEnabled, "Default persona state should report driftEnabled=false")
+        assertNull(state.circadianPeriod)
+        assertNull(state.mood)
+        assertEquals(0.70, state.effectiveThreshold)
+
+        val message =
+            ChatterAiTraceTestSupport.createMockMessage(
+                id = 931L,
+                channelId = 932L,
+                content = "大家午餐吃什麼",
+            )
+        assertTrue(service.processMessage(message), "Ambient message above base threshold should not be gated by default drift")
+        recorder.flushAndClose()
+
+        val trace = ChatterAiTraceTestSupport.readTraceLines(tempDir).single()
+        assertEquals(AiTraceOutcome.SUCCESS, trace.outcome)
+        assertEquals(0.70, trace.effectiveThreshold)
+        assertNull(trace.circadianPeriod)
+        assertNull(trace.personaMood)
+    }
+
+    @Test
+    fun `ChatterPlugin wires enabled CircadianPersonaDrift by default when CHATTER_DRIFT_ENABLED is omitted`(
+        @TempDir tempDir: Path,
+    ) = runTest {
+        val mockKord = mockk<Kord>(relaxed = true)
+        every { mockKord.coroutineContext } returns EmptyCoroutineContext
+        every { mockKord.events } returns MutableSharedFlow<Event>()
+
+        val recorder = JsonlAiTraceRecorder(traceDir = tempDir, clock = ChatterAiTraceTestSupport.fixedClock)
+        val context =
+            DefaultPluginContext(
+                kord = mockKord,
+                routing = mockk(relaxed = true),
+                database = mockk(relaxed = true),
+                env =
+                    luna.config.EnvReader.of(
+                        mapOf("GEMINI_API_KEY" to "plugin-gemini-key"),
+                    ),
+                aiTraceRecorder = recorder,
+            )
+
+        val plugin = ChatterPlugin()
+        try {
+            plugin.initialize(context)
+
+            val provider = assertNotNull(plugin.personaStateProvider)
+            assertTrue(provider is CircadianPersonaDrift, "ChatterPlugin should wire CircadianPersonaDrift")
+            assertTrue(provider.enabled, "ChatterPlugin should keep circadian drift enabled by default")
+            assertEquals(provider, plugin.service?.personaStateProvider)
+            assertTrue(provider.currentState(0.70).driftEnabled, "Production plugin persona state should have driftEnabled=true")
+        } finally {
+            plugin.shutdown()
+            recorder.flushAndClose()
+        }
+    }
 }
