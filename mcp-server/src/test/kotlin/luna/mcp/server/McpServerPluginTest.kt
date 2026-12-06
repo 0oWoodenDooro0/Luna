@@ -41,7 +41,6 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class McpServerPluginTest {
@@ -315,28 +314,57 @@ class McpServerPluginTest {
         }
 
     @Test
-    fun `resolveMcpAuthContext logs warning and leaves ownerId null when client record is missing`() {
-        val dbName = "test_missing_client_${UUID.randomUUID()}"
-        val db = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-        val clientRepo = McpClientRepository(db)
+    fun `mcpServerModule leaves ownerId null and hides restricted tools when client record is missing`() =
+        testApplication {
+            val dbName = "test_missing_client_${UUID.randomUUID()}"
+            val db = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
+            val webhookRepo = McpWebhookRepository(db)
+            val clientRepo = McpClientRepository(db)
+            val broadcaster = DiscordWebhookBroadcaster(webhookRepo, makeHttpClient())
+            val sessionManager = McpSessionManager()
+            sessionManager.registerSession("sess-missing", Channel(capacity = 8), "missing-client")
 
-        val logger = LoggerFactory.getLogger("luna.mcp.server.McpServerRoutes") as Logger
-        val listAppender = ListAppender<ILoggingEvent>()
-        listAppender.start()
-        logger.addAppender(listAppender)
+            application {
+                mcpServerModule(
+                    broadcaster = broadcaster,
+                    sessionManager = sessionManager,
+                    clientRepository = clientRepo,
+                    plugins = listOf(makeTestPlugin()),
+                )
+            }
 
-        try {
-            val auth = resolveMcpAuthContext("missing-client", clientRepo, logger)
-            assertEquals("missing-client", auth.clientId)
-            assertNull(auth.ownerId)
-            assertTrue(
-                listAppender.list.any {
-                    it.level == Level.WARN && it.formattedMessage.contains("MCP client record not found")
-                },
-                "Expected WARN log when client record is missing",
-            )
-        } finally {
-            logger.detachAppender(listAppender)
+            val publicResponse =
+                client.post("/mcp/messages?sessionId=sess-missing") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"public_tool","arguments":{}}}""")
+                }
+            assertEquals(HttpStatusCode.OK, publicResponse.status)
+            val publicText =
+                Json
+                    .parseToJsonElement(publicResponse.bodyAsText())
+                    .jsonObject["result"]
+                    ?.jsonObject
+                    ?.get("content")
+                    ?.jsonArray
+                    ?.first()
+                    ?.jsonObject
+                    ?.get("text")
+                    ?.jsonPrimitive
+                    ?.content
+            assertEquals("public:missing-client:null", publicText)
+
+            val restrictedResponse =
+                client.post("/mcp/messages?sessionId=sess-missing") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"restricted_tool","arguments":{}}}""")
+                }
+            assertEquals(HttpStatusCode.OK, restrictedResponse.status)
+            val restrictedError =
+                Json
+                    .parseToJsonElement(restrictedResponse.bodyAsText())
+                    .jsonObject["error"]
+                    ?.jsonObject
+            assertNotNull(restrictedError)
+            assertEquals(-32601, restrictedError["code"]?.jsonPrimitive?.content?.toInt())
         }
-    }
 }

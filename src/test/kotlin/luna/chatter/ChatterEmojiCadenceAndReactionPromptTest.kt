@@ -9,20 +9,16 @@ import dev.kord.common.entity.optional.OptionalSnowflake
 import dev.kord.core.Kord
 import dev.kord.core.entity.GuildEmoji
 import dev.kord.core.entity.ReactionEmoji
-import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.routing.Routing
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -55,19 +51,9 @@ class ChatterEmojiCadenceAndReactionPromptTest {
     @TempDir
     lateinit var tempDir: Path
 
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            isLenient = true
-            encodeDefaults = false
-        }
+    private val json = ChatterAiTraceTestSupport.clientJson
 
-    private fun createClient(engine: MockEngine): HttpClient =
-        HttpClient(engine) {
-            install(ContentNegotiation) {
-                json(json)
-            }
-        }
+    private fun createClient(engine: MockEngine) = ChatterAiTraceTestSupport.createHttpClient(engine)
 
     private fun fixedPersonaProvider(): PersonaStateProvider =
         object : PersonaStateProvider {
@@ -141,6 +127,12 @@ class ChatterEmojiCadenceAndReactionPromptTest {
         assertFalse(reactionWithoutHistory.contains("👀"), "Reaction prompt must not anchor on eyes emoji")
         assertFalse(reactionWithoutHistory.contains("👍、😂、👀、❤️、🔥"), "Reaction prompt must not embed hardcoded example list")
         assertFalse(reactionWithoutHistory.contains("近期在這個頻道已使用過的 Reaction"), "Empty recentReactions must omit history section")
+        for (example in listOf("「欸靠」", "「煩欸」", "「好啦」")) {
+            assertFalse(
+                reactionWithoutHistory.contains(example),
+                "Reaction system instruction must not contain verbatim colloquial example $example",
+            )
+        }
 
         val reactionWithHistory =
             ChatterPromptBuilder.buildReactionInteractionRequest(

@@ -1,11 +1,9 @@
 package luna.factory.service
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import luna.factory.domain.FactoryConstants
 import luna.factory.domain.RoverStatus
 import luna.factory.domain.ShopSku
@@ -123,9 +121,10 @@ class FactoryGameServiceTest {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `dispatchRescue, manualRescan, and startLoop work cleanly`() =
-        runBlocking {
+        runTest {
             val repo = openRepo("svc_loop_test")
             FactoryGameService(repo, Clock.fixed(baseTime, ZoneOffset.UTC)).use { service ->
                 service.startHomestead("g1", "u1")
@@ -136,10 +135,10 @@ class FactoryGameServiceTest {
                 val rescanFail = service.manualRescan("g1", "u1")
                 assertFalse(rescanFail.ok, "Manual rescan while veins remain should fail")
 
-                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-                val job = service.startLoop(scope, tickIntervalMs = 20L)
-                delay(75L)
-                scope.cancel()
+                val job = service.startLoop(backgroundScope, tickIntervalMs = 20L)
+                advanceTimeBy(60L)
+                runCurrent()
+                job.cancel()
                 job.join()
 
                 val afterLoop = service.getHomestead("g1", "u1")!!

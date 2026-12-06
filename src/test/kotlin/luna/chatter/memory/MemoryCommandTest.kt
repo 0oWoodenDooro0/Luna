@@ -485,54 +485,6 @@ class MemoryCommandTest {
         }
 
     @Test
-    fun `clear with confirm true ephemerally hard-deletes all invoking user memories in current guild and returns count`() =
-        runTest {
-            val store = createStore()
-            store.insertMemory("100", MemoryScope.USER, "200", "User1 fact one")
-            store.insertMemory("100", MemoryScope.USER, "200", "User1 fact two")
-            store.insertMemory("100", MemoryScope.USER, "200", "User1 fact three")
-            val otherUser = store.insertMemory("100", MemoryScope.USER, "201", "Other user fact")
-            val guildMem = store.insertMemory("100", MemoryScope.GUILD, null, "Guild shared fact")
-            val otherGuild = store.insertMemory("101", MemoryScope.USER, "200", "Other guild fact")
-
-            val command = MemoryCommand(store)
-            val (interaction, getContent) =
-                setupInteraction(
-                    subcommandName = "clear",
-                    booleans = mapOf("confirm" to true),
-                )
-
-            command.handle(interaction)
-
-            coVerify(exactly = 1) { interaction.deferEphemeralResponse() }
-            val content = getContent()
-            assertNotNull(content)
-            assertTrue(content.contains("3"), "Expected deleted count 3 in confirmation, got: $content")
-            assertTrue(store.listUserMemories("100", "200").isEmpty(), "All invoking user memories in guild 100 must be deleted")
-            assertTrue(
-                store
-                    .search(
-                        guildId = "100",
-                        queryText = "User1 fact",
-                        scope = SearchScope.USER,
-                        targetUserId = "200",
-                        recencyExcludeMinutes = 0,
-                    ).isEmpty(),
-                "Cleared memories must be purged from FTS5",
-            )
-            assertEquals(listOf(otherUser.id), store.listUserMemories("100", "201").map { it.id })
-            assertEquals(listOf(otherGuild.id), store.listUserMemories("101", "200").map { it.id })
-            val guildHits =
-                store.search(
-                    guildId = "100",
-                    queryText = "Guild shared",
-                    scope = SearchScope.GUILD,
-                    recencyExcludeMinutes = 0,
-                )
-            assertEquals(listOf(guildMem.id), guildHits.map { it.memory.id })
-        }
-
-    @Test
     fun `clear with confirm false or missing aborts without deleting and explains confirm true is required`() =
         runTest {
             val store = createStore()
@@ -562,12 +514,15 @@ class MemoryCommandTest {
     fun `clear with confirm true deletes both Atomic Fact and Social Understanding owned by user and reports total count`() =
         runTest {
             val store = createStore()
-            store.insertMemory("100", MemoryScope.USER, "200", "Fact one")
-            store.insertMemory("100", MemoryScope.USER, "200", "Fact two")
+            store.insertMemory("100", MemoryScope.USER, "200", "User1 fact one")
+            store.insertMemory("100", MemoryScope.USER, "200", "User1 fact two")
             store.insertUnderstanding("100", MemoryScope.USER, "200", "風格", "Understanding one")
             store.insertUnderstanding("100", MemoryScope.USER, "200", "興趣", "Understanding two")
             store.insertUnderstanding("100", MemoryScope.USER, "200", "話題", "Understanding three")
 
+            val otherUserFact = store.insertMemory("100", MemoryScope.USER, "201", "Other user fact")
+            val guildFact = store.insertMemory("100", MemoryScope.GUILD, null, "Guild shared fact")
+            val otherGuildFact = store.insertMemory("101", MemoryScope.USER, "200", "Other guild fact")
             val otherUserUnderstanding = store.insertUnderstanding("100", MemoryScope.USER, "201", "其他人", "Keep other user")
             val guildUnderstanding = store.insertUnderstanding("100", MemoryScope.GUILD, null, "伺服器", "Keep guild")
             val otherGuildUnderstanding = store.insertUnderstanding("101", MemoryScope.USER, "200", "他服", "Keep other guild")
@@ -586,7 +541,28 @@ class MemoryCommandTest {
             assertNotNull(content)
             assertTrue(content.contains("5"), "Expected total cleared count 5 (2 facts + 3 understandings), got: $content")
             assertTrue(store.listUserMemories("100", "200").isEmpty(), "All invoking user facts must be deleted")
+            assertTrue(
+                store
+                    .search(
+                        guildId = "100",
+                        queryText = "User1 fact",
+                        scope = SearchScope.USER,
+                        targetUserId = "200",
+                        recencyExcludeMinutes = 0,
+                    ).isEmpty(),
+                "Cleared memories must be purged from FTS5",
+            )
             assertTrue(store.listUserUnderstandings("100", "200").isEmpty(), "All invoking user understandings must be deleted")
+            assertEquals(listOf(otherUserFact.id), store.listUserMemories("100", "201").map { it.id })
+            assertEquals(listOf(otherGuildFact.id), store.listUserMemories("101", "200").map { it.id })
+            val guildHits =
+                store.search(
+                    guildId = "100",
+                    queryText = "Guild shared",
+                    scope = SearchScope.GUILD,
+                    recencyExcludeMinutes = 0,
+                )
+            assertEquals(listOf(guildFact.id), guildHits.map { it.memory.id })
             assertEquals(listOf(otherUserUnderstanding.id), store.listUserUnderstandings("100", "201").map { it.id })
             assertEquals(listOf(guildUnderstanding.id), store.listGuildUnderstandings("100").map { it.id })
             assertEquals(listOf(otherGuildUnderstanding.id), store.listUserUnderstandings("101", "200").map { it.id })

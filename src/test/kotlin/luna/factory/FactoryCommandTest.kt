@@ -164,6 +164,18 @@ class FactoryCommandTest {
                     ?.value
                     .orEmpty()
             assertTrue(defaultComponents.isEmpty(), "Single-page Lua basics doc should not render pagination buttons")
+
+            val (unknownDocsDm, unknownDocsCaptured) =
+                mockSubCommandInteraction("docs", guildId = null, strings = mapOf("package" to "warp-drive"))
+            command.handle(unknownDocsDm)
+            val unknownDocsMsg =
+                unknownDocsCaptured.modify
+                    ?.request
+                    ?.content
+                    ?.value
+                    .orEmpty()
+            assertTrue(unknownDocsMsg.contains("找不到套件"), "Unknown package query should return a clear error")
+            assertTrue(unknownDocsMsg.contains("`rover`"), "Unknown package error should list valid package IDs")
         }
 
     @Test

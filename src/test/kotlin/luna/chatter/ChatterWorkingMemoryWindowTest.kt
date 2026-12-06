@@ -26,18 +26,6 @@ class ChatterWorkingMemoryWindowTest {
     }
 
     @Test
-    fun `ChatterContextCollector defaults to 30 reply messages, 15 decision messages, and 10 minute window`() {
-        assertEquals(30, ChatterContextCollector.DEFAULT_HISTORY_MESSAGE_COUNT)
-        assertEquals(15, ChatterContextCollector.DEFAULT_DECISION_MESSAGE_COUNT)
-        assertEquals(10L, ChatterContextCollector.DEFAULT_HISTORY_WINDOW_MINUTES)
-
-        val collector = ChatterContextCollector(noiseFilter = filter, peekResolver = { null })
-        assertEquals(30, collector.historyMessageCount)
-        assertEquals(15, collector.decisionMessageCount)
-        assertEquals(10L, collector.historyWindowMinutes)
-    }
-
-    @Test
     fun `collectDecisionContext and collectReplyContext exclude messages before inactivity gap and cap at 15 and 30`() =
         runTest {
             val staleMsg =

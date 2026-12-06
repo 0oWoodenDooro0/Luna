@@ -10,6 +10,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CircadianPersonaDriftTest {
@@ -121,6 +122,20 @@ class CircadianPersonaDriftTest {
             assertEquals(case.expectedFormattedTime, state.formattedTime, "Time mismatch for ${case.localIso}")
             assertEquals(PersonaMood.STEADY, state.mood)
             assertEquals(0.7 + case.expectedPeriodOffset, state.effectiveThreshold, 1e-9, "Effective threshold mismatch for ${case.localIso}")
+        }
+
+        // Exact PersonaMood threshold offsets
+        assertEquals(-0.08, PersonaMood.ENERGETIC.thresholdOffset)
+        assertEquals(-0.04, PersonaMood.CHATTY.thresholdOffset)
+        assertEquals(0.0, PersonaMood.STEADY.thresholdOffset)
+        assertEquals(0.04, PersonaMood.MELLOW.thresholdOffset)
+        assertEquals(0.08, PersonaMood.TIRED.thresholdOffset)
+        assertEquals(0.12, PersonaMood.LOW_BATTERY.thresholdOffset)
+
+        // Structural invariant: no verbatim 「...」 quote examples in circadian/mood promptCues
+        val allCues = CircadianPeriod.entries.map { it.promptCue } + PersonaMood.entries.map { it.promptCue }
+        for (cue in allCues) {
+            assertFalse(cue.contains("「") || cue.contains("」"), "Circadian/mood promptCue must not contain verbatim quote examples: $cue")
         }
     }
 

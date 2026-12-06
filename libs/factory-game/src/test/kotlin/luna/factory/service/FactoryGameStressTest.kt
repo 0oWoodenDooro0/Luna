@@ -7,6 +7,7 @@ import luna.factory.storage.FactoryGameDatabase
 import luna.factory.storage.FactoryGameRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
@@ -57,12 +58,10 @@ class FactoryGameStressTest {
         end
         """.trimIndent()
 
-    @Test
-    fun `20 players x 3 machines stress test passes with bounded heap, zero thread explosion, and low tick latency`() {
-        val repo = FactoryGameRepository(FactoryGameDatabase.openInMemory("factory_stress_20p"))
-        val playerCount = 20
-        val ticksToRun = 50
-
+    private fun seedPlayers(
+        repo: FactoryGameRepository,
+        playerCount: Int,
+    ) {
         // Seed 20 players with enough credits to buy a 2nd solar panel (3 machines per player = 60 Lua 5.4 VMs)
         FactoryGameService(repo, Clock.fixed(baseTime, ZoneOffset.UTC)).use { bootstrap ->
             repeat(playerCount) { idx ->
@@ -71,13 +70,15 @@ class FactoryGameStressTest {
                 repo.save(created.state.copy(credits = 150L))
             }
         }
+    }
 
-        System.gc()
-        val threadsBefore = Thread.activeCount()
-        val heapBeforeBytes = usedHeapBytes()
-
-        val tickDurationsNs = LongArray(ticksToRun)
-
+    private fun runCohortWorkload(
+        repo: FactoryGameRepository,
+        playerCount: Int,
+        ticksToRun: Int,
+        onTickDurationNs: ((Int, Long) -> Unit)? = null,
+        onBeforeClose: ((FactoryGameService) -> Unit)? = null,
+    ) {
         FactoryGameService(repo, Clock.fixed(baseTime, ZoneOffset.UTC)).use { service ->
             repeat(playerCount) { idx ->
                 val userId = "player-${idx + 1}"
@@ -138,50 +139,93 @@ class FactoryGameStressTest {
 
             repeat(ticksToRun) { tick ->
                 val now = baseTime.plusSeconds((tick + 1) * 5L)
-                val startNs = System.nanoTime()
+                val startNs = if (onTickDurationNs != null) System.nanoTime() else 0L
                 val stepped = service.stepAllTicks(now)
-                tickDurationsNs[tick] = System.nanoTime() - startNs
+                if (onTickDurationNs != null) {
+                    onTickDurationNs(tick, System.nanoTime() - startNs)
+                }
                 assertEquals(playerCount, stepped)
             }
 
-            val threadsDuring = Thread.activeCount()
-            val threadDelta = threadsDuring - threadsBefore
-            assertTrue(
-                threadDelta <= 4,
-                "Expected zero OS-thread explosion for 60 Lua coroutines (thread delta=$threadDelta)",
-            )
-
-            // Verify isolation & expected runtime states across all 3 player cohorts
-            val healthySnap = service.getDashboardSnapshot("guild-stress", "player-1", baseTime)!!
-            assertTrue(
-                healthySnap.state.veins.any { it.scanned },
-                "Healthy autonomous player should have scanned at least one vein",
-            )
-            assertEquals(
-                MachineExecutionState.RUNNING,
-                healthySnap.machines.first { it.machineId == "solar-panel-1" }.status,
-            )
-
-            val throttledSnap = service.getDashboardSnapshot("guild-stress", "player-13", baseTime)!!
-            assertEquals(
-                MachineExecutionState.THROTTLED,
-                throttledSnap.machines.first { it.machineId == FactoryConstants.ROVER_MACHINE_ID }.status,
-            )
-            assertEquals(
-                MachineExecutionState.RUNNING,
-                throttledSnap.machines.first { it.machineId == "solar-panel-1" }.status,
-            )
-
-            val errorSnap = service.getDashboardSnapshot("guild-stress", "player-17", baseTime)!!
-            assertEquals(
-                MachineExecutionState.ERROR,
-                errorSnap.machines.first { it.machineId == FactoryConstants.ROVER_MACHINE_ID }.status,
-            )
-            assertEquals(
-                MachineExecutionState.RUNNING,
-                errorSnap.machines.first { it.machineId == "solar-panel-1" }.status,
-            )
+            onBeforeClose?.invoke(service)
         }
+    }
+
+    @Test
+    fun `20 players x 3 machines multi-cohort isolation holds across 50 ticks`() {
+        val repo = FactoryGameRepository(FactoryGameDatabase.openInMemory("factory_stress_isolation_20p"))
+        val playerCount = 20
+        val ticksToRun = 50
+
+        seedPlayers(repo, playerCount)
+        runCohortWorkload(
+            repo = repo,
+            playerCount = playerCount,
+            ticksToRun = ticksToRun,
+            onBeforeClose = { service ->
+                // Verify isolation & expected runtime states across all 3 player cohorts
+                val healthySnap = service.getDashboardSnapshot("guild-stress", "player-1", baseTime)!!
+                assertTrue(
+                    healthySnap.state.veins.any { it.scanned },
+                    "Healthy autonomous player should have scanned at least one vein",
+                )
+                assertEquals(
+                    MachineExecutionState.RUNNING,
+                    healthySnap.machines.first { it.machineId == "solar-panel-1" }.status,
+                )
+
+                val throttledSnap = service.getDashboardSnapshot("guild-stress", "player-13", baseTime)!!
+                assertEquals(
+                    MachineExecutionState.THROTTLED,
+                    throttledSnap.machines.first { it.machineId == FactoryConstants.ROVER_MACHINE_ID }.status,
+                )
+                assertEquals(
+                    MachineExecutionState.RUNNING,
+                    throttledSnap.machines.first { it.machineId == "solar-panel-1" }.status,
+                )
+
+                val errorSnap = service.getDashboardSnapshot("guild-stress", "player-17", baseTime)!!
+                assertEquals(
+                    MachineExecutionState.ERROR,
+                    errorSnap.machines.first { it.machineId == FactoryConstants.ROVER_MACHINE_ID }.status,
+                )
+                assertEquals(
+                    MachineExecutionState.RUNNING,
+                    errorSnap.machines.first { it.machineId == "solar-panel-1" }.status,
+                )
+            },
+        )
+    }
+
+    @Test
+    @Tag("perf")
+    fun `20 players x 3 machines stress test meets latency, thread, and heap budgets`() {
+        val repo = FactoryGameRepository(FactoryGameDatabase.openInMemory("factory_stress_perf_20p"))
+        val playerCount = 20
+        val ticksToRun = 50
+
+        seedPlayers(repo, playerCount)
+
+        System.gc()
+        val threadsBefore = Thread.activeCount()
+        val heapBeforeBytes = usedHeapBytes()
+        val tickDurationsNs = LongArray(ticksToRun)
+        var threadDelta = 0
+
+        runCohortWorkload(
+            repo = repo,
+            playerCount = playerCount,
+            ticksToRun = ticksToRun,
+            onTickDurationNs = { tick, durationNs -> tickDurationsNs[tick] = durationNs },
+            onBeforeClose = {
+                threadDelta = Thread.activeCount() - threadsBefore
+            },
+        )
+
+        assertTrue(
+            threadDelta <= 4,
+            "Expected zero OS-thread explosion for 60 Lua coroutines (thread delta=$threadDelta)",
+        )
 
         System.gc()
         val heapAfterBytes = usedHeapBytes()

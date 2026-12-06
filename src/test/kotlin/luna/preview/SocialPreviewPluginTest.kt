@@ -4,7 +4,6 @@ import dev.kord.common.entity.Snowflake
 import dev.kord.core.Kord
 import dev.kord.core.entity.interaction.ChatInputCommandInteraction
 import dev.kord.core.event.Event
-import dev.kord.core.event.message.MessageCreateEvent
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -78,33 +77,7 @@ class SocialPreviewPluginTest {
         }
 
     @Test
-    fun `initialize registers preview slash command on kord`() =
-        runTest {
-            val db = createTestDb()
-            val eventsFlow = MutableSharedFlow<Event>()
-            val mockKord = createMockKord(eventsFlow)
-
-            val mockCommand =
-                mockk<Command>(relaxed = true) {
-                    every { name } returns "preview"
-                }
-
-            val context =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    database = db,
-                )
-
-            val plugin = SocialPreviewPlugin(commandFactory = { mockCommand })
-            plugin.initialize(context)
-
-            assertEquals(mockCommand, plugin.previewCommand)
-            coVerify(exactly = 1) { mockCommand.register(mockKord) }
-        }
-
-    @Test
-    fun `initialize routes preview slash command through interactionRouter without duplicate kord interaction listener`() =
+    fun `initialize registers and routes preview slash command through interactionRouter without duplicate kord interaction listener`() =
         runTest {
             val db = createTestDb()
             val eventsFlow = MutableSharedFlow<Event>()
@@ -128,6 +101,9 @@ class SocialPreviewPluginTest {
 
             val plugin = SocialPreviewPlugin(commandFactory = { mockCommand })
             plugin.initialize(context)
+
+            assertEquals(mockCommand, plugin.previewCommand)
+            coVerify(exactly = 1) { mockCommand.register(mockKord) }
 
             val interaction =
                 mockk<ChatInputCommandInteraction>(relaxed = true) {
@@ -187,99 +163,41 @@ class SocialPreviewPluginTest {
         }
 
     @Test
-    fun `initialize attaches message create listener for social preview processing`() =
+    fun `initialize resolves youtubeApiKey from YOUTUBE_API_KEY and ignores missing blank or legacy alias values`() =
         runTest {
-            val db = createTestDb()
-            val eventsFlow = MutableSharedFlow<Event>()
-            val mockKord = createMockKord(eventsFlow)
-
-            val context =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    database = db,
-                )
-
-            val plugin = SocialPreviewPlugin()
-            plugin.initialize(context)
-
-            val event =
-                mockk<MessageCreateEvent>(relaxed = true) {
-                    every { message.author?.isBot } returns true
-                }
-
-            // Emitting message event should be safely consumed by the registered listener
-            eventsFlow.emit(event)
-        }
-
-    @Test
-    fun `initialize configures youtubeApiKey and peekClient from PluginContext`() =
-        runTest {
-            val db = createTestDb()
-            val eventsFlow = MutableSharedFlow<Event>()
-            val mockKord = createMockKord(eventsFlow)
-
-            val context =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    database = db,
-                    env = EnvReader.of("YOUTUBE_API_KEY" to "test-youtube-api-key"),
-                )
-
-            val plugin = SocialPreviewPlugin()
-            plugin.initialize(context)
-
-            assertEquals("test-youtube-api-key", plugin.youtubeApiKey)
-            assertNotNull(plugin.peekClient)
-        }
-
-    @Test
-    fun `initialize defaults youtubeApiKey to null when not configured`() =
-        runTest {
-            val db = createTestDb()
-            val eventsFlow = MutableSharedFlow<Event>()
-            val mockKord = createMockKord(eventsFlow)
-
-            val context =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    database = db,
-                )
-
-            val plugin = SocialPreviewPlugin()
-            plugin.initialize(context)
-
-            assertEquals(null, plugin.youtubeApiKey)
-            assertNotNull(plugin.peekClient)
-        }
-
-    @Test
-    fun `initialize ignores legacy youtube alias keys and blank YOUTUBE_API_KEY`() =
-        runTest {
-            val db = createTestDb()
-            val eventsFlow = MutableSharedFlow<Event>()
-            val mockKord = createMockKord(eventsFlow)
-
-            val context =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    database = db,
-                    env =
+            val cases =
+                listOf(
+                    Triple("valid key", EnvReader.of("YOUTUBE_API_KEY" to "test-youtube-api-key"), "test-youtube-api-key"),
+                    Triple("missing key", EnvReader.of(), null),
+                    Triple(
+                        "blank and legacy alias keys",
                         EnvReader.of(
                             "YOUTUBE_API_KEY" to "   ",
                             "youtube.apiKey" to "legacy-1",
                             "youtube.api_key" to "legacy-2",
                             "social_preview.youtubeApiKey" to "legacy-3",
                         ),
+                        null,
+                    ),
                 )
 
-            val plugin = SocialPreviewPlugin()
-            plugin.initialize(context)
+            for ((label, env, expectedApiKey) in cases) {
+                val db = createTestDb()
+                val eventsFlow = MutableSharedFlow<Event>()
+                val mockKord = createMockKord(eventsFlow)
+                val context =
+                    DefaultPluginContext(
+                        kord = mockKord,
+                        routing = mockk(relaxed = true),
+                        database = db,
+                        env = env,
+                    )
 
-            assertEquals(null, plugin.youtubeApiKey)
-            assertNotNull(plugin.peekClient)
+                val plugin = SocialPreviewPlugin()
+                plugin.initialize(context)
+
+                assertEquals(expectedApiKey, plugin.youtubeApiKey, "Unexpected youtubeApiKey for case: $label")
+                assertNotNull(plugin.peekClient, "peekClient should be initialized for case: $label")
+            }
         }
 }

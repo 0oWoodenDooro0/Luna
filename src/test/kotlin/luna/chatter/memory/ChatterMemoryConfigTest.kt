@@ -11,31 +11,6 @@ import kotlin.test.assertTrue
 
 class ChatterMemoryConfigTest {
     @Test
-    fun `ChatterMemoryConfig provides documented defaults`() {
-        val config = ChatterMemoryConfig()
-        assertEquals(10L, config.historyWindowMinutes)
-        assertEquals(30, config.historyMessageCount)
-        assertTrue(config.enabled, "Expected memory enabled by default")
-        assertEquals("gemini-3.5-flash-lite", config.cleanDistillModel)
-        assertEquals("gemini-embedding-001", config.cleanEmbeddingModel)
-        assertEquals(5L, config.quietMinutes)
-        assertEquals(5, config.minMessages)
-        assertEquals(50, config.maxBatchMessages)
-        assertEquals(30L, config.maxBatchAgeMinutes)
-        assertEquals(10L, config.recencyExcludeMinutes)
-        assertEquals(0.55, config.scoreCutoff)
-        assertEquals(5, config.maxToolCalls)
-        assertEquals(8, config.maxTurns)
-        assertEquals(3000L, config.toolTimeoutMs)
-        assertEquals(100, config.maxPerUser)
-        assertEquals(300, config.maxPerGuild)
-        assertEquals(15, config.maxUnderstandingsPerUser)
-        assertEquals(20, config.maxUnderstandingsPerGuild)
-        assertEquals(1500, config.understandingPreInjectMaxChars)
-        assertEquals("/app/lib/vec0.so", config.sqliteVecExtensionPath)
-    }
-
-    @Test
     fun `ChatterMemoryConfig parses valid overrides from EnvReader`() {
         val env =
             EnvReader.of(
@@ -85,7 +60,29 @@ class ChatterMemoryConfigTest {
     }
 
     @Test
-    fun `ChatterMemoryConfig treats blank values as defaults and ignores legacy or chat model keys`() {
+    fun `ChatterMemoryConfig treats empty and blank values as defaults and ignores legacy or chat model keys`() {
+        val defaults = ChatterMemoryConfig.from(EnvReader.of())
+        assertEquals(10L, defaults.historyWindowMinutes)
+        assertEquals(30, defaults.historyMessageCount)
+        assertTrue(defaults.enabled, "Expected memory enabled by default")
+        assertEquals("gemini-3.5-flash-lite", defaults.cleanDistillModel)
+        assertEquals("gemini-embedding-001", defaults.cleanEmbeddingModel)
+        assertEquals(5L, defaults.quietMinutes)
+        assertEquals(5, defaults.minMessages)
+        assertEquals(50, defaults.maxBatchMessages)
+        assertEquals(30L, defaults.maxBatchAgeMinutes)
+        assertEquals(10L, defaults.recencyExcludeMinutes)
+        assertEquals(0.55, defaults.scoreCutoff)
+        assertEquals(5, defaults.maxToolCalls)
+        assertEquals(8, defaults.maxTurns)
+        assertEquals(3000L, defaults.toolTimeoutMs)
+        assertEquals(100, defaults.maxPerUser)
+        assertEquals(300, defaults.maxPerGuild)
+        assertEquals(15, defaults.maxUnderstandingsPerUser)
+        assertEquals(20, defaults.maxUnderstandingsPerGuild)
+        assertEquals(1500, defaults.understandingPreInjectMaxChars)
+        assertEquals("/app/lib/vec0.so", defaults.sqliteVecExtensionPath)
+
         val config =
             ChatterMemoryConfig.from(
                 EnvReader.of(

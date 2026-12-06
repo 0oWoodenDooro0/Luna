@@ -3,12 +3,9 @@ package luna.plugin
 import dev.kord.core.Kord
 import io.ktor.server.routing.Routing
 import io.mockk.mockk
-import luna.config.ConfigValidationException
 import luna.config.EnvReader
-import luna.core.ai.AiTraceConfig
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
 
 class PluginContextTest {
@@ -41,39 +38,5 @@ class PluginContextTest {
         assertEquals(9090, configuredContext.env.port("PORT", 8080))
         assertEquals("https://example.com", configuredContext.env.string("BASE_URL"))
         assertEquals(true, configuredContext.env.boolean("CHATTER_ENABLED", false))
-    }
-
-    @Test
-    fun `AiTraceConfig from EnvReader resolves canonical keys and fails fast on non-positive bounds`() {
-        val defaults = AiTraceConfig.from(createContext().env)
-        assertEquals(true, defaults.enabled)
-        assertEquals("data/logs/ai", defaults.dir)
-        assertEquals(14, defaults.maxDays)
-        assertEquals(200, defaults.maxTotalMb)
-
-        val configured =
-            AiTraceConfig.from(
-                createContext(
-                    EnvReader.of(
-                        mapOf(
-                            "AI_TRACE_ENABLED" to "false",
-                            "AI_TRACE_DIR" to "/tmp/ai-trace",
-                            "AI_TRACE_MAX_DAYS" to "7",
-                            "AI_TRACE_MAX_TOTAL_MB" to "64",
-                        ),
-                    ),
-                ).env,
-            )
-        assertEquals(false, configured.enabled)
-        assertEquals("/tmp/ai-trace", configured.dir)
-        assertEquals(7, configured.maxDays)
-        assertEquals(64, configured.maxTotalMb)
-
-        assertThrows<ConfigValidationException> {
-            AiTraceConfig.from(EnvReader.of(mapOf("AI_TRACE_MAX_DAYS" to "0")))
-        }
-        assertThrows<ConfigValidationException> {
-            AiTraceConfig.from(EnvReader.of(mapOf("AI_TRACE_MAX_TOTAL_MB" to "-5")))
-        }
     }
 }

@@ -24,43 +24,30 @@ class LunaConfigTest {
         )
 
     @Test
-    fun `throws validation exception when discord token is missing`() {
-        val map = validBaseMap().apply { remove("DISCORD_TOKEN") }
-        val ex =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(map)
-            }
-        assertTrue(ex.message!!.contains("DISCORD_TOKEN"))
-    }
-
-    @Test
-    fun `throws validation exception when discord token is blank`() {
-        val map = validBaseMap().apply { put("DISCORD_TOKEN", "   ") }
-        val ex =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(map)
-            }
-        assertTrue(ex.message!!.contains("DISCORD_TOKEN"))
-    }
-
-    @Test
-    fun `throws validation exception when client id is missing`() {
-        val map = validBaseMap().apply { remove("DISCORD_CLIENT_ID") }
-        val ex =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(map)
-            }
-        assertTrue(ex.message!!.contains("DISCORD_CLIENT_ID"))
-    }
-
-    @Test
-    fun `throws validation exception when client id is blank`() {
-        val map = validBaseMap().apply { put("DISCORD_CLIENT_ID", "") }
-        val ex =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(map)
-            }
-        assertTrue(ex.message!!.contains("DISCORD_CLIENT_ID"))
+    fun `throws validation exception when required Discord keys are missing or blank`() {
+        val cases =
+            listOf(
+                "DISCORD_TOKEN" to null,
+                "DISCORD_TOKEN" to "   ",
+                "DISCORD_CLIENT_ID" to null,
+                "DISCORD_CLIENT_ID" to "",
+                "DISCORD_CLIENT_SECRET" to null,
+                "DISCORD_CLIENT_SECRET" to " ",
+            )
+        for ((key, value) in cases) {
+            val map =
+                validBaseMap().apply {
+                    if (value == null) remove(key) else put(key, value)
+                }
+            val ex =
+                assertThrows<ConfigValidationException> {
+                    LunaCoreConfig.fromMap(map)
+                }
+            assertTrue(
+                ex.message!!.contains(key),
+                "Validation error for $key (value=${value?.let { "'$it'" } ?: "missing"}) must name $key",
+            )
+        }
     }
 
     @Test
@@ -101,60 +88,18 @@ class LunaConfigTest {
     }
 
     @Test
-    fun `throws validation exception when client secret is missing`() {
-        val map = validBaseMap().apply { remove("DISCORD_CLIENT_SECRET") }
-        val ex =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(map)
-            }
-        assertTrue(ex.message!!.contains("DISCORD_CLIENT_SECRET"))
-    }
-
-    @Test
-    fun `throws validation exception when client secret is blank`() {
-        val map = validBaseMap().apply { put("DISCORD_CLIENT_SECRET", " ") }
-        val ex =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(map)
-            }
-        assertTrue(ex.message!!.contains("DISCORD_CLIENT_SECRET"))
-    }
-
-    @Test
-    fun `throws validation exception when port is not a valid integer`() {
-        val map = validBaseMap().apply { put("PORT", "not-a-number") }
-        val ex =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(map)
-            }
-        assertTrue(ex.message!!.contains("PORT"))
-    }
-
-    @Test
-    fun `throws validation exception when port is less than 1`() {
-        val mapNegative = validBaseMap().apply { put("PORT", -1) }
-        val exNegative =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(mapNegative)
-            }
-        assertTrue(exNegative.message!!.contains("PORT"))
-
-        val mapZero = validBaseMap().apply { put("PORT", 0) }
-        val exZero =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(mapZero)
-            }
-        assertTrue(exZero.message!!.contains("PORT"))
-    }
-
-    @Test
-    fun `throws validation exception when port is greater than 65535`() {
-        val map = validBaseMap().apply { put("PORT", 70000) }
-        val ex =
-            assertThrows<ConfigValidationException> {
-                LunaCoreConfig.fromMap(map)
-            }
-        assertTrue(ex.message!!.contains("PORT"))
+    fun `throws validation exception for invalid PORT values`() {
+        for (invalidPort in listOf<Any>("not-a-number", -1, 0, 70000)) {
+            val map = validBaseMap().apply { put("PORT", invalidPort) }
+            val ex =
+                assertThrows<ConfigValidationException> {
+                    LunaCoreConfig.fromMap(map)
+                }
+            assertTrue(
+                ex.message!!.contains("PORT"),
+                "Validation error for invalid PORT=$invalidPort must name PORT",
+            )
+        }
     }
 
     @Test

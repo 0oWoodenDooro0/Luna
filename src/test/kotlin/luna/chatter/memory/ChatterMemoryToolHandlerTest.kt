@@ -6,12 +6,16 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -59,19 +63,27 @@ class ChatterMemoryToolHandlerTest {
         delayMs: Long = 0L,
         statusCode: HttpStatusCode = HttpStatusCode.OK,
         responseBody: String = mockEmbeddingResponseJson(),
+        dispatcher: CoroutineDispatcher? = null,
     ): GeminiEmbeddingClient {
         val engine =
-            MockEngine { _ ->
-                callCounter.incrementAndGet()
-                if (delayMs > 0L) {
-                    delay(delayMs)
-                }
-                respond(
-                    content = responseBody,
-                    status = statusCode,
-                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                )
-            }
+            MockEngine(
+                MockEngineConfig().apply {
+                    if (dispatcher != null) {
+                        this.dispatcher = dispatcher
+                    }
+                    addHandler { _ ->
+                        callCounter.incrementAndGet()
+                        if (delayMs > 0L) {
+                            delay(delayMs)
+                        }
+                        respond(
+                            content = responseBody,
+                            status = statusCode,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                },
+            )
         return GeminiEmbeddingClient(
             httpClient = HttpClient(engine),
             apiKey = "test-api-key",
@@ -274,47 +286,66 @@ class ChatterMemoryToolHandlerTest {
 
     @Test
     fun `slow or failing Embedding API triggers fail-open unavailable response`() =
-        runBlocking {
-            val store = createStore()
-            val slowEmbeddingClient = createMockEmbeddingClient(delayMs = 500L)
-            val timeoutHandler =
-                ChatterMemoryToolHandler(
-                    embeddingClient = slowEmbeddingClient,
-                    memoryStore = store,
-                    config = ChatterMemoryConfig(toolTimeoutMs = 50L),
-                )
+        runTest {
+            val logger = LoggerFactory.getLogger(ChatterMemoryToolHandler::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(appender)
+            try {
+                val testDispatcher = StandardTestDispatcher(testScheduler)
+                val store = createStore()
+                val slowEmbeddingClient = createMockEmbeddingClient(delayMs = 500L, dispatcher = testDispatcher)
+                val timeoutHandler =
+                    ChatterMemoryToolHandler(
+                        embeddingClient = slowEmbeddingClient,
+                        memoryStore = store,
+                        config = ChatterMemoryConfig(toolTimeoutMs = 50L),
+                    )
 
-            val timeoutJson =
-                timeoutHandler.handleToolCall(
-                    arguments = buildJsonObject { put("query", "coffee") },
-                    guildId = "1001",
-                    channelId = "2001",
-                    defaultAuthorId = "999001",
-                )
-            val timeoutObj = json.parseToJsonElement(timeoutJson).jsonObject
-            assertEquals("unavailable", timeoutObj["status"]?.jsonPrimitive?.content)
+                val timeoutJson =
+                    timeoutHandler.handleToolCall(
+                        arguments = buildJsonObject { put("query", "coffee") },
+                        guildId = "1001",
+                        channelId = "2001",
+                        defaultAuthorId = "999001",
+                    )
+                val timeoutObj = json.parseToJsonElement(timeoutJson).jsonObject
+                assertEquals("unavailable", timeoutObj["status"]?.jsonPrimitive?.content)
 
-            val errorEmbeddingClient =
-                createMockEmbeddingClient(
-                    statusCode = HttpStatusCode.InternalServerError,
-                    responseBody = """{"error":"boom"}""",
-                )
-            val errorHandler =
-                ChatterMemoryToolHandler(
-                    embeddingClient = errorEmbeddingClient,
-                    memoryStore = store,
-                    config = ChatterMemoryConfig(toolTimeoutMs = 3000L),
-                )
+                val errorEmbeddingClient =
+                    createMockEmbeddingClient(
+                        statusCode = HttpStatusCode.InternalServerError,
+                        responseBody = """{"error":"boom"}""",
+                        dispatcher = testDispatcher,
+                    )
+                val errorHandler =
+                    ChatterMemoryToolHandler(
+                        embeddingClient = errorEmbeddingClient,
+                        memoryStore = store,
+                        config = ChatterMemoryConfig(toolTimeoutMs = 3000L),
+                    )
 
-            val errorJson =
-                errorHandler.handleToolCall(
-                    arguments = buildJsonObject { put("query", "coffee") },
-                    guildId = "1001",
-                    channelId = "2001",
-                    defaultAuthorId = "999001",
+                val errorJson =
+                    errorHandler.handleToolCall(
+                        arguments = buildJsonObject { put("query", "coffee") },
+                        guildId = "1001",
+                        channelId = "2001",
+                        defaultAuthorId = "999001",
+                    )
+                val errorObj = json.parseToJsonElement(errorJson).jsonObject
+                assertEquals("unavailable", errorObj["status"]?.jsonPrimitive?.content)
+
+                val warnMessages = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+                assertTrue(
+                    warnMessages.any { it.contains("timed out") },
+                    "Expected WARN log for tool timeout, got: $warnMessages",
                 )
-            val errorObj = json.parseToJsonElement(errorJson).jsonObject
-            assertEquals("unavailable", errorObj["status"]?.jsonPrimitive?.content)
+                assertTrue(
+                    warnMessages.any { it.contains("failed open") },
+                    "Expected WARN log for fail-open error, got: $warnMessages",
+                )
+            } finally {
+                logger.detachAppender(appender)
+            }
         }
 
     @Test
@@ -481,57 +512,5 @@ class ChatterMemoryToolHandlerTest {
             val temporary = memories.first { it["content"]?.jsonPrimitive?.content == "Alice has a coffee tasting event" }
             assertEquals("2026-11-23 (today)", temporary["updated_at"]?.jsonPrimitive?.content)
             assertEquals("2026-11-25 (in 2d)", temporary["expires_at"]?.jsonPrimitive?.content)
-        }
-
-    @Test
-    fun `logs observable WARN on fail-open timeout and API error`() =
-        runBlocking {
-            val logger = LoggerFactory.getLogger(ChatterMemoryToolHandler::class.java) as Logger
-            val appender = ListAppender<ILoggingEvent>().apply { start() }
-            logger.addAppender(appender)
-            try {
-                val store = createStore()
-                val timeoutHandler =
-                    ChatterMemoryToolHandler(
-                        embeddingClient = createMockEmbeddingClient(delayMs = 500L),
-                        memoryStore = store,
-                        config = ChatterMemoryConfig(toolTimeoutMs = 50L),
-                    )
-                timeoutHandler.handleToolCall(
-                    arguments = buildJsonObject { put("query", "coffee") },
-                    guildId = "1001",
-                    channelId = "2001",
-                    defaultAuthorId = "999001",
-                )
-
-                val errorHandler =
-                    ChatterMemoryToolHandler(
-                        embeddingClient =
-                            createMockEmbeddingClient(
-                                statusCode = HttpStatusCode.InternalServerError,
-                                responseBody = """{"error":"boom"}""",
-                            ),
-                        memoryStore = store,
-                        config = ChatterMemoryConfig(toolTimeoutMs = 3000L),
-                    )
-                errorHandler.handleToolCall(
-                    arguments = buildJsonObject { put("query", "coffee") },
-                    guildId = "1001",
-                    channelId = "2001",
-                    defaultAuthorId = "999001",
-                )
-
-                val warnMessages = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
-                assertTrue(
-                    warnMessages.any { it.contains("timed out") },
-                    "Expected WARN log for tool timeout, got: $warnMessages",
-                )
-                assertTrue(
-                    warnMessages.any { it.contains("failed open") },
-                    "Expected WARN log for fail-open error, got: $warnMessages",
-                )
-            } finally {
-                logger.detachAppender(appender)
-            }
         }
 }

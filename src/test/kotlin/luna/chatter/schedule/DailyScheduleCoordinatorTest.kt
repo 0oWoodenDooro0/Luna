@@ -12,10 +12,10 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -515,6 +515,7 @@ class DailyScheduleCoordinatorTest {
             coordinator.shutdown()
         }
 
+    @OptIn(InternalCoroutinesApi::class)
     @Test
     fun `shutdown awaits in-flight blocking store load and skips subsequent store queries`() =
         runBlocking {
@@ -547,16 +548,11 @@ class DailyScheduleCoordinatorTest {
                 val loopJob = checkNotNull(coordinator.start(bgScope))
                 assertTrue(enteredStore.await(2, TimeUnit.SECONDS), "Expected runLoop to enter store.getSchedule")
 
-                val releaser =
-                    launch(Dispatchers.IO) {
-                        Thread.sleep(50)
-                        releaseStore.countDown()
-                    }
+                loopJob.invokeOnCompletion(onCancelling = true) { releaseStore.countDown() }
 
                 coordinator.shutdown()
                 assertTrue(storeReturned.get(), "Expected shutdown() to wait until in-flight store call finishes")
                 assertTrue(loopJob.isCompleted, "Expected scheduler loopJob to be completed before shutdown() returns")
-                releaser.join()
 
                 verify(exactly = 0) { store.getPreviousDaySummary(any()) }
                 verify(exactly = 0) { store.listCommitmentsForDate(any()) }

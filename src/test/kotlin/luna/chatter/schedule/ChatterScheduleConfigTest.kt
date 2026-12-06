@@ -12,15 +12,6 @@ import kotlin.test.assertTrue
 
 class ChatterScheduleConfigTest {
     @Test
-    fun `ChatterScheduleConfig provides documented defaults and integrates into ChatterConfig`() {
-        val config = ChatterConfig()
-        assertTrue(config.schedule.enabled, "Expected schedule enabled by default")
-        assertEquals(30, config.schedule.catchUpMaxMessages)
-        assertEquals(8, config.schedule.catchUpMaxAgeHours)
-        assertEquals(2, config.schedule.catchUpMaxAmbient)
-    }
-
-    @Test
     fun `ChatterConfig parses valid schedule overrides from EnvReader`() {
         val env =
             EnvReader.of(

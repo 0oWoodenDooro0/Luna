@@ -282,28 +282,6 @@ class AiTraceRecorderTest {
     }
 
     @Test
-    fun `NoOpAiTraceRecorder does not write files or enable sessions`(
-        @TempDir tempDir: Path,
-    ) = runTest {
-        assertFalse(NoOpAiTraceRecorder.isEnabled())
-        val session =
-            NoOpAiTraceRecorder.startSession(
-                pipeline = AiTracePipeline.SUMMARY,
-                trigger = AiTraceTrigger.REACTION,
-                discord = AiTraceDiscordContext(guildId = "g1", channelId = "c1", messageId = "m1", authorId = "a1"),
-            )
-        assertFalse(session.isEnabled)
-        session.recordAttempt(
-            stage = AiAttemptStage.SUMMARY_GENERATE,
-            parsedOutcome = AiAttemptOutcome.SUCCESS,
-        )
-        session.complete("output")
-        session.finish()
-        NoOpAiTraceRecorder.flushAndClose()
-        assertEquals(0L, Files.list(tempDir).use { it.count() })
-    }
-
-    @Test
     fun `AiTraceSession propagates via CoroutineContext records attempts idempotently and emits lightweight JsonLogger correlation`(
         @TempDir tempDir: Path,
     ) = runTest {

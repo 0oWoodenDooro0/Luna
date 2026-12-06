@@ -117,13 +117,15 @@ class OwnerErrorNotifierTest {
         }
 
     @Test
-    fun `redacts configured secrets, headers, query keys, omits chat transcripts, and caps at 2000 chars`() =
+    fun `redacts configured secrets, inline KV secrets, headers, query keys, omits chat transcripts, and caps at 2000 chars`() =
         runTest {
             val delivered = CopyOnWriteArrayList<Pair<Snowflake, String>>()
             val secretConfig =
                 mapOf(
                     "DISCORD_TOKEN" to "super-secret-discord-token-xyz",
                     "GEMINI_API_KEY" to "AIzaSySecretGeminiKey987654",
+                    "SHORT_TOKEN" to "ab",
+                    "MIN_SECRET" to "xyz",
                 )
             val notifier =
                 OwnerErrorNotifier(
@@ -142,9 +144,11 @@ class OwnerErrorNotifierTest {
                     severity = ErrorAlertSeverity.ERROR,
                     loggerName = "luna.core.ai.GeminiInteractionClient",
                     message =
-                        "Call failed for https://api.example.com/v1?key=querySecret123 " +
+                        "ab short value stays; min=xyz; " +
+                            "Call failed for https://api.example.com/v1?key=querySecret123&api_key=qApi123&token=qTok456&secret=qSec789 " +
                             "x-goog-api-key: headerSecret456 Authorization: Bearer bearerSecret789 " +
-                            "token=super-secret-discord-token-xyz apiKey=AIzaSySecretGeminiKey987654",
+                            "token=super-secret-discord-token-xyz apiKey=AIzaSySecretGeminiKey987654 " +
+                            "password=inlinePass3 secret=inlineSec4 api_key=inlineKey5 token=inlineTok6",
                     throwableClass = "java.lang.RuntimeException",
                     stackTrace = hugeStackTrace,
                     component = "GeminiInteractionClient",
@@ -164,66 +168,22 @@ class OwnerErrorNotifierTest {
             val dm = delivered.single().second
             assertTrue(dm.length <= 2_000, "DM must be <= 2000 chars, got ${dm.length}")
             assertTrue(dm.contains("..."), "Truncated stack trace/message must include '...'")
+            assertTrue(dm.contains("ab short value stays"), "Short secret (< 3 chars) must not be masked: $dm")
+            assertTrue(!dm.contains("min=xyz"), "Configured secret of 3 chars must be masked: $dm")
             assertTrue(!dm.contains("super-secret-discord-token-xyz"), "Must redact DISCORD_TOKEN")
             assertTrue(!dm.contains("AIzaSySecretGeminiKey987654"), "Must redact GEMINI_API_KEY")
             assertTrue(!dm.contains("querySecret123"), "Must redact query key")
+            assertTrue(!dm.contains("qApi123"), "Must redact query api_key")
+            assertTrue(!dm.contains("qTok456"), "Must redact query token")
+            assertTrue(!dm.contains("qSec789"), "Must redact query secret")
             assertTrue(!dm.contains("headerSecret456"), "Must redact x-goog-api-key header")
             assertTrue(!dm.contains("bearerSecret789"), "Must redact Bearer token")
+            assertTrue(!dm.contains("inlinePass3"), "Must redact inline password KV")
+            assertTrue(!dm.contains("inlineSec4"), "Must redact inline secret KV")
+            assertTrue(!dm.contains("inlineKey5"), "Must redact inline api_key KV")
+            assertTrue(!dm.contains("inlineTok6"), "Must redact inline token KV")
             assertTrue(!dm.contains("USER_CHAT_SHOULD_NOT_APPEAR"), "Must never embed transcript context fields")
-            assertTrue(dm.contains("******"))
-        }
-
-    @Test
-    fun `redacts inline KV secrets, query keys, headers, Bearer tokens, and configured secrets of 3+ chars while preserving short secrets under 3 chars`() =
-        runTest {
-            val delivered = CopyOnWriteArrayList<Pair<Snowflake, String>>()
-            val env =
-                luna.config.EnvReader.of(
-                    mapOf(
-                        "SHORT_TOKEN" to "ab",
-                        "MIN_SECRET" to "xyz",
-                        "LONG_API_KEY" to "configured-secret-value-999",
-                    ),
-                )
-            val notifier =
-                OwnerErrorNotifier(
-                    config = ErrorNotifyConfig(recipientUserIds = listOf(Snowflake(123uL))),
-                    env = env,
-                    clock = fixedClock,
-                    dmSender = { userId, content -> delivered.add(userId to content) },
-                )
-            notifier.onReady()
-
-            val event =
-                OwnerErrorEvent(
-                    timestamp = fixedClock.instant(),
-                    severity = ErrorAlertSeverity.ERROR,
-                    loggerName = "luna.core.RedactionBoundaryTest",
-                    message =
-                        "ab short value stays; min=xyz; long=configured-secret-value-999; " +
-                            "url=https://example.com/hook?api_key=qApi123&token=qTok456&secret=qSec789; " +
-                            "x-goog-api-key: googHeaderSecret1; Authorization: Bearer bearerTok2; " +
-                            "password=inlinePass3 secret=inlineSec4 api_key=inlineKey5 token=inlineTok6",
-                )
-
-            notifier.submit(event)
-            notifier.flushAndClose()
-
-            assertEquals(1, delivered.size)
-            val dm = delivered.single().second
-            assertTrue(dm.contains("ab short value stays"), "Short secret (< 3 chars) must not be masked: $dm")
-            assertTrue(!dm.contains("xyz"), "Configured secret of 3 chars must be masked: $dm")
-            assertTrue(!dm.contains("configured-secret-value-999"), "Configured secret (>= 3 chars) must be masked: $dm")
-            assertTrue(!dm.contains("qApi123"), "Query api_key must be masked: $dm")
-            assertTrue(!dm.contains("qTok456"), "Query token must be masked: $dm")
-            assertTrue(!dm.contains("qSec789"), "Query secret must be masked: $dm")
-            assertTrue(!dm.contains("googHeaderSecret1"), "x-goog-api-key header must be masked: $dm")
-            assertTrue(!dm.contains("bearerTok2"), "Bearer token must be masked: $dm")
-            assertTrue(!dm.contains("inlinePass3"), "Inline password KV must be masked: $dm")
-            assertTrue(!dm.contains("inlineSec4"), "Inline secret KV must be masked: $dm")
-            assertTrue(!dm.contains("inlineKey5"), "Inline api_key KV must be masked: $dm")
-            assertTrue(!dm.contains("inlineTok6"), "Inline token KV must be masked: $dm")
-            assertTrue(dm.contains(SecretRedactor.MASK), "Masked payload must contain redaction mask: $dm")
+            assertTrue(dm.contains(SecretRedactor.MASK), "Masked payload must contain redaction mask")
         }
 
     @Test

@@ -2,6 +2,7 @@ package luna.chatter.emoji
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -78,6 +79,7 @@ internal class ChatterEmojiVisionResolver(
     maxConcurrency: Int = DEFAULT_MAX_CONCURRENCY,
     val roundTimeoutMs: Long = DEFAULT_ROUND_TIMEOUT_MS,
     private val failureCooldownMs: Long = DEFAULT_FAILURE_COOLDOWN_MS,
+    private val dispatcherProvider: () -> CoroutineDispatcher = { Dispatchers.Default },
 ) {
     private val logger = LoggerFactory.getLogger(ChatterEmojiVisionResolver::class.java)
     private val cleanVisionModel: String? =
@@ -138,7 +140,7 @@ internal class ChatterEmojiVisionResolver(
 
         if (timeoutMs != null && timeoutMs > 0L) {
             val completed =
-                withContext(Dispatchers.Default) {
+                withContext(dispatcherProvider()) {
                     withTimeoutOrNull(timeoutMs) {
                         coroutineScope {
                             pending.map { target -> async { resolveWithDedup(target) } }.awaitAll()

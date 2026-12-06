@@ -80,6 +80,7 @@ class AiTraceJsonlRecorderTest {
         // maxDays = 14 -> 2026-10-20 deleted on startup.
         // maxTotalBytes allows 2 trace-sized files (+ headroom) so midFile + recentFile survive startup,
         // then writing Day 1 and Day 2 prunes midFile and recentFile while keeping Day 1 + Day 2.
+        val day1WrittenLatch = CountDownLatch(1)
         val recorder =
             JsonlAiTraceRecorder(
                 traceDir = logDir,
@@ -87,6 +88,7 @@ class AiTraceJsonlRecorderTest {
                 maxTotalBytes = probeBytes * 2L + 200L,
                 clock = clock,
                 emitCorrelationLog = false,
+                afterWriteHook = { day1WrittenLatch.countDown() },
             )
 
         val session1 =
@@ -100,10 +102,10 @@ class AiTraceJsonlRecorderTest {
 
         // Wait for day 1 trace to be persisted before advancing clock to day 2
         val day1File = logDir.resolve("ai-2026-11-14.jsonl")
-        val deadline = System.currentTimeMillis() + 5000L
-        while (!Files.exists(day1File) && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10)
-        }
+        assertTrue(
+            day1WrittenLatch.await(5, TimeUnit.SECONDS),
+            "Day 1 trace write should complete before rollover",
+        )
         assertTrue(Files.exists(day1File), "Day 1 trace should be written before rollover")
 
         // Advance clock to next UTC day for daily rotation

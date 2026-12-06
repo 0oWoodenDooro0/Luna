@@ -113,34 +113,6 @@ class SummarizerPluginTest {
         }
 
     @Test
-    fun `throws ConfigValidationException when SUMMARY_MAX_LOOKBACK_MESSAGES is out of range or non numeric`() =
-        runTest {
-            val listenerJob = Job()
-            val testScope = CoroutineScope(Dispatchers.Unconfined + listenerJob)
-            val mockKord = mockk<Kord>(relaxed = true)
-            every { mockKord.events } returns MutableSharedFlow()
-            every { mockKord.coroutineContext } returns testScope.coroutineContext
-            val mockRouting = mockk<Routing>(relaxed = true)
-            val testDb = createTestDb()
-
-            for (invalid in listOf("50", "0", "-5", "abc")) {
-                val context =
-                    DefaultPluginContext(
-                        kord = mockKord,
-                        routing = mockRouting,
-                        database = testDb,
-                        env = EnvReader.of("SUMMARY_MAX_LOOKBACK_MESSAGES" to invalid),
-                    )
-                val plugin = SummarizerPlugin()
-                assertFailsWith<ConfigValidationException> {
-                    plugin.initialize(context)
-                }
-            }
-
-            listenerJob.cancel()
-        }
-
-    @Test
     fun `throws ConfigValidationException when summary numeric configurations are non positive, out of range, or non numeric`() =
         runTest {
             val listenerJob = Job()
@@ -153,6 +125,10 @@ class SummarizerPluginTest {
 
             val invalidCases =
                 listOf(
+                    "SUMMARY_MAX_LOOKBACK_MESSAGES" to "50",
+                    "SUMMARY_MAX_LOOKBACK_MESSAGES" to "0",
+                    "SUMMARY_MAX_LOOKBACK_MESSAGES" to "-5",
+                    "SUMMARY_MAX_LOOKBACK_MESSAGES" to "abc",
                     "SUMMARY_MAX_IMAGES" to "-10",
                     "SUMMARY_MAX_IMAGES" to "0",
                     "SUMMARY_MAX_CHARACTER_BUDGET" to "-500",

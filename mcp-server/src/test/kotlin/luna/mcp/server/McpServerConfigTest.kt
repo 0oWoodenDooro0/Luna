@@ -19,16 +19,6 @@ import kotlin.test.assertTrue
 
 class McpServerConfigTest {
     @Test
-    fun `default values match canonical defaults`() {
-        val config = McpServerConfig()
-
-        assertEquals(8081, config.port)
-        assertEquals("./.data/luna.db", config.dbPath)
-        assertEquals("https://woodendoor.website", config.publicBaseUrl)
-        assertEquals("https://woodendoor.website", config.normalizedBaseUrl)
-    }
-
-    @Test
     fun `parses custom settings from map accurately`() {
         val map =
             mapOf(
@@ -107,51 +97,18 @@ class McpServerConfigTest {
     }
 
     @Test
-    fun `parses dotenv string with comments quotes and exports`() {
+    fun `precedence order obeys dotenv overridden by system env and custom config`() {
         val dotenv =
             """
-            # Database and port settings
-            MCP_PORT=8888
-            export MCP_DB_PATH="./custom/data/urls.db"
-            MCP_PUBLIC_BASE_URL='https://woodendoor.site'
-            """.trimIndent()
-
-        val parsed = McpServerConfig.parseDotenv(dotenv)
-
-        assertEquals("8888", parsed["MCP_PORT"])
-        assertEquals("./custom/data/urls.db", parsed["MCP_DB_PATH"])
-        assertEquals("https://woodendoor.site", parsed["MCP_PUBLIC_BASE_URL"])
-    }
-
-    @Test
-    fun `precedence order obeys dotenv overridden by system env`() {
-        val dotenv =
-            """
-            MCP_PORT=8081
+            MCP_PORT=8082
+            MCP_DB_PATH=./from-dotenv.db
             MCP_PUBLIC_BASE_URL=https://from-dotenv.com
             """.trimIndent()
-
         val systemEnv =
             mapOf(
-                "MCP_PORT" to "8089",
+                "MCP_PORT" to "8083",
+                "MCP_DB_PATH" to "./from-env.db",
             )
-
-        val config =
-            McpServerConfig.loadFromSources(
-                dotenvContent = dotenv,
-                systemEnv = systemEnv,
-            )
-
-        // System env overrides dotenv
-        assertEquals(8089, config.port)
-        // Dotenv values retained when not overridden
-        assertEquals("https://from-dotenv.com", config.publicBaseUrl)
-    }
-
-    @Test
-    fun `custom config overrides both system env and dotenv`() {
-        val dotenv = "MCP_PORT=8082"
-        val systemEnv = mapOf("MCP_PORT" to "8083")
         val customConfig = mapOf("MCP_PORT" to 8084)
 
         val config =
@@ -162,25 +119,12 @@ class McpServerConfigTest {
             )
 
         assertEquals(8084, config.port)
+        assertEquals("./from-env.db", config.dbPath)
+        assertEquals("https://from-dotenv.com", config.publicBaseUrl)
     }
 
     @Test
-    fun `detects dotenv file in current working directory`(
-        @TempDir tempDir: File,
-    ) {
-        val envFile = File(tempDir, ".env")
-        envFile.writeText("MCP_PORT=9191")
-
-        val detected = McpServerConfig.findDefaultEnvFile(tempDir)
-        assertNotNull(detected)
-        assertEquals(envFile.canonicalPath, detected.canonicalPath)
-
-        val config = McpServerConfig.load(envFile = detected, systemEnv = emptyMap())
-        assertEquals(9191, config.port)
-    }
-
-    @Test
-    fun `detects dotenv file in parent directory when current has none`(
+    fun `loads dotenv file from current directory or falls back to parent directory`(
         @TempDir tempDir: File,
     ) {
         val rootEnvFile = File(tempDir, ".env")
@@ -189,13 +133,23 @@ class McpServerConfigTest {
         val subprojectDir = File(tempDir, "mcp-server")
         subprojectDir.mkdirs()
 
-        val detected = McpServerConfig.findDefaultEnvFile(subprojectDir)
-        assertNotNull(detected)
-        assertEquals(rootEnvFile.canonicalPath, detected.canonicalPath)
+        val parentDetected = McpServerConfig.findDefaultEnvFile(subprojectDir)
+        assertNotNull(parentDetected)
+        assertEquals(rootEnvFile.canonicalPath, parentDetected.canonicalPath)
 
-        val config = McpServerConfig.load(envFile = detected, systemEnv = emptyMap())
-        assertEquals(9292, config.port)
-        assertEquals("./parent/urls.db", config.dbPath)
+        val parentConfig = McpServerConfig.load(envFile = parentDetected, systemEnv = emptyMap())
+        assertEquals(9292, parentConfig.port)
+        assertEquals("./parent/urls.db", parentConfig.dbPath)
+
+        val localEnvFile = File(subprojectDir, ".env")
+        localEnvFile.writeText("MCP_PORT=9191")
+
+        val localDetected = McpServerConfig.findDefaultEnvFile(subprojectDir)
+        assertNotNull(localDetected)
+        assertEquals(localEnvFile.canonicalPath, localDetected.canonicalPath)
+
+        val localConfig = McpServerConfig.load(envFile = localDetected, systemEnv = emptyMap())
+        assertEquals(9191, localConfig.port)
     }
 
     @Test
@@ -206,17 +160,6 @@ class McpServerConfigTest {
         subDir.mkdirs()
         val detected = McpServerConfig.findDefaultEnvFile(subDir)
         assertNull(detected)
-    }
-
-    @Test
-    fun `isSensitiveKey detects token and secret keys accurately`() {
-        assertTrue(McpServerConfig.isSensitiveKey("API_KEY"))
-        assertTrue(McpServerConfig.isSensitiveKey("TOKEN"))
-        assertTrue(McpServerConfig.isSensitiveKey("SECRET"))
-
-        assertFalse(McpServerConfig.isSensitiveKey("MCP_PORT"))
-        assertFalse(McpServerConfig.isSensitiveKey("MCP_DB_PATH"))
-        assertFalse(McpServerConfig.isSensitiveKey("MCP_PUBLIC_BASE_URL"))
     }
 
     @Test

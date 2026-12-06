@@ -18,48 +18,32 @@ class LunaWebhookRegistryTest {
     }
 
     @Test
-    fun `registers and checks contains for webhook Snowflake`() {
+    fun `registers, checks contains, removes, and clears webhook IDs`() {
         val webhookId = Snowflake(123456789L)
-        assertFalse(LunaWebhookRegistry.contains(webhookId))
-
+        assertFalse(LunaWebhookRegistry.contains(webhookId), "Unregistered Snowflake must not be present")
         LunaWebhookRegistry.register(webhookId)
-        assertTrue(LunaWebhookRegistry.contains(webhookId))
+        assertTrue(LunaWebhookRegistry.contains(webhookId), "Registered Snowflake must be present")
         assertEquals(1, LunaWebhookRegistry.size)
-    }
 
-    @Test
-    fun `registers and checks contains for numeric webhook ID`() {
-        val id = 987654321L
-        assertFalse(LunaWebhookRegistry.contains(id))
+        val numericId = 987654321L
+        assertFalse(LunaWebhookRegistry.contains(numericId), "Unregistered numeric ID must not be present")
+        LunaWebhookRegistry.register(numericId)
+        assertTrue(LunaWebhookRegistry.contains(numericId), "Registered numeric ID must be present")
+        assertTrue(LunaWebhookRegistry.contains(Snowflake(numericId)), "Numeric ID must match equivalent Snowflake")
+        assertEquals(2, LunaWebhookRegistry.size)
 
-        LunaWebhookRegistry.register(id)
-        assertTrue(LunaWebhookRegistry.contains(id))
-        assertTrue(LunaWebhookRegistry.contains(Snowflake(id)))
+        assertTrue(LunaWebhookRegistry.remove(webhookId), "Removing registered Snowflake must return true")
+        assertFalse(LunaWebhookRegistry.contains(webhookId), "Removed Snowflake must no longer be present")
         assertEquals(1, LunaWebhookRegistry.size)
-    }
 
-    @Test
-    fun `removes registered webhook ID`() {
-        val webhookId = Snowflake(55555L)
-        LunaWebhookRegistry.register(webhookId)
-        assertTrue(LunaWebhookRegistry.contains(webhookId))
-
-        val removed = LunaWebhookRegistry.remove(webhookId)
-        assertTrue(removed)
-        assertFalse(LunaWebhookRegistry.contains(webhookId))
-        assertEquals(0, LunaWebhookRegistry.size)
-    }
-
-    @Test
-    fun `clear removes all registered webhooks`() {
         LunaWebhookRegistry.register(1L)
         LunaWebhookRegistry.register(2L)
-        LunaWebhookRegistry.register(3L)
         assertEquals(3, LunaWebhookRegistry.size)
 
         LunaWebhookRegistry.clear()
         assertEquals(0, LunaWebhookRegistry.size)
-        assertFalse(LunaWebhookRegistry.contains(1L))
+        assertFalse(LunaWebhookRegistry.contains(numericId), "Cleared registry must not contain previous IDs")
+        assertFalse(LunaWebhookRegistry.contains(1L), "Cleared registry must not contain newly added IDs")
     }
 
     @Test

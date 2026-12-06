@@ -31,6 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ChatterPluginScheduleTest {
@@ -63,37 +64,11 @@ class ChatterPluginScheduleTest {
 
             val coordinator = assertNotNull(plugin.scheduleCoordinator, "Expected scheduleCoordinator to be initialized")
             assertTrue(coordinator.isEnabled(), "Coordinator should be enabled when CHATTER_SCHEDULE_ENABLED=true")
+            assertSame(coordinator, plugin.service?.scheduleProvider)
+            assertNotNull(plugin.service?.scheduleStore)
 
             plugin.shutdown()
             assertNull(plugin.scheduleCoordinator)
-        }
-
-    @Test
-    fun `ChatterPlugin skips DailyScheduleCoordinator when CHATTER_SCHEDULE_ENABLED is false`() =
-        runTest {
-            val dbPath = tempDir.resolve("plugin-schedule-disabled.db").toString()
-            val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
-
-            val plugin = ChatterPlugin()
-            val context =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    database = db,
-                    env =
-                        EnvReader.of(
-                            mapOf(
-                                "GEMINI_API_KEY" to "test-key",
-                                "CHATTER_ENABLED" to "true",
-                                "CHATTER_SCHEDULE_ENABLED" to "false",
-                            ),
-                        ),
-                )
-
-            plugin.initialize(context)
-
-            assertNull(plugin.scheduleCoordinator)
-            plugin.shutdown()
         }
 
     @Test
@@ -162,6 +137,7 @@ class ChatterPluginScheduleTest {
 
             plugin.initialize(context)
 
+            assertNull(plugin.scheduleCoordinator)
             val scheduleCommand = assertNotNull(plugin.scheduleCommand, "Expected scheduleCommand to be initialized")
             assertEquals("schedule", scheduleCommand.name)
 

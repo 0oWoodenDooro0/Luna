@@ -8,10 +8,14 @@ import dev.kord.core.cache.data.InteractionData
 import dev.kord.core.entity.interaction.ChatInputCommandInteraction
 import dev.kord.core.entity.interaction.SelectMenuInteraction
 import dev.kord.core.event.Event
+import dev.kord.rest.json.request.MultipartInteractionResponseModifyRequest
+import dev.kord.rest.service.InteractionService
+import dev.kord.rest.service.RestClient
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -130,11 +134,27 @@ class UndercoverPluginTest {
                 )
             plugin.initialize(context)
 
+            val modifySlot = slot<MultipartInteractionResponseModifyRequest>()
+            val mockInteractionService = mockk<InteractionService>(relaxed = true)
+            coEvery {
+                mockInteractionService.modifyInteractionResponse(any(), any(), capture(modifySlot))
+            } returns mockk(relaxed = true)
+            val mockRestClient =
+                mockk<RestClient>(relaxed = true) {
+                    every { interaction } returns mockInteractionService
+                }
+            every { mockKord.rest } returns mockRestClient
+
             val mockData =
                 mockk<InteractionData>(relaxed = true) {
                     every { guildId } returns OptionalSnowflake.Value(this@UndercoverPluginTest.guildId)
                 }
-            val mockResponse = mockk<DeferredEphemeralMessageInteractionResponseBehavior>(relaxed = true)
+            val mockResponse =
+                mockk<DeferredEphemeralMessageInteractionResponseBehavior>(relaxed = true) {
+                    every { kord } returns mockKord
+                    every { applicationId } returns Snowflake(999L)
+                    every { token } returns "tok"
+                }
             val mockInteraction =
                 mockk<SelectMenuInteraction>(relaxed = true) {
                     every { componentId } returns UndercoverPlugin.VOTE_COMPONENT_ID
@@ -150,6 +170,8 @@ class UndercoverPluginTest {
             )
 
             coVerify(exactly = 1) { mockInteraction.deferEphemeralResponse() }
+            assertTrue(modifySlot.isCaptured, "No-active-game vote should send an interaction response")
+            assertEquals("目前沒有正在進行的遊戲！", modifySlot.captured.request.content.value)
         }
 
     @Test

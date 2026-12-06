@@ -18,52 +18,28 @@ class SummaryMessageRegistryTest {
     }
 
     @Test
-    fun `registers and checks contains for summary message Snowflake`() {
+    fun `registers, checks contains, removes, and clears summary message IDs`() {
         val messageId = Snowflake(123456789L)
-        assertFalse(SummaryMessageRegistry.contains(messageId))
-
+        assertFalse(SummaryMessageRegistry.contains(messageId), "Unregistered Snowflake must not be present")
         SummaryMessageRegistry.register(messageId)
-        assertTrue(SummaryMessageRegistry.contains(messageId))
+        assertTrue(SummaryMessageRegistry.contains(messageId), "Registered Snowflake must be present")
         assertEquals(1, SummaryMessageRegistry.size)
-    }
 
-    @Test
-    fun `registers and checks contains for numeric message ID`() {
-        val id = 987654321L
-        assertFalse(SummaryMessageRegistry.contains(id))
+        val numericId = 987654321L
+        assertFalse(SummaryMessageRegistry.contains(numericId), "Unregistered numeric ID must not be present")
+        SummaryMessageRegistry.register(numericId)
+        assertTrue(SummaryMessageRegistry.contains(numericId), "Registered numeric ID must be present")
+        assertTrue(SummaryMessageRegistry.contains(Snowflake(numericId)), "Numeric ID must match equivalent Snowflake")
+        assertEquals(2, SummaryMessageRegistry.size)
 
-        SummaryMessageRegistry.register(id)
-        assertTrue(SummaryMessageRegistry.contains(id))
-        assertTrue(SummaryMessageRegistry.contains(Snowflake(id)))
+        assertTrue(SummaryMessageRegistry.remove(messageId), "Removing registered Snowflake must return true")
+        assertFalse(SummaryMessageRegistry.contains(messageId), "Removed Snowflake must no longer be present")
         assertEquals(1, SummaryMessageRegistry.size)
-    }
 
-    @Test
-    fun `removes registered summary message ID`() {
-        val messageId = Snowflake(55555L)
-        SummaryMessageRegistry.register(messageId)
-        assertTrue(SummaryMessageRegistry.contains(messageId))
-
-        val removed = SummaryMessageRegistry.remove(messageId)
-        assertTrue(removed)
-        assertFalse(SummaryMessageRegistry.contains(messageId))
+        assertTrue(SummaryMessageRegistry.remove(numericId), "Removing registered numeric ID must return true")
+        assertFalse(SummaryMessageRegistry.contains(numericId), "Removed numeric ID must no longer be present")
         assertEquals(0, SummaryMessageRegistry.size)
-    }
 
-    @Test
-    fun `removes registered summary message by numeric ID`() {
-        val id = 66666L
-        SummaryMessageRegistry.register(id)
-        assertTrue(SummaryMessageRegistry.contains(id))
-
-        val removed = SummaryMessageRegistry.remove(id)
-        assertTrue(removed)
-        assertFalse(SummaryMessageRegistry.contains(id))
-        assertEquals(0, SummaryMessageRegistry.size)
-    }
-
-    @Test
-    fun `clear removes all registered summary messages`() {
         SummaryMessageRegistry.register(1L)
         SummaryMessageRegistry.register(2L)
         SummaryMessageRegistry.register(3L)
@@ -71,7 +47,7 @@ class SummaryMessageRegistryTest {
 
         SummaryMessageRegistry.clear()
         assertEquals(0, SummaryMessageRegistry.size)
-        assertFalse(SummaryMessageRegistry.contains(1L))
+        assertFalse(SummaryMessageRegistry.contains(1L), "Cleared registry must not contain previously registered IDs")
     }
 
     @Test

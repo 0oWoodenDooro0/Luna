@@ -52,6 +52,7 @@ class ChatterServicePluginAndUrlTest {
                         "CHATTER_ALLOWED_CHANNELS" to "111,222",
                         "CHATTER_COOLDOWN_SECONDS" to "45",
                         "CHATTER_GEMINI_MODEL" to "gemini-3.5-flash-test",
+                        "CHATTER_REACTION_THRESHOLD" to "0.52",
                     ),
                 )
 
@@ -66,7 +67,7 @@ class ChatterServicePluginAndUrlTest {
             val plugin = ChatterPlugin()
             plugin.initialize(context)
 
-            assertTrue(plugin.isChatterEnabled)
+            assertTrue(plugin.isChatterEnabled, "ChatterPlugin should enable automatically when GEMINI_API_KEY is set")
             assertNotNull(plugin.service)
             assertEquals("gemini-secret-key-456", plugin.decisionClient?.config?.apiKey)
             assertEquals(
@@ -92,6 +93,7 @@ class ChatterServicePluginAndUrlTest {
             )
             assertEquals("gemini-secret-key-456", plugin.chatterGenerator?.config?.apiKey)
             assertEquals("gemini-3.5-flash-test", plugin.chatterGenerator?.config?.model)
+            assertEquals(0.52, plugin.chatterGenerator?.config?.reactionThreshold)
             assertEquals(setOf(Snowflake(111L), Snowflake(222L)), plugin.filter?.allowedChannels)
             assertEquals(45_000L, plugin.filter?.cooldownDurationMs)
 

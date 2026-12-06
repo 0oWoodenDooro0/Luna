@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DialogueNoiseFilterTest {
@@ -167,21 +166,41 @@ class DialogueNoiseFilterTest {
             io.mockk.every { resourcesMock.defaultStrategy } returns strategyMock
             io.mockk.every { kordMock.resources } returns resourcesMock
 
+            val lunaSelfId = Snowflake(42L)
+            io.mockk.every { kordMock.selfId } returns lunaSelfId
+
             val lunaWebhookId = Snowflake(100L)
-            io.mockk.coEvery { kordMock.getWebhookOrNull(lunaWebhookId) } throws RuntimeException("Discord 503 Service Unavailable")
+            val lunaWebhook = mockk<dev.kord.core.entity.Webhook>()
+            io.mockk.every { lunaWebhook.creatorId } returns lunaSelfId
+            io.mockk.every { lunaWebhook.name } returns "Luna Preview"
+
+            var attempts = 0
+            io.mockk.coEvery { kordMock.getWebhookOrNull(lunaWebhookId) } coAnswers {
+                attempts++
+                if (attempts == 1) {
+                    throw RuntimeException("Discord 503 Service Unavailable")
+                }
+                lunaWebhook
+            }
 
             val customFilter = DialogueNoiseFilter(kord = kordMock)
             val msg = createMockMessage(1L, "Alice", "Msg 1", isBot = true, webhookId = lunaWebhookId)
 
-            assertTrue(customFilter.isNoiseMessage(msg))
-            assertNull(customFilter.webhookCache[lunaWebhookId])
+            assertTrue(
+                customFilter.isNoiseMessage(msg),
+                "Transient Kord exception on first lookup should treat message as noise",
+            )
+            assertFalse(
+                customFilter.isNoiseMessage(msg),
+                "Second lookup should retry uncached webhook and recognize Luna webhook",
+            )
         }
 
     @Test
     fun `does not identify verified luna webhook messages as bot summaries even if starting with prefix`() =
         runTest {
             val lunaWebhookId = Snowflake(100L)
-            filter.webhookCache[lunaWebhookId] = true
+            val customFilter = DialogueNoiseFilter(isLunaWebhook = { it == lunaWebhookId })
             val webhookTldr =
                 createMockMessage(
                     id = 1L,
@@ -190,7 +209,10 @@ class DialogueNoiseFilterTest {
                     isBot = true,
                     webhookId = lunaWebhookId,
                 )
-            assertFalse(filter.isBotSummaryMessage(webhookTldr))
+            assertFalse(
+                customFilter.isBotSummaryMessage(webhookTldr),
+                "Verified Luna webhook message must not be treated as bot summary",
+            )
 
             val thirdPartyWebhookTldr =
                 createMockMessage(
@@ -200,7 +222,10 @@ class DialogueNoiseFilterTest {
                     isBot = true,
                     webhookId = Snowflake(999L),
                 )
-            assertTrue(filter.isBotSummaryMessage(thirdPartyWebhookTldr))
+            assertTrue(
+                customFilter.isBotSummaryMessage(thirdPartyWebhookTldr),
+                "Third-party webhook message starting with summary prefix should be treated as bot summary",
+            )
         }
 
     @Test

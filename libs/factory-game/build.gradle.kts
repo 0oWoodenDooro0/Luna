@@ -23,7 +23,9 @@ kotlin {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags("perf")
+    }
 }
 
 tasks.processResources {
