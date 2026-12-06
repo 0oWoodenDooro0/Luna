@@ -443,17 +443,25 @@ class ChatterConfigAndPromptBuilderTest {
     // --- Newline Prompt Directive & Segment Splitting Tests ---
 
     @Test
-    fun `ChatterPromptBuilder system and user instructions direct single newline breaks instead of spaces`() {
+    fun `ChatterPromptBuilder system and user instructions direct single newline breaks without verbatim colloquial quotes`() {
         val systemInstruction = ChatterPromptBuilder.buildSystemInstruction()
         val userPrompt = ChatterPromptBuilder.buildUserPrompt("[Alice]: 晚餐要吃什麼")
 
         assertContains(systemInstruction, "\\n")
         assertContains(systemInstruction, "換行")
-        assertFalse(systemInstruction.contains("用空格或分行"))
+        assertFalse(systemInstruction.contains("用空格或分行"), "SYSTEM_INSTRUCTION should not suggest space-based splitting")
 
         assertContains(userPrompt, "\\n")
         assertContains(userPrompt, "換行")
-        assertFalse(userPrompt.contains("斷句用空格或分行"))
+        assertFalse(userPrompt.contains("斷句用空格或分行"), "User prompt should not suggest space-based splitting")
+
+        val forbiddenVerbatimExamples = listOf("「欸靠」", "「煩欸」", "「好啦」", "「蛤」", "「哭啊」", "「笑死」")
+        for (example in forbiddenVerbatimExamples) {
+            assertFalse(
+                ChatterPromptBuilder.SYSTEM_INSTRUCTION.contains(example),
+                "SYSTEM_INSTRUCTION must not contain verbatim colloquial example $example",
+            )
+        }
     }
 
     @Test

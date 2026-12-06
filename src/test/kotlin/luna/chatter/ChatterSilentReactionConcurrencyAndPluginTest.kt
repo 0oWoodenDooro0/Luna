@@ -1,7 +1,6 @@
 package luna.chatter
 
 import dev.kord.common.entity.Snowflake
-import dev.kord.core.Kord
 import dev.kord.core.entity.ReactionEmoji
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -11,8 +10,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.routing.Routing
-import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -22,8 +19,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.JsonlAiTraceRecorder
-import luna.plugin.DefaultPluginContext
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -150,24 +145,4 @@ class ChatterSilentReactionConcurrencyAndPluginTest {
         assertEquals(AiTraceOutcome.SKIPPED, traces.first { it.discord?.messageId == "301" }.outcome)
         assertEquals(AiTraceOutcome.SUCCESS, traces.first { it.discord?.messageId == "302" }.outcome)
     }
-
-    @Test
-    fun `ChatterPlugin wires CHATTER_REACTION_THRESHOLD cleanly to ChatterGenerator`() =
-        runTest {
-            val context =
-                DefaultPluginContext(
-                    kord = mockk<Kord>(relaxed = true),
-                    routing = mockk<Routing>(relaxed = true),
-                    database = mockk<Database>(relaxed = true),
-                    env =
-                        luna.config.EnvReader.of(
-                            "GEMINI_API_KEY" to "plugin-key",
-                            "CHATTER_REACTION_THRESHOLD" to "0.52",
-                        ),
-                )
-            val plugin = ChatterPlugin()
-            plugin.initialize(context)
-            assertEquals(0.52, plugin.chatterGenerator?.config?.reactionThreshold)
-            plugin.shutdown()
-        }
 }

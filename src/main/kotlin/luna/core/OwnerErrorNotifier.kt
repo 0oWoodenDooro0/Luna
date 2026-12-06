@@ -15,6 +15,8 @@ import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -79,6 +81,7 @@ class OwnerErrorNotifier(
     private val rateLimiter =
         BoundedAlertRateLimiter(cooldownSeconds = config.cooldownSeconds.toLong(), clock = clock)
     private val startupBuffer = BoundedStartupAlertBuffer()
+    private val startupBufferedCountFlow = MutableStateFlow(0)
     private val redactor = SecretRedactor.from(env, redactInlineKeyValues = true)
     private val closed = AtomicBoolean(false)
     private val kordRef = AtomicReference<Kord?>(null)
@@ -180,9 +183,14 @@ class OwnerErrorNotifier(
         }
     }
 
+    internal suspend fun awaitStartupBufferedCount(expectedCount: Int) {
+        startupBufferedCountFlow.first { it >= expectedCount }
+    }
+
     private suspend fun runWorkerLoop() {
         for (event in channel) {
             if (startupBuffer.bufferIfNotReady(event)) {
+                startupBufferedCountFlow.value = startupBuffer.bufferedCount
                 continue
             }
             dispatchWithRateLimit(event)

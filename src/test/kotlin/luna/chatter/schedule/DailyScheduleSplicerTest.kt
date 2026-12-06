@@ -29,6 +29,10 @@ class DailyScheduleSplicerTest {
         fun advanceMinutes(minutes: Long) {
             currentInstant = currentInstant.plusSeconds(minutes * 60)
         }
+
+        fun setInstant(instant: Instant) {
+            currentInstant = instant
+        }
     }
 
     private fun baseSchedule(): DailySchedule =
@@ -298,10 +302,8 @@ class DailyScheduleSplicerTest {
         assertNotNull(dailyRejection)
         assertTrue(dailyRejection.contains("10"), "Expected 10-per-day rate-limit rejection reason")
 
-        // Next local calendar day -> daily quota resets
-        val nextDay = ZonedDateTime.of(2026, 11, 25, 0, 5, 0, 0, taipeiZone).toInstant()
-        val nextDayClock = MutableClock(nextDay, taipeiZone)
-        val nextDayLimiter = ScheduleMutationRateLimiter(clock = nextDayClock, timezone = taipeiZone)
-        assertNull(nextDayLimiter.checkAllowed())
+        // Next local calendar day -> daily quota resets on the same exhausted limiter
+        clock.setInstant(ZonedDateTime.of(2026, 11, 25, 0, 5, 0, 0, taipeiZone).toInstant())
+        assertNull(limiter.checkAllowed())
     }
 }

@@ -132,91 +132,58 @@ class GeminiSummarizerLookbackFailureTest {
         }
 
     @Test
-    fun `returns Error when fetch_earlier_messages function_call is missing required reason argument`() =
+    fun `returns Error when fetch_earlier_messages function_call has missing or blank reason argument`() =
         runTest {
-            val missingReasonResponse =
-                """
-                {
-                  "id": "int-no-reason",
-                  "status": "requires_action",
-                  "steps": [
-                    {
-                      "type": "function_call",
-                      "id": "call-nr",
-                      "name": "fetch_earlier_messages",
-                      "arguments": {}
-                    }
-                  ]
-                }
-                """.trimIndent()
-
-            val mockEngine =
-                MockEngine {
-                    respond(
-                        content = missingReasonResponse,
-                        status = HttpStatusCode.OK,
-                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                    )
-                }
-
-            val summarizer =
-                GeminiSummarizer(
-                    config = GeminiConfig(apiKey = "test-key"),
-                    httpClient = createTestClient(mockEngine),
+            val cases =
+                listOf(
+                    "missing reason" to "{}",
+                    "blank reason" to """{ "reason": "   " }""",
                 )
 
-            val result =
-                summarizer.summarize(
-                    SummaryInput(content = "Test"),
-                ) { _ -> "unused" }
-
-            assertIs<SummaryResult.Error.Generic>(result)
-            assertEquals(AiTraceFailureCategory.PARSE_ERROR, classifySummaryError(result))
-            assertTrue(result.message.contains("reason", ignoreCase = true))
-        }
-
-    @Test
-    fun `returns Error when fetch_earlier_messages function_call has blank reason argument`() =
-        runTest {
-            val blankReasonResponse =
-                """
-                {
-                  "id": "int-blank-reason",
-                  "status": "requires_action",
-                  "steps": [
+            for ((label, argsJson) in cases) {
+                val response =
+                    """
                     {
-                      "type": "function_call",
-                      "id": "call-br",
-                      "name": "fetch_earlier_messages",
-                      "arguments": { "reason": "   " }
+                      "id": "int-invalid-reason",
+                      "status": "requires_action",
+                      "steps": [
+                        {
+                          "type": "function_call",
+                          "id": "call-ir",
+                          "name": "fetch_earlier_messages",
+                          "arguments": $argsJson
+                        }
+                      ]
                     }
-                  ]
-                }
-                """.trimIndent()
+                    """.trimIndent()
 
-            val mockEngine =
-                MockEngine {
-                    respond(
-                        content = blankReasonResponse,
-                        status = HttpStatusCode.OK,
-                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                val mockEngine =
+                    MockEngine {
+                        respond(
+                            content = response,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+
+                val summarizer =
+                    GeminiSummarizer(
+                        config = GeminiConfig(apiKey = "test-key"),
+                        httpClient = createTestClient(mockEngine),
                     )
-                }
 
-            val summarizer =
-                GeminiSummarizer(
-                    config = GeminiConfig(apiKey = "test-key"),
-                    httpClient = createTestClient(mockEngine),
+                val result =
+                    summarizer.summarize(
+                        SummaryInput(content = "Test"),
+                    ) { _ -> "unused" }
+
+                assertIs<SummaryResult.Error.Generic>(result)
+                assertEquals(AiTraceFailureCategory.PARSE_ERROR, classifySummaryError(result), "Expected PARSE_ERROR for $label")
+                assertTrue(
+                    result.message.contains("reason", ignoreCase = true),
+                    "Expected error message to mention reason for $label",
                 )
-
-            val result =
-                summarizer.summarize(
-                    SummaryInput(content = "Test"),
-                ) { _ -> "unused" }
-
-            assertIs<SummaryResult.Error.Generic>(result)
-            assertEquals(AiTraceFailureCategory.PARSE_ERROR, classifySummaryError(result))
-            assertTrue(result.message.contains("reason", ignoreCase = true))
+            }
         }
 
     @Test

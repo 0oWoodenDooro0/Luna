@@ -9,10 +9,14 @@ import dev.kord.common.entity.Snowflake
 import dev.kord.core.Kord
 import dev.kord.core.cache.data.MessageData
 import dev.kord.core.cache.data.UserData
-import dev.kord.core.entity.GuildEmoji
 import dev.kord.core.entity.Message
 import dev.kord.core.entity.ReactionEmoji
 import dev.kord.core.entity.User
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -23,13 +27,17 @@ import luna.chatter.emoji.ChatterEmojiService
 import luna.chatter.emoji.DefaultChatterEmojiService
 import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTraceOutcome
-import luna.core.ai.AiTraceSession
+import luna.core.ai.JsonlAiTraceRecorder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.Path
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatterServiceChannelPortTest {
@@ -195,11 +203,7 @@ class ChatterServiceChannelPortTest {
     fun `outbound sendMessage failure fails closed with AI Trace FAILED and skips cooldown and reply cadence`() =
         runTest {
             val port = FakeChatterChannelPort().apply { sendError = IllegalStateException("503 Service Unavailable") }
-            val session = mockk<AiTraceSession>(relaxed = true)
-            val recorder =
-                mockk<luna.core.ai.AiTraceRecorder>(relaxed = true) {
-                    every { startSession(any(), any(), any()) } returns session
-                }
+            val recorder = CapturingTraceRecorder()
             val filter = ChatterNoiseFilter()
             val emojiService = DefaultChatterEmojiService()
             val service =
@@ -212,31 +216,29 @@ class ChatterServiceChannelPortTest {
 
             val result = service.processMessage(mockMessage(id = 10L, channelId = 100L))
 
-            assertFalse(result) { "Expected processMessage to return false on sendMessage failure" }
-            assertFalse(filter.cooldownCache.isOnCooldown(Snowflake(100L))) {
-                "Expected no cooldown recorded when sendMessage fails"
-            }
+            assertFalse(result, "Expected processMessage to return false on sendMessage failure")
+            assertFalse(
+                filter.cooldownCache.isOnCooldown(Snowflake(100L)),
+                "Expected no cooldown recorded when sendMessage fails",
+            )
             assertTrue(
                 emojiService
                     .beginTurn(Snowflake(100L), null, guildEmojisProvider = { listOf(GuildCustomEmoji(Snowflake(1L), "ok")) })
                     .prepareReplyEmojis("check")
                     .guildEmojis
                     .isNotEmpty(),
-            ) {
-                "Expected no reply emoji cadence update when sendMessage fails"
-            }
-            io.mockk.verify(exactly = 1) { session.fail(AiTraceFailureCategory.UNEXPECTED_ERROR, any()) }
+                "Expected no reply emoji cadence update when sendMessage fails",
+            )
+            val trace = recorder.records.single()
+            assertEquals(AiTraceOutcome.FAILED, trace.outcome)
+            assertEquals(AiTraceFailureCategory.UNEXPECTED_ERROR, trace.failureCategory)
         }
 
     @Test
     fun `addReaction failure marks AI Trace SKIPPED without typing or recording reaction cadence`() =
         runTest {
             val port = FakeChatterChannelPort().apply { reactionError = IllegalStateException("reaction blocked") }
-            val session = mockk<AiTraceSession>(relaxed = true)
-            val recorder =
-                mockk<luna.core.ai.AiTraceRecorder>(relaxed = true) {
-                    every { startSession(any(), any(), any()) } returns session
-                }
+            val recorder = CapturingTraceRecorder()
             val decisionClient =
                 mockk<GeminiDecisionClient>(relaxed = true) {
                     every { config } returns ChatterConfig(decision = ChatterConfig.Decision(threshold = 0.8))
@@ -260,7 +262,7 @@ class ChatterServiceChannelPortTest {
 
             val result = service.processMessage(mockMessage(id = 10L, channelId = 100L))
 
-            assertFalse(result) { "Expected processMessage to return false when addReaction fails" }
+            assertFalse(result, "Expected processMessage to return false when addReaction fails")
             assertEquals(0, port.typingCount)
             assertTrue(
                 emojiService
@@ -268,12 +270,11 @@ class ChatterServiceChannelPortTest {
                     .prepareReactionEmojis()
                     .recentReactions
                     .isEmpty(),
-            ) {
-                "Expected no reaction cadence recorded when addReaction fails"
-            }
-            io.mockk.verify(exactly = 1) {
-                session.skip(any(), AiTraceFailureCategory.UNEXPECTED_ERROR)
-            }
+                "Expected no reaction cadence recorded when addReaction fails",
+            )
+            val trace = recorder.records.single()
+            assertEquals(AiTraceOutcome.SKIPPED, trace.outcome)
+            assertEquals(AiTraceFailureCategory.UNEXPECTED_ERROR, trace.failureCategory)
         }
 
     @Test
@@ -295,75 +296,96 @@ class ChatterServiceChannelPortTest {
                 }
             }
 
-            val session = mockk<AiTraceSession>(relaxed = true)
-            val recorder =
-                mockk<luna.core.ai.AiTraceRecorder>(relaxed = true) {
-                    every { startSession(any(), any(), any()) } returns session
-                }
+            val recorder = CapturingTraceRecorder()
             val filter = ChatterNoiseFilter()
             val service = buildService(channelPort = port, filter = filter, traceRecorder = recorder)
 
             val result = service.processMessage(trigger)
 
-            assertFalse(result) { "Expected processMessage to return false when cancelled" }
-            assertFalse(filter.cooldownCache.isOnCooldown(Snowflake(100L))) {
-                "Expected no cooldown recorded on cancellation"
-            }
-            io.mockk.verify(exactly = 1) { session.skip(any(), isNull()) }
-            io.mockk.verify(exactly = 0) { session.fail(any(), any()) }
+            assertFalse(result, "Expected processMessage to return false when cancelled")
+            assertFalse(
+                filter.cooldownCache.isOnCooldown(Snowflake(100L)),
+                "Expected no cooldown recorded on cancellation",
+            )
+            val trace = recorder.records.single()
+            assertEquals(AiTraceOutcome.SKIPPED, trace.outcome)
+            assertNull(trace.failureCategory)
         }
 
     @Test
-    fun `ChatterService reads apiKey, decision threshold, and reactionThreshold from injected config without collaborator config access`() =
-        runTest {
-            val port = FakeChatterChannelPort()
-            val session = mockk<AiTraceSession>(relaxed = true)
-            val recorder =
-                mockk<luna.core.ai.AiTraceRecorder>(relaxed = true) {
-                    every { startSession(any(), any(), any()) } returns session
+    fun `ChatterService propagates injected thresholds and redacts apiKey secret in serialized JSONL trace`(
+        @TempDir tempDir: Path,
+    ) = runTest {
+        val secretKey = "direct-injected-secret"
+        val port = FakeChatterChannelPort()
+        val recorder = JsonlAiTraceRecorder(traceDir = tempDir, clock = ChatterAiTraceTestSupport.fixedClock)
+        val mockEngine =
+            MockEngine { request ->
+                if (request.url.toString().contains("/v1beta/interactions")) {
+                    respond(
+                        content = """{"id":"int-react-ok","status":"completed","finish_reason":"STOP","output_text":"👍"}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                } else {
+                    respond(
+                        content = """{"model":"gemini-decision-1","answers":{"should_participate":{"type":"noul","noul":0.65,"confidence":0.80}}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
                 }
-            val decisionClient =
-                mockk<GeminiDecisionClient>(relaxed = true) {
-                    every { config } throws AssertionError("decisionClient.config must not be accessed")
-                    coEvery { decide(any(), any(), any()) } returns ParticipationDecision(shouldParticipate = false, noul = 0.65, confidence = 0.8)
-                }
-            val generator =
-                mockk<ChatterGenerator>(relaxed = true) {
-                    every { config } throws AssertionError("chatterGenerator.config must not be accessed")
-                    coEvery { selectReactionEmoji(any()) } returns "👍"
-                }
-            val serviceConfig =
-                ChatterConfig(
-                    apiKey = "direct-injected-secret",
-                    reactionThreshold = 0.55,
-                    decision = ChatterConfig.Decision(threshold = 0.82),
-                )
-            val service =
-                buildService(
-                    channelPort = port,
-                    decisionClient = decisionClient,
-                    chatterGenerator = generator,
-                    traceRecorder = recorder,
-                    serviceConfig = serviceConfig,
-                )
-
-            val result = service.processMessage(mockMessage(id = 11L, channelId = 100L))
-
-            assertTrue(result) { "Expected processMessage to return true for silent reaction" }
-            assertEquals(1, port.addedReactions.size)
-            assertEquals(
-                dev.kord.core.entity.ReactionEmoji
-                    .Unicode("👍"),
-                port.addedReactions.single().emoji,
-            )
-            io.mockk.verify(exactly = 1) { session.registerSecret("direct-injected-secret") }
-            io.mockk.verify(exactly = 1) {
-                session.recordPersonaState(
-                    circadianPeriod = any(),
-                    personaMood = any(),
-                    effectiveThreshold = 0.82,
-                    reactionThreshold = 0.55,
-                )
             }
-        }
+        val serviceConfig =
+            ChatterConfig(
+                apiKey = secretKey,
+                reactionThreshold = 0.55,
+                searchGroundingEnabled = false,
+                decision = ChatterConfig.Decision(threshold = 0.82),
+            )
+        val decisionClient =
+            GeminiDecisionClient(
+                config = serviceConfig,
+                httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine),
+                traceRecorder = recorder,
+            )
+        val generator =
+            ChatterGenerator(
+                config = serviceConfig,
+                httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine),
+                traceRecorder = recorder,
+            )
+        val service =
+            buildService(
+                channelPort = port,
+                decisionClient = decisionClient,
+                chatterGenerator = generator,
+                traceRecorder = recorder,
+                serviceConfig = serviceConfig,
+            )
+
+        val result =
+            service.processMessage(
+                mockMessage(id = 11L, channelId = 100L, content = "Echoing $secretKey in message"),
+            )
+
+        assertTrue(result, "Expected processMessage to return true for silent reaction")
+        assertEquals(1, port.addedReactions.size)
+        assertEquals(ReactionEmoji.Unicode("👍"), port.addedReactions.single().emoji)
+
+        recorder.flushAndClose()
+        val trace = ChatterAiTraceTestSupport.readTraceLines(tempDir).single()
+        assertEquals(AiTraceOutcome.SUCCESS, trace.outcome)
+        assertEquals(0.82, trace.effectiveThreshold)
+        assertEquals(0.55, trace.reactionThreshold)
+
+        val rawJsonl =
+            Files.list(tempDir).use { stream ->
+                stream
+                    .filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".jsonl") }
+                    .toList()
+                    .joinToString("\n") { Files.readString(it) }
+            }
+        assertFalse(rawJsonl.contains(secretKey), "Serialized JSONL trace must redact injected apiKey")
+        assertTrue(rawJsonl.contains("***"), "Serialized JSONL trace should contain masked secret placeholder")
+    }
 }

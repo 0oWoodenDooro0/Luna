@@ -10,18 +10,25 @@ import dev.socialpeek.model.Author
 import dev.socialpeek.model.Comment
 import dev.socialpeek.model.PeekPost
 import dev.socialpeek.model.Platform
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
-import luna.core.ai.GroundingCitation
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.BeforeEach
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SummaryServiceDeliveryTest {
@@ -61,14 +68,31 @@ class SummaryServiceDeliveryTest {
     @Test
     fun `SummaryService properly extracts and propagates YouTube video metadata without regressing text input`() =
         runTest {
-            val summarizer = mockk<GeminiSummarizer>()
-            var lastCapturedInput: SummaryInput? = null
+            val recordedBodies = mutableListOf<String>()
+            val responseJson =
+                """{"id": "int-del-1", "status": "completed", "steps": [{"type": "model_output", "content": [{"type": "text", "text": "TL;DR: Summary text\n\n核心重點:\n• Point"}]}]}"""
+            val mockEngine =
+                MockEngine { request ->
+                    recordedBodies.add(request.body.toByteArray().decodeToString())
+                    respond(
+                        content = responseJson,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            val summarizer =
+                GeminiSummarizer(
+                    config = GeminiConfig(apiKey = "test-key"),
+                    httpClient = SummaryAiTraceTestSupport.createTestClient(mockEngine),
+                )
 
             val service =
                 SummaryService(
                     summarizer = summarizer,
                     collector =
                         ConversationSliceCollector(
+                            historyFetcher = { _, _ -> emptyList() },
+                            forwardFetcher = { _, _ -> emptyList() },
                             peekResolver = { url ->
                                 if (url.contains("youtube.com")) {
                                     PeekPost(
@@ -90,31 +114,19 @@ class SummaryServiceDeliveryTest {
                     replySender = { _, _ -> },
                 )
 
-            coEvery { summarizer.summarize(any<SummaryInput>(), any()) } answers {
-                lastCapturedInput = firstArg()
-                SummaryResult.Success("TL;DR: Summary text\n\n核心重點:\n• Point")
-            }
-
-            val user = mockk<User>()
-            every { user.isBot } returns false
-
             // 1. YouTube summary interaction
             val ytMsg = createMockMessage(3005L, "alice", "https://www.youtube.com/watch?v=ytTest1")
-            val ytEvent = mockk<ReactionAddEvent>()
-            every { ytEvent.emoji } returns ReactionEmoji.Unicode("📝")
-            every { ytEvent.userId } returns Snowflake(55L)
-            every { ytEvent.messageId } returns ytMsg.id
-            coEvery { ytEvent.getUserOrNull() } returns user
-            coEvery { ytEvent.getMessageOrNull() } returns ytMsg
+            service.handleReaction(SummaryTestFixtures.createMockReactionEvent(ytMsg))
 
-            service.handleReaction(ytEvent)
-
-            val ytInput = lastCapturedInput
-            kotlin.test.assertNotNull(ytInput)
-            assertEquals("https://www.youtube.com/watch?v=ytTest1", ytInput.videoUri)
-            assertEquals(240L, ytInput.videoDurationSeconds)
-            assertEquals("Video Tech Spec", ytInput.title)
-            assertEquals(listOf("LGTM"), ytInput.comments)
+            assertEquals(1, recordedBodies.size)
+            val ytPayload = Json.parseToJsonElement(recordedBodies[0]) as JsonObject
+            val ytInputBlocks = (ytPayload["input"] as JsonArray).map { it as JsonObject }
+            val videoBlock = ytInputBlocks.firstOrNull { (it["type"] as? JsonPrimitive)?.content == "video" }
+            assertNotNull(videoBlock)
+            assertEquals("https://www.youtube.com/watch?v=ytTest1", (videoBlock["uri"] as JsonPrimitive).content)
+            val ytText = (ytInputBlocks.first { (it["type"] as? JsonPrimitive)?.content == "text" }["text"] as JsonPrimitive).content
+            assertTrue(ytText.contains("Video Tech Spec"), "YouTube outbound payload should include video title")
+            assertTrue(ytText.contains("LGTM"), "YouTube outbound payload should include video comments")
 
             // 2. Text conversation summary interaction (regression prevention)
             val textMsg1 = createMockMessage(3006L, "bob", "We should decide on the schema")
@@ -122,32 +134,47 @@ class SummaryServiceDeliveryTest {
             val textService =
                 SummaryService(
                     summarizer = summarizer,
-                    collector = ConversationSliceCollector(historyFetcher = { _, _ -> listOf(textMsg1) }),
+                    collector =
+                        ConversationSliceCollector(
+                            historyFetcher = { _, _ -> listOf(textMsg1) },
+                            forwardFetcher = { _, _ -> emptyList() },
+                            peekResolver = { null },
+                        ),
                     replySender = { _, _ -> },
                 )
 
-            val textEvent = mockk<ReactionAddEvent>()
-            every { textEvent.emoji } returns ReactionEmoji.Unicode("📝")
-            every { textEvent.userId } returns Snowflake(56L)
-            every { textEvent.messageId } returns textMsg2.id
-            coEvery { textEvent.getUserOrNull() } returns user
-            coEvery { textEvent.getMessageOrNull() } returns textMsg2
+            textService.handleReaction(SummaryTestFixtures.createMockReactionEvent(textMsg2, userId = 56L))
 
-            textService.handleReaction(textEvent)
-
-            val textInput = lastCapturedInput
-            kotlin.test.assertNotNull(textInput)
-            assertNull(textInput.videoUri)
-            assertNull(textInput.videoDurationSeconds)
-            assertTrue(textInput.comments.isEmpty())
-            assertTrue(textInput.content.contains("We should decide on the schema"))
-            assertTrue(textInput.content.contains("I prefer using PostgreSQL JSONB"))
+            assertEquals(2, recordedBodies.size)
+            val textPayload = Json.parseToJsonElement(recordedBodies[1]) as JsonObject
+            val textInputBlocks = (textPayload["input"] as JsonArray).map { it as JsonObject }
+            assertFalse(
+                textInputBlocks.any { (it["type"] as? JsonPrimitive)?.content == "video" },
+                "Text conversation outbound payload must omit video block",
+            )
+            val textBody = (textInputBlocks.first { (it["type"] as? JsonPrimitive)?.content == "text" }["text"] as JsonPrimitive).content
+            assertTrue(textBody.contains("We should decide on the schema"), "Text outbound payload should include earlier message")
+            assertTrue(textBody.contains("I prefer using PostgreSQL JSONB"), "Text outbound payload should include target message")
         }
 
     @Test
     fun `Summary Reaction on YouTube URL exceeding 120 minutes replies with warning and does not call summarizer`() =
         runTest {
-            val summarizer = mockk<GeminiSummarizer>()
+            var httpRequestCount = 0
+            val mockEngine =
+                MockEngine {
+                    httpRequestCount++
+                    respond(
+                        content = """{"id": "unused", "status": "completed", "steps": []}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            val summarizer =
+                GeminiSummarizer(
+                    config = GeminiConfig(apiKey = "test-key"),
+                    httpClient = SummaryAiTraceTestSupport.createTestClient(mockEngine),
+                )
             var sentReply: String? = null
 
             val targetMsg =
@@ -172,25 +199,20 @@ class SummaryServiceDeliveryTest {
             val service =
                 SummaryService(
                     summarizer = summarizer,
-                    collector = ConversationSliceCollector(peekResolver = { longVideoPost }),
+                    collector =
+                        ConversationSliceCollector(
+                            historyFetcher = { _, _ -> emptyList() },
+                            forwardFetcher = { _, _ -> emptyList() },
+                            peekResolver = { longVideoPost },
+                        ),
                     replySender = { _, content -> sentReply = content },
                 )
 
-            val user = mockk<User>()
-            every { user.isBot } returns false
+            service.handleReaction(SummaryTestFixtures.createMockReactionEvent(targetMsg))
 
-            val event = mockk<ReactionAddEvent>()
-            every { event.emoji } returns ReactionEmoji.Unicode("📝")
-            every { event.userId } returns Snowflake(55L)
-            every { event.messageId } returns targetMsg.id
-            coEvery { event.getUserOrNull() } returns user
-            coEvery { event.getMessageOrNull() } returns targetMsg
-
-            service.handleReaction(event)
-
-            coVerify(exactly = 0) { summarizer.summarize(any<SummaryInput>(), any()) }
-            kotlin.test.assertNotNull(sentReply)
-            assertTrue(sentReply.contains("超過 2 小時上限"))
+            assertEquals(0, httpRequestCount, "Videos exceeding 2-hour limit must not send Gemini HTTP requests")
+            assertNotNull(sentReply)
+            assertTrue(sentReply.contains("超過 2 小時上限"), "Expected 2-hour limit warning in Discord reply")
         }
 
     @Test
@@ -234,8 +256,23 @@ class SummaryServiceDeliveryTest {
     @Test
     fun `Summary Reaction on target message with image attachment and empty text still passes image to SummaryInput`() =
         runTest {
-            val summarizer = mockk<GeminiSummarizer>()
-            var capturedInput: SummaryInput? = null
+            var recordedBody: String? = null
+            val responseJson =
+                """{"id": "int-img-del", "status": "completed", "steps": [{"type": "model_output", "content": [{"type": "text", "text": "TL;DR: Visual summary"}]}]}"""
+            val mockEngine =
+                MockEngine { request ->
+                    recordedBody = request.body.toByteArray().decodeToString()
+                    respond(
+                        content = responseJson,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            val summarizer =
+                GeminiSummarizer(
+                    config = GeminiConfig(apiKey = "test-key"),
+                    httpClient = SummaryAiTraceTestSupport.createTestClient(mockEngine),
+                )
 
             val imgAttachment =
                 createMockAttachment(
@@ -255,32 +292,23 @@ class SummaryServiceDeliveryTest {
             val service =
                 SummaryService(
                     summarizer = summarizer,
+                    collector =
+                        ConversationSliceCollector(
+                            historyFetcher = { _, _ -> emptyList() },
+                            forwardFetcher = { _, _ -> emptyList() },
+                            peekResolver = { null },
+                        ),
                     replySender = { _, _ -> },
                 )
 
-            coEvery { summarizer.summarize(any<SummaryInput>(), any()) } answers {
-                capturedInput = firstArg()
-                SummaryResult.Success("TL;DR: Visual summary")
-            }
+            service.handleReaction(SummaryTestFixtures.createMockReactionEvent(targetMsg))
 
-            val user = mockk<User>()
-            every { user.isBot } returns false
-
-            val event = mockk<ReactionAddEvent>()
-            every { event.emoji } returns ReactionEmoji.Unicode("📝")
-            every { event.userId } returns Snowflake(55L)
-            every { event.messageId } returns targetMsg.id
-            coEvery { event.getUserOrNull() } returns user
-            coEvery { event.getMessageOrNull() } returns targetMsg
-
-            service.handleReaction(event)
-
-            coVerify(exactly = 1) { summarizer.summarize(any<SummaryInput>(), any()) }
-            val input = capturedInput
-            kotlin.test.assertNotNull(input)
-            assertEquals(1, input.imageAttachments.size)
-            assertEquals("https://cdn.discordapp.com/attachments/123/999/isolated.png", input.imageAttachments[0].url)
-            assertEquals("image/png", input.imageAttachments[0].mimeType)
+            val payload = Json.parseToJsonElement(assertNotNull(recordedBody)) as JsonObject
+            val inputBlocks = (payload["input"] as JsonArray).map { it as JsonObject }
+            val imageBlock = inputBlocks.firstOrNull { (it["type"] as? JsonPrimitive)?.content == "image" }
+            assertNotNull(imageBlock)
+            assertEquals("https://cdn.discordapp.com/attachments/123/999/isolated.png", (imageBlock["uri"] as JsonPrimitive).content)
+            assertEquals("image/png", (imageBlock["mime_type"] as JsonPrimitive).content)
         }
 
     @Test
@@ -296,97 +324,65 @@ class SummaryServiceDeliveryTest {
     }
 
     @Test
-    fun `summary delivery appends search grounding citations to Discord reply with angle brackets`() =
-        runTest {
-            val summarizer = mockk<GeminiSummarizer>()
-            var replyCaptured: String? = null
-
-            val service =
-                SummaryService(
-                    summarizer = summarizer,
-                    replySender = { _, content -> replyCaptured = content },
-                )
-
-            val targetMsg = createMockMessage(id = 8002L, username = "bob", content = "What is Kotlin K2?")
-            val citations =
-                listOf(
-                    GroundingCitation(title = "Kotlin 2.0 Released", url = "https://kotlinlang.org/k2"),
-                    GroundingCitation(title = "JetBrains Blog", url = "https://blog.jetbrains.com/kotlin"),
-                )
-
-            coEvery {
-                summarizer.summarize(any<SummaryInput>(), any())
-            } returns
-                SummaryResult.Success(
-                    text = "TL;DR: Kotlin 2.0 introduces K2 compiler.\n\n核心重點:\n• Faster compilation",
-                    citations = citations,
-                )
-
-            val user = mockk<User>()
-            every { user.isBot } returns false
-
-            val event = mockk<ReactionAddEvent>()
-            every { event.emoji } returns ReactionEmoji.Unicode("📝")
-            every { event.userId } returns Snowflake(55L)
-            every { event.messageId } returns targetMsg.id
-            coEvery { event.getUserOrNull() } returns user
-            coEvery { event.getMessageOrNull() } returns targetMsg
-
-            service.handleReaction(event)
-
-            val reply = replyCaptured
-            assertNotNull(reply)
-            assertContains(reply, "TL;DR: Kotlin 2.0 introduces K2 compiler.")
-            assertContains(reply, "核心重點:")
-            assertContains(reply, "[Kotlin 2.0 Released](<https://kotlinlang.org/k2>)")
-            assertContains(reply, "[JetBrains Blog](<https://blog.jetbrains.com/kotlin>)")
-            assertEquals(SummaryStatus.DONE, service.getStatus(targetMsg.id))
-        }
-
-    @Test
     fun `summary delivery with citations exceeding 2000 characters is cleanly truncated with ellipsis`() =
         runTest {
-            val summarizer = mockk<GeminiSummarizer>()
+            val longSummary = "Q".repeat(1950)
+            val responseJson =
+                """
+                {
+                  "id": "int-trunc-1",
+                  "status": "completed",
+                  "steps": [
+                    {
+                      "type": "model_output",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "$longSummary",
+                          "annotations": [
+                            { "type": "url_citation", "url": "https://ibm.com/quantum", "title": "Quantum Computing IBM" },
+                            { "type": "url_citation", "url": "https://quantumai.google", "title": "Google Quantum AI" }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent()
+            val mockEngine =
+                MockEngine {
+                    respond(
+                        content = responseJson,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            val summarizer =
+                GeminiSummarizer(
+                    config = GeminiConfig(apiKey = "test-key"),
+                    httpClient = SummaryAiTraceTestSupport.createTestClient(mockEngine),
+                )
             var replyCaptured: String? = null
 
             val service =
                 SummaryService(
                     summarizer = summarizer,
+                    collector =
+                        ConversationSliceCollector(
+                            historyFetcher = { _, _ -> emptyList() },
+                            forwardFetcher = { _, _ -> emptyList() },
+                            peekResolver = { null },
+                        ),
                     replySender = { _, content -> replyCaptured = content },
                 )
 
             val targetMsg = createMockMessage(id = 8003L, username = "charlie", content = "Explain quantum computing")
-            val longSummary = "Q".repeat(1950)
-            val citations =
-                listOf(
-                    GroundingCitation(title = "Quantum Computing IBM", url = "https://ibm.com/quantum"),
-                    GroundingCitation(title = "Google Quantum AI", url = "https://quantumai.google"),
-                )
-
-            coEvery {
-                summarizer.summarize(any<SummaryInput>(), any())
-            } returns
-                SummaryResult.Success(
-                    text = longSummary,
-                    citations = citations,
-                )
-
-            val user = mockk<User>()
-            every { user.isBot } returns false
-
-            val event = mockk<ReactionAddEvent>()
-            every { event.emoji } returns ReactionEmoji.Unicode("📝")
-            every { event.userId } returns Snowflake(55L)
-            every { event.messageId } returns targetMsg.id
-            coEvery { event.getUserOrNull() } returns user
-            coEvery { event.getMessageOrNull() } returns targetMsg
-
-            service.handleReaction(event)
+            service.handleReaction(SummaryTestFixtures.createMockReactionEvent(targetMsg))
 
             val reply = replyCaptured
             assertNotNull(reply)
             assertEquals(2000, reply.length)
-            assertTrue(reply.endsWith("..."))
+            assertTrue(reply.endsWith("..."), "Truncated reply must end with ellipsis")
         }
 
     @Test

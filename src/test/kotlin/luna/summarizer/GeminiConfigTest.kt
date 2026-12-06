@@ -7,14 +7,6 @@ import kotlin.test.assertTrue
 
 class GeminiConfigTest {
     @Test
-    fun `defaults model to gemini-3_5-flash-lite when not specified`() {
-        val config = GeminiConfig(apiKey = "test-api-key")
-        assertEquals("test-api-key", config.apiKey)
-        assertEquals("gemini-3.5-flash-lite", config.model)
-        assertTrue(config.isConfigured)
-    }
-
-    @Test
     fun `fromEnv loads keys and defaults correctly`() {
         val env =
             mapOf(

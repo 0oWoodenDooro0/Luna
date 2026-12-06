@@ -215,8 +215,9 @@ class DailyScheduleCoordinatorMutationTest {
             secondWaitReached.await()
 
             // Active block changed endMinute (0..1440 -> 0..840), wait timer updated,
-            // and current block is still 0..840 AVAILABLE
+            // and current block is still 0..840 AVAILABLE without re-syncing presence
             assertEquals(840, coordinator.currentBlock()?.endMinute)
+            coVerify(exactly = 1) { presencePort.updatePresence(any()) }
             coordinator.shutdown()
         }
 

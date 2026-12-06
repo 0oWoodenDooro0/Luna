@@ -175,49 +175,80 @@ class GeminiSummarizerMultimodalGroundingTest {
         }
 
     @Test
-    fun `summarize fails fast with 1 request and logs error when image attachment causes Gemini API 400 error`() =
+    fun `summarize fails fast with 1 request and logs error on HTTP 400 for image attachments or grounding tools`() =
         runTest {
+            data class FailFastCase(
+                val label: String,
+                val config: GeminiConfig,
+                val input: SummaryInput,
+                val errorMessage: String,
+            )
+
+            val cases =
+                listOf(
+                    FailFastCase(
+                        label = "image attachment",
+                        config = GeminiConfig(apiKey = "test-key", searchGroundingEnabled = false),
+                        input =
+                            SummaryInput(
+                                content = "[Alice]: 看看這張圖片討論的部署方案",
+                                imageAttachments =
+                                    listOf(
+                                        ChatImageAttachment(
+                                            url = "https://cdn.discordapp.com/attachments/100/200/expired.png",
+                                            mimeType = "image/png",
+                                            filename = "expired.png",
+                                        ),
+                                    ),
+                            ),
+                        errorMessage = "Unable to fetch image from URI",
+                    ),
+                    FailFastCase(
+                        label = "google_search and url_context tools",
+                        config = GeminiConfig(apiKey = "test-key", searchGroundingEnabled = true, urlContextEnabled = true),
+                        input =
+                            SummaryInput(
+                                content = "Discuss https://example.com/article",
+                                webUrls = listOf("https://example.com/article"),
+                            ),
+                        errorMessage = "Search grounding tool error",
+                    ),
+                )
+
             val logger = LoggerFactory.getLogger(GeminiSummarizer::class.java) as Logger
             val listAppender = ListAppender<ILoggingEvent>()
             listAppender.start()
             logger.addAppender(listAppender)
 
             try {
-                var requestCount = 0
-                val mockEngine =
-                    MockEngine {
-                        requestCount++
-                        respond(
-                            content = """{"error": {"code": 400, "message": "Unable to fetch image from URI", "status": "INVALID_ARGUMENT"}}""",
-                            status = HttpStatusCode.BadRequest,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                for (case in cases) {
+                    listAppender.list.clear()
+                    var requestCount = 0
+                    val mockEngine =
+                        MockEngine {
+                            requestCount++
+                            respond(
+                                content = """{"error": {"code": 400, "message": "${case.errorMessage}", "status": "INVALID_ARGUMENT"}}""",
+                                status = HttpStatusCode.BadRequest,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        }
+
+                    val summarizer =
+                        GeminiSummarizer(
+                            config = case.config,
+                            httpClient = createTestClient(mockEngine),
                         )
-                    }
 
-                val summarizer =
-                    GeminiSummarizer(
-                        config = GeminiConfig(apiKey = "test-key", searchGroundingEnabled = false),
-                        httpClient = createTestClient(mockEngine),
+                    val result = summarizer.summarize(case.input)
+                    assertIs<SummaryResult.Error.ApiError>(result)
+                    assertEquals(400, result.statusCode, "Expected HTTP 400 for ${case.label}")
+                    assertEquals(1, requestCount, "${case.label}: must fail fast with 1 upstream request and zero retries")
+                    assertTrue(
+                        listAppender.list.any { it.level == Level.ERROR },
+                        "${case.label}: expected ERROR log on HTTP 400",
                     )
-
-                val input =
-                    SummaryInput(
-                        content = "[Alice]: 看看這張圖片討論的部署方案",
-                        imageAttachments =
-                            listOf(
-                                ChatImageAttachment(
-                                    url = "https://cdn.discordapp.com/attachments/100/200/expired.png",
-                                    mimeType = "image/png",
-                                    filename = "expired.png",
-                                ),
-                            ),
-                    )
-
-                val result = summarizer.summarize(input)
-                assertIs<SummaryResult.Error.ApiError>(result)
-                assertEquals(400, result.statusCode)
-                assertEquals(1, requestCount, "Image failure must NOT retry without images")
-                assertTrue(listAppender.list.any { it.level == Level.ERROR })
+                }
             } finally {
                 logger.detachAppender(listAppender)
                 listAppender.stop()
@@ -314,39 +345,6 @@ class GeminiSummarizerMultimodalGroundingTest {
         }
 
     @Test
-    fun `summarize does not retry without tools when google_search or url_context fails with HTTP error`() =
-        runTest {
-            var requestCount = 0
-
-            val mockEngine =
-                MockEngine {
-                    requestCount++
-                    respond(
-                        content = """{"error": {"code": 400, "message": "Search grounding tool error", "status": "INVALID_ARGUMENT"}}""",
-                        status = HttpStatusCode.BadRequest,
-                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                    )
-                }
-
-            val summarizer =
-                GeminiSummarizer(
-                    config = GeminiConfig(apiKey = "test-key", searchGroundingEnabled = true, urlContextEnabled = true),
-                    httpClient = createTestClient(mockEngine),
-                )
-
-            val result =
-                summarizer.summarize(
-                    SummaryInput(
-                        content = "Discuss https://example.com/article",
-                        webUrls = listOf("https://example.com/article"),
-                    ),
-                )
-            assertIs<SummaryResult.Error.ApiError>(result)
-            assertEquals(400, result.statusCode)
-            assertEquals(1, requestCount, "Interactions API must fail fast with 1 HTTP call and zero tool-stripping retries")
-        }
-
-    @Test
     fun `summarize filters url_citation annotations excluding original slice URLs and url_context_result capping at 3`() =
         runTest {
             val responseWithCitations =
@@ -417,57 +415,6 @@ class GeminiSummarizerMultimodalGroundingTest {
                 ),
                 result.citations,
             )
-        }
-
-    @Test
-    fun `summarize fails fast with 1 request and logs error when multimodal payload with images and tools fails`() =
-        runTest {
-            val logger = LoggerFactory.getLogger(GeminiSummarizer::class.java) as Logger
-            val listAppender = ListAppender<ILoggingEvent>()
-            listAppender.start()
-            logger.addAppender(listAppender)
-
-            try {
-                var requestCount = 0
-                val mockEngine =
-                    MockEngine {
-                        requestCount++
-                        respond(
-                            content = """{"error": {"code": 400, "message": "Cannot download image URL"}}""",
-                            status = HttpStatusCode.BadRequest,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                        )
-                    }
-
-                val summarizer =
-                    GeminiSummarizer(
-                        config = GeminiConfig(apiKey = "test-key", searchGroundingEnabled = true, urlContextEnabled = true),
-                        httpClient = createTestClient(mockEngine),
-                    )
-
-                val input =
-                    SummaryInput(
-                        content = "Check this broken image link and https://example.com/spec",
-                        webUrls = listOf("https://example.com/spec"),
-                        imageAttachments =
-                            listOf(
-                                ChatImageAttachment(
-                                    url = "https://cdn.discordapp.com/attachments/1/2/broken.png",
-                                    mimeType = "image/png",
-                                    filename = "broken.png",
-                                ),
-                            ),
-                    )
-
-                val result = summarizer.summarize(input)
-                assertIs<SummaryResult.Error.ApiError>(result)
-                assertEquals(400, result.statusCode)
-                assertEquals(1, requestCount, "Must fail fast with 1 upstream attempt and zero no-images/no-search retries")
-                assertTrue(listAppender.list.any { it.level == Level.ERROR })
-            } finally {
-                logger.detachAppender(listAppender)
-                listAppender.stop()
-            }
         }
 
     @Test

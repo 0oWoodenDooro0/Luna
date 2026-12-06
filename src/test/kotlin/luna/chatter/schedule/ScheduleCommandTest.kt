@@ -203,6 +203,8 @@ class ScheduleCommandTest {
 
             val footer = assertNotNull(embed.footer.value)
             assertTrue(footer.text.contains("Asia/Taipei"), "Footer should include schedule timezone: ${footer.text}")
+            assertFalse(description.contains("近期約定"), "Expected 近期約定 section omitted when empty, got:\n$description")
+            assertTrue(embed.fields.value.isNullOrEmpty(), "Expected no extra embed fields when commitments empty")
         }
 
     @Test
@@ -402,49 +404,5 @@ class ScheduleCommandTest {
             val secondIdx = description.indexOf("2026-11-26 10:00–12:00 🔴 Team Sync")
             assertTrue(firstIdx >= 0, "Expected formatted commitment for 2026-11-25, got:\n$description")
             assertTrue(secondIdx > firstIdx, "Expected commitments sorted chronologically, got:\n$description")
-        }
-
-    @Test
-    fun `handle omits upcoming commitments section when no commitments exist`() =
-        runTest {
-            val schedule =
-                DailySchedule(
-                    date = LocalDate.of(2026, 11, 24),
-                    timezone = "Asia/Taipei",
-                    blocks =
-                        listOf(
-                            ScheduleBlock(
-                                startMinute = 0,
-                                endMinute = 1440,
-                                activityTitle = "Free Day",
-                                activityDetail = "Relaxing",
-                                statusText = "Chilling",
-                                availability = AvailabilityState.AVAILABLE,
-                            ),
-                        ),
-                    summary = "Relaxing day.",
-                    createdAtMillis = 1_700_000_000_000L,
-                )
-            val provider =
-                object : DailyScheduleProvider {
-                    override fun isEnabled(): Boolean = true
-
-                    override fun currentSchedule(): DailySchedule = schedule
-
-                    override fun currentBlock(): ScheduleBlock = schedule.blocks.single()
-
-                    override fun upcomingCommitments(): List<ScheduleCommitment> = emptyList()
-                }
-            val clock = Clock.fixed(Instant.parse("2026-11-24T04:30:00Z"), ZoneOffset.UTC)
-            val command = ScheduleCommand(scheduleProvider = provider, clock = clock)
-            val (interaction, capturedRequest) = setupPublicInteraction()
-
-            command.handle(interaction)
-
-            val request = assertNotNull(capturedRequest())
-            val embed = assertNotNull(request.request.embeds.value).single()
-            val description = assertNotNull(embed.description.value)
-            assertFalse(description.contains("近期約定"), "Expected 近期約定 section omitted when empty, got:\n$description")
-            assertTrue(embed.fields.value.isNullOrEmpty(), "Expected no extra embed fields when commitments empty")
         }
 }

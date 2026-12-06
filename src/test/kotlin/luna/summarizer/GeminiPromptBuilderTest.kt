@@ -131,26 +131,48 @@ class GeminiPromptBuilderTest {
     }
 
     @Test
-    fun `buildSystemInstruction returns VIDEO_SYSTEM_INSTRUCTION when videoUri is present and SYSTEM_INSTRUCTION otherwise`() {
-        val videoInput =
-            SummaryInput(
-                content = "Video description",
-                videoUri = "https://www.youtube.com/watch?v=sample123",
+    fun `buildSystemInstruction selects instruction across all text video and image modality combinations`() {
+        val sampleImage =
+            ChatImageAttachment(
+                url = "https://cdn.discordapp.com/attachments/1/2/screenshot.png",
+                mimeType = "image/png",
             )
-        val nonVideoInput =
-            SummaryInput(
-                content = "Standard chat discussion",
-                url = "https://example.com/article",
-            )
-        val blankVideoInput =
-            SummaryInput(
-                content = "Empty video URI discussion",
-                videoUri = "   ",
+        val cases =
+            listOf(
+                Triple(
+                    "text only",
+                    SummaryInput(content = "Standard chat discussion", url = "https://example.com/article"),
+                    GeminiPromptBuilder.SYSTEM_INSTRUCTION,
+                ),
+                Triple(
+                    "blank videoUri",
+                    SummaryInput(content = "Empty video URI discussion", videoUri = "   "),
+                    GeminiPromptBuilder.SYSTEM_INSTRUCTION,
+                ),
+                Triple(
+                    "video only",
+                    SummaryInput(content = "Video description", videoUri = "https://www.youtube.com/watch?v=sample123"),
+                    GeminiPromptBuilder.VIDEO_SYSTEM_INSTRUCTION,
+                ),
+                Triple(
+                    "image only",
+                    SummaryInput(content = "Error log screenshot", imageAttachments = listOf(sampleImage)),
+                    GeminiPromptBuilder.CHAT_IMAGE_SYSTEM_INSTRUCTION,
+                ),
+                Triple(
+                    "video and image",
+                    SummaryInput(
+                        content = "Discussion with video and image",
+                        videoUri = "https://www.youtube.com/watch?v=sampleCoexist",
+                        imageAttachments = listOf(sampleImage),
+                    ),
+                    GeminiPromptBuilder.VIDEO_AND_IMAGE_SYSTEM_INSTRUCTION,
+                ),
             )
 
-        assertEquals(GeminiPromptBuilder.VIDEO_SYSTEM_INSTRUCTION, GeminiPromptBuilder.buildSystemInstruction(videoInput))
-        assertEquals(GeminiPromptBuilder.SYSTEM_INSTRUCTION, GeminiPromptBuilder.buildSystemInstruction(nonVideoInput))
-        assertEquals(GeminiPromptBuilder.SYSTEM_INSTRUCTION, GeminiPromptBuilder.buildSystemInstruction(blankVideoInput))
+        for ((label, input, expected) in cases) {
+            assertEquals(expected, GeminiPromptBuilder.buildSystemInstruction(input), "Unexpected system instruction for $label")
+        }
     }
 
     @Test
@@ -245,23 +267,6 @@ class GeminiPromptBuilderTest {
     }
 
     @Test
-    fun `buildSystemInstruction returns chat image system instruction when image attachments are present and videoUri is absent`() {
-        val input =
-            SummaryInput(
-                content = "Error log screenshot",
-                imageAttachments =
-                    listOf(
-                        ChatImageAttachment(
-                            url = "https://cdn.discordapp.com/attachments/1/2/err.webp",
-                            mimeType = "image/webp",
-                        ),
-                    ),
-            )
-        val sysInstruction = GeminiPromptBuilder.buildSystemInstruction(input)
-        assertEquals(GeminiPromptBuilder.CHAT_IMAGE_SYSTEM_INSTRUCTION, sysInstruction)
-    }
-
-    @Test
     fun `buildUserPrompt formats chat images with Visual Focus Prompting instructions`() {
         val input =
             SummaryInput(
@@ -285,24 +290,6 @@ class GeminiPromptBuilderTest {
         assertContains(prompt, "錯誤")
         assertContains(prompt, "TL;DR")
         assertContains(prompt, "核心重點")
-    }
-
-    @Test
-    fun `buildSystemInstruction returns combined video and image system instruction when both are present`() {
-        val input =
-            SummaryInput(
-                content = "Discussion with video and image",
-                videoUri = "https://www.youtube.com/watch?v=sampleCoexist",
-                imageAttachments =
-                    listOf(
-                        ChatImageAttachment(
-                            url = "https://cdn.discordapp.com/attachments/1/2/screenshot.png",
-                            mimeType = "image/png",
-                        ),
-                    ),
-            )
-        val sysInstruction = GeminiPromptBuilder.buildSystemInstruction(input)
-        assertEquals(GeminiPromptBuilder.VIDEO_AND_IMAGE_SYSTEM_INSTRUCTION, sysInstruction)
     }
 
     @Test

@@ -1,10 +1,10 @@
 package luna.mcp.data
 
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.File
-import java.sql.DriverManager
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -32,24 +32,20 @@ class SqliteWalConcurrencyTest {
         val clientRepo = McpClientRepository(database)
         val webhookRepo = McpWebhookRepository(database)
 
-        val conn = DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}")
-        conn.createStatement().use { stmt ->
-            stmt.execute("PRAGMA journal_mode=WAL;")
-            stmt.execute("PRAGMA busy_timeout=5000;")
+        var journalMode = ""
+        var busyTimeout = -1
+        transaction(database) {
+            exec("PRAGMA journal_mode;") { rs ->
+                if (rs.next()) journalMode = rs.getString(1)
+            }
+            exec("PRAGMA busy_timeout;") { rs ->
+                if (rs.next()) busyTimeout = rs.getInt(1)
+            }
         }
+        assertEquals("wal", journalMode.lowercase())
+        assertEquals(5000, busyTimeout)
 
-        conn.createStatement().use { stmt ->
-            val journalRs = stmt.executeQuery("PRAGMA journal_mode;")
-            assertTrue(journalRs.next())
-            assertEquals("wal", journalRs.getString(1).lowercase())
-
-            val busyRs = stmt.executeQuery("PRAGMA busy_timeout;")
-            assertTrue(busyRs.next())
-            assertEquals(5000, busyRs.getInt(1))
-        }
-        conn.close()
-
-        assertTrue(webhookRepo.getAllWebhooks().isEmpty())
+        assertTrue(webhookRepo.getAllWebhooks().isEmpty(), "Fresh database should have no webhooks")
         assertEquals(null, clientRepo.findByClientId("non-existent"))
     }
 

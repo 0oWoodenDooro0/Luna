@@ -100,7 +100,26 @@ class ChatterAiTraceFailureTest {
             assertNull(generator.generateReply("hello"))
         }
 
-        // 5. EMPTY_OUTPUT
+        // 5. RECITATION -> SAFETY_BLOCK
+        run {
+            val engine =
+                MockEngine {
+                    respond(
+                        content = """{"id":"int-recite","status":"completed","finish_reason":"RECITATION","steps":[]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            val generator =
+                ChatterGenerator(
+                    config = ChatterConfig(apiKey = "k", searchGroundingEnabled = false),
+                    httpClient = ChatterAiTraceTestSupport.createHttpClient(engine),
+                    traceRecorder = recorder,
+                )
+            assertNull(generator.generateReply("hello"))
+        }
+
+        // 6. EMPTY_OUTPUT
         run {
             val engine =
                 MockEngine {
@@ -121,48 +140,21 @@ class ChatterAiTraceFailureTest {
 
         recorder.flushAndClose()
         val traces = ChatterAiTraceTestSupport.readTraceLines(tempDir)
-        assertEquals(5, traces.size)
+        assertEquals(6, traces.size)
         assertEquals(
             listOf(
                 AiTraceFailureCategory.RATE_LIMIT,
                 AiTraceFailureCategory.TIMEOUT,
                 AiTraceFailureCategory.HTTP_ERROR,
                 AiTraceFailureCategory.SAFETY_BLOCK,
+                AiTraceFailureCategory.SAFETY_BLOCK,
                 AiTraceFailureCategory.EMPTY_OUTPUT,
             ),
             traces.map { it.failureCategory },
         )
-        assertTrue(traces.all { it.outcome == AiTraceOutcome.FAILED })
+        assertTrue(traces.all { it.outcome == AiTraceOutcome.FAILED }, "All failure cases should emit FAILED traces")
         assertEquals("SAFETY", traces[3].attempts.single().finishReason)
-    }
-
-    @Test
-    fun `ChatterGenerator classifies RECITATION finishReason with empty text as SAFETY_BLOCK`(
-        @TempDir tempDir: Path,
-    ) = runTest {
-        val recorder = JsonlAiTraceRecorder(traceDir = tempDir, clock = ChatterAiTraceTestSupport.fixedClock)
-        val engine =
-            MockEngine {
-                respond(
-                    content = """{"id":"int-recite","status":"completed","finish_reason":"RECITATION","steps":[]}""",
-                    status = HttpStatusCode.OK,
-                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                )
-            }
-        val generator =
-            ChatterGenerator(
-                config = ChatterConfig(apiKey = "k", searchGroundingEnabled = false),
-                httpClient = ChatterAiTraceTestSupport.createHttpClient(engine),
-                traceRecorder = recorder,
-            )
-
-        assertNull(generator.generateReply("hello"))
-        recorder.flushAndClose()
-
-        val trace = ChatterAiTraceTestSupport.readTraceLines(tempDir).single()
-        assertEquals(AiTraceOutcome.FAILED, trace.outcome)
-        assertEquals(AiTraceFailureCategory.SAFETY_BLOCK, trace.failureCategory)
-        assertEquals("RECITATION", trace.attempts.single().finishReason)
+        assertEquals("RECITATION", traces[4].attempts.single().finishReason)
     }
 
     @Test

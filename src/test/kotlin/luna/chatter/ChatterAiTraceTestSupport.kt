@@ -19,13 +19,44 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
+import luna.core.ai.AiTraceDiscordContext
 import luna.core.ai.AiTraceJson
+import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecord
+import luna.core.ai.AiTraceRecorder
+import luna.core.ai.AiTraceSession
+import luna.core.ai.AiTraceTrigger
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+
+internal class CapturingTraceRecorder : AiTraceRecorder {
+    val records = mutableListOf<AiTraceRecord>()
+
+    override fun isEnabled(): Boolean = true
+
+    override fun startSession(
+        pipeline: AiTracePipeline,
+        trigger: AiTraceTrigger,
+        discord: AiTraceDiscordContext,
+    ): AiTraceSession =
+        AiTraceSession(
+            recorder = this,
+            pipeline = pipeline,
+            trigger = trigger,
+            discord = discord,
+            isEnabled = true,
+            emitCorrelationLog = false,
+        )
+
+    override fun record(trace: AiTraceRecord) {
+        records += trace
+    }
+
+    override suspend fun flushAndClose(timeoutMs: Long) = Unit
+}
 
 internal object ChatterAiTraceTestSupport {
     val fixedClock: Clock = Clock.fixed(Instant.parse("2026-11-14T15:30:00Z"), ZoneOffset.UTC)

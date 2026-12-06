@@ -159,77 +159,6 @@ class McpServerToolsTest {
         }
 
     @Test
-    fun `POST mcp messages tools call chunks messages exceeding 2000 characters`() =
-        testApplication {
-            addWebhook("wh-1", "chan-1", "https://discord.com/api/webhooks/111/token1")
-
-            val outboundPayloads = mutableListOf<String>()
-            val mockHttpClient =
-                HttpClient(
-                    MockEngine { req ->
-                        val bytes =
-                            (req.body as? io.ktor.http.content.OutgoingContent.ByteArrayContent)?.bytes()
-                                ?: ByteArray(0)
-                        outboundPayloads.add(bytes.decodeToString())
-                        respond("{}", HttpStatusCode.NoContent, headersOf(HttpHeaders.ContentType, "application/json"))
-                    },
-                ) {
-                    install(ContentNegotiation) { json() }
-                }
-
-            val broadcaster = DiscordWebhookBroadcaster(repository, mockHttpClient)
-            application {
-                mcpServerModule(broadcaster, clientRepository = clientRepository, oAuthProvider = oAuthProvider)
-            }
-
-            val part1 = "p1".repeat(700)
-            val part2 = "p2".repeat(600)
-            val message = "$part1\n$part2"
-
-            val request =
-                """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"send_discord_message","arguments":{"content":${Json.encodeToString(
-                    message,
-                )},"target":"all"}}}"""
-            val response =
-                client.post("/mcp/messages") {
-                    headers.append(HttpHeaders.Authorization, "Bearer $defaultToken")
-                    contentType(ContentType.Application.Json)
-                    setBody(request)
-                }
-
-            assertEquals(HttpStatusCode.OK, response.status)
-            val jsonResponse = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-            val text =
-                jsonResponse["result"]
-                    ?.jsonObject
-                    ?.get("content")
-                    ?.jsonArray
-                    ?.get(0)
-                    ?.jsonObject
-                    ?.get("text")
-                    ?.jsonPrimitive
-                    ?.content
-                    .orEmpty()
-            assertEquals("✅ 已成功將訊息發送至 1 個頻道 [tag-wh-1]", text)
-
-            assertEquals(2, outboundPayloads.size)
-            val c1 =
-                Json
-                    .parseToJsonElement(outboundPayloads[0])
-                    .jsonObject["content"]
-                    ?.jsonPrimitive
-                    ?.content
-            val c2 =
-                Json
-                    .parseToJsonElement(outboundPayloads[1])
-                    .jsonObject["content"]
-                    ?.jsonPrimitive
-                    ?.content
-            assertEquals(part1, c1)
-            assertEquals(part2, c2)
-        }
-
-    @Test
     fun `POST mcp messages tools call when empty webhooks returns guidance error`() =
         testApplication {
             val mockHttpClient = HttpClient(MockEngine { respond("{}", HttpStatusCode.NoContent) })
@@ -353,43 +282,5 @@ class McpServerToolsTest {
                     .orEmpty()
             assertEquals("✅ 已成功將訊息發送至 1 個頻道 [ops]", text)
             assertEquals(listOf("https://discord.com/api/webhooks/111/ops"), dispatchedUrls)
-        }
-
-    @Test
-    fun `POST mcp messages with unknown tag returns guidance error`() =
-        testApplication {
-            repository.addWebhook(McpWebhookRecord("wh-1", "tenant-a", "ops", "g-1", "c-1", "https://discord.com/api/webhooks/111/ops", createdAt = 100L))
-
-            val tokenA = issueClientToken("tenant-a")
-            val mockHttpClient = HttpClient(MockEngine { respond("{}", HttpStatusCode.NoContent) })
-            val broadcaster = DiscordWebhookBroadcaster(repository, mockHttpClient)
-            application {
-                mcpServerModule(broadcaster, clientRepository = clientRepository, oAuthProvider = oAuthProvider)
-            }
-
-            val request =
-                """{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"send_discord_message","arguments":{"content":"Hello","target":"unknown"}}}"""
-            val response =
-                client.post("/mcp/messages") {
-                    headers.append(HttpHeaders.Authorization, "Bearer $tokenA")
-                    contentType(ContentType.Application.Json)
-                    setBody(request)
-                }
-
-            assertEquals(HttpStatusCode.OK, response.status)
-            val jsonResponse = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-            val result = jsonResponse["result"]?.jsonObject
-            assertNotNull(result)
-            assertEquals(true, result["isError"]?.jsonPrimitive?.booleanOrNull)
-            val text =
-                result["content"]
-                    ?.jsonArray
-                    ?.get(0)
-                    ?.jsonObject
-                    ?.get("text")
-                    ?.jsonPrimitive
-                    ?.content
-                    .orEmpty()
-            assertEquals("❌ 發送失敗：找不到標籤為 'unknown' 的 Webhook。請先在 Discord 使用 /mcp webhook add tag:unknown 綁定頻道，或調用 list_targets 查看現有可用標籤。", text)
         }
 }

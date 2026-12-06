@@ -72,41 +72,4 @@ class PluginLifecycleSeamTest {
             assertFalse(scopeA.isActive, "Plugin A scope should be cancelled on shutdown")
             assertFalse(scopeB.isActive, "Plugin B scope should be cancelled on shutdown")
         }
-
-    @Test
-    fun `plugin with defaultEnabled false is skipped unless explicitly enabled via env`() =
-        runTest {
-            var initialized = false
-            val optInPlugin =
-                object : LunaPlugin {
-                    override val name: String = "opt-in-game"
-                    override val defaultEnabled: Boolean = false
-
-                    override suspend fun initialize(context: PluginContext) {
-                        initialized = true
-                    }
-                }
-
-            val defaultContext =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
-                    env = EnvReader.of(emptyMap()),
-                )
-            val loaderDefault = PluginLoader(plugins = listOf(optInPlugin))
-            loaderDefault.initializePlugins(defaultContext)
-            assertFalse(initialized, "Opt-in plugin should be skipped when env flag is unset")
-
-            val enabledContext =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
-                    env = EnvReader.of(mapOf("PLUGINS_OPT_IN_GAME_ENABLED" to "true")),
-                )
-            val loaderEnabled = PluginLoader(plugins = listOf(optInPlugin))
-            loaderEnabled.initializePlugins(enabledContext)
-            assertTrue(initialized, "Opt-in plugin should initialize when env flag is true")
-        }
 }

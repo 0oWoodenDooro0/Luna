@@ -84,7 +84,6 @@ src/test/kotlin/luna/mcp/McpClientCommandTest.kt=32
 src/test/kotlin/luna/mcp/McpSecurityTest.kt=9
 src/test/kotlin/luna/mcp/McpWebhookCommandTest.kt=20
 src/test/kotlin/luna/mcp/McpWebhookManageCommandTest.kt=16
-src/test/kotlin/luna/plugin/PluginContractTest.kt=1
 src/test/kotlin/luna/plugin/PluginIntegrationTest.kt=6
 src/test/kotlin/luna/plugin/PluginLoaderTest.kt=1
 src/test/kotlin/luna/preview/PreviewSettingsStorageTest.kt=23

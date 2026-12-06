@@ -188,6 +188,13 @@ class GeminiDecisionConfigTest {
 
             assertEquals(2, capturedInstructions.size)
             assertEquals("Only reply when Luna is asked about Rust or Kotlin.", capturedInstructions[0])
-            assertEquals(GeminiDecisionClient.DEFAULT_INSTRUCTIONS, capturedInstructions[1])
+            val transmittedDefault = capturedInstructions[1] ?: ""
+            assertEquals(GeminiDecisionClient.DEFAULT_INSTRUCTIONS, transmittedDefault)
+            assertTrue(transmittedDefault.contains("Answer true when:"), "Expected 'Answer true when:' criteria header in DEFAULT_INSTRUCTIONS")
+            assertTrue(transmittedDefault.contains("Answer false when:"), "Expected 'Answer false when:' criteria header in DEFAULT_INSTRUCTIONS")
+            assertTrue(
+                transmittedDefault.contains("Luna recently spoke in [Recent Context]"),
+                "Expected anti-hijack clause in DEFAULT_INSTRUCTIONS",
+            )
         }
 }

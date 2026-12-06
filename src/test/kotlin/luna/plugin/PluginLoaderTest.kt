@@ -145,102 +145,57 @@ class PluginLoaderTest {
         }
 
     @Test
-    fun `plugin loader ignores removed plugins dot name dot enabled key`() =
+    fun `plugin loader ignores removed legacy disable keys`() =
         runTest {
-            var initialized = false
-            val plugin =
-                object : LunaPlugin {
-                    override val name: String = "optional-plugin"
-
-                    override suspend fun initialize(context: PluginContext) {
-                        initialized = true
-                    }
-                }
-
-            val loader = PluginLoader(plugins = listOf(plugin))
-            val context =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
-                    env =
-                        EnvReader.of(
-                            mapOf(
-                                "PLUGINS_OPTIONAL_PLUGIN_ENABLED" to "true",
-                                "plugins.optional-plugin.enabled" to "false",
-                            ),
-                        ),
+            val cases =
+                listOf(
+                    Triple(
+                        "optional-plugin",
+                        "PLUGINS_OPTIONAL_PLUGIN_ENABLED",
+                        "plugins.optional-plugin.enabled" to "false",
+                    ),
+                    Triple(
+                        "feature-x",
+                        "PLUGINS_FEATURE_X_ENABLED",
+                        "plugins.disabled" to "feature-y, feature-x, feature-z",
+                    ),
+                    Triple(
+                        "social-preview",
+                        "PLUGINS_SOCIAL_PREVIEW_ENABLED",
+                        "PLUGINS_DISABLED" to "undercover, social-preview",
+                    ),
                 )
 
-            loader.initializePlugins(context)
-            assertTrue(initialized, "Removed dotted key plugins.optional-plugin.enabled must be ignored")
-            assertEquals(1, loader.plugins.size)
-        }
+            for ((pluginName, enabledKey, legacyEntry) in cases) {
+                var initialized = false
+                val plugin =
+                    object : LunaPlugin {
+                        override val name: String = pluginName
 
-    @Test
-    fun `plugin loader ignores removed plugins dot disabled key`() =
-        runTest {
-            var initialized = false
-            val plugin =
-                object : LunaPlugin {
-                    override val name: String = "feature-x"
-
-                    override suspend fun initialize(context: PluginContext) {
-                        initialized = true
+                        override suspend fun initialize(context: PluginContext) {
+                            initialized = true
+                        }
                     }
-                }
 
-            val loader = PluginLoader(plugins = listOf(plugin))
-            val context =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
-                    env =
-                        EnvReader.of(
-                            mapOf(
-                                "PLUGINS_FEATURE_X_ENABLED" to "true",
-                                "plugins.disabled" to "feature-y, feature-x, feature-z",
+                val loader = PluginLoader(plugins = listOf(plugin))
+                val context =
+                    DefaultPluginContext(
+                        kord = mockk(relaxed = true),
+                        routing = mockk(relaxed = true),
+                        database = mockk(relaxed = true),
+                        env =
+                            EnvReader.of(
+                                mapOf(
+                                    enabledKey to "true",
+                                    legacyEntry,
+                                ),
                             ),
-                        ),
-                )
+                    )
 
-            loader.initializePlugins(context)
-            assertTrue(initialized, "Removed key plugins.disabled must be ignored")
-            assertEquals(1, loader.plugins.size)
-        }
-
-    @Test
-    fun `plugin loader ignores removed PLUGINS_DISABLED env variable`() =
-        runTest {
-            var initialized = false
-            val plugin =
-                object : LunaPlugin {
-                    override val name: String = "social-preview"
-
-                    override suspend fun initialize(context: PluginContext) {
-                        initialized = true
-                    }
-                }
-
-            val loader = PluginLoader(plugins = listOf(plugin))
-            val context =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
-                    env =
-                        EnvReader.of(
-                            mapOf(
-                                "PLUGINS_SOCIAL_PREVIEW_ENABLED" to "true",
-                                "PLUGINS_DISABLED" to "undercover, social-preview",
-                            ),
-                        ),
-                )
-
-            loader.initializePlugins(context)
-            assertTrue(initialized, "Removed key PLUGINS_DISABLED must be ignored")
-            assertEquals(1, loader.plugins.size)
+                loader.initializePlugins(context)
+                assertTrue(initialized, "Removed legacy key ${legacyEntry.first} must be ignored")
+                assertEquals(1, loader.plugins.size, "Plugin $pluginName must stay enabled when ${legacyEntry.first} is set")
+            }
         }
 
     @Test

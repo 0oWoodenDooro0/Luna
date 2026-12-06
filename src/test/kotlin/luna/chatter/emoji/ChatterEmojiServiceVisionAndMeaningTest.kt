@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import dev.kord.common.entity.Snowflake
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -15,6 +16,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -320,22 +322,28 @@ class ChatterEmojiServiceVisionAndMeaningTest {
             val inFlight = AtomicInteger(0)
             val maxObservedConcurrency = AtomicInteger(0)
             val totalCalls = AtomicInteger(0)
+            val testDispatcher = StandardTestDispatcher(testScheduler)
             val engine =
-                MockEngine {
-                    totalCalls.incrementAndGet()
-                    val current = inFlight.incrementAndGet()
-                    maxObservedConcurrency.updateAndGet { prev -> maxOf(prev, current) }
-                    try {
-                        delay(300L)
-                        respond(
-                            content = jsonInteractionResponse("慢速表情"),
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                        )
-                    } finally {
-                        inFlight.decrementAndGet()
-                    }
-                }
+                MockEngine(
+                    MockEngineConfig().apply {
+                        dispatcher = testDispatcher
+                        addHandler {
+                            totalCalls.incrementAndGet()
+                            val current = inFlight.incrementAndGet()
+                            maxObservedConcurrency.updateAndGet { prev -> maxOf(prev, current) }
+                            try {
+                                delay(300L)
+                                respond(
+                                    content = jsonInteractionResponse("慢速表情"),
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                                )
+                            } finally {
+                                inFlight.decrementAndGet()
+                            }
+                        }
+                    },
+                )
 
             val logbackLogger = LoggerFactory.getLogger("luna.chatter.emoji") as Logger
             val appender = ListAppender<ILoggingEvent>().apply { start() }
@@ -347,9 +355,12 @@ class ChatterEmojiServiceVisionAndMeaningTest {
                         visionModel = "gemini-2.5-flash-lite",
                         interactionClient = createInteractionClient(engine),
                         apiKey = "test-key",
+                        timeSource = { testScheduler.currentTime },
                         visionMaxConcurrency = 2,
                         visionRoundTimeoutMs = 120L,
-                    )
+                    ).apply {
+                        visionDispatcher = testDispatcher
+                    }
 
                 val poolEmojis =
                     (1..4).map { idx ->

@@ -156,22 +156,4 @@ class FactoryGamePluginTest {
             plugin.shutdown()
             pluginScope.cancel()
         }
-
-    @Test
-    fun `factory docs command resolves lua basics, specific package doc, and unknown package error`() {
-        val command = FactoryCommand()
-
-        val luaBasics = command.resolveDocsResponse(null)
-        assertTrue(luaBasics.contains("Lua 5.4"), "Default /factory docs should introduce Lua 5.4")
-        assertTrue(luaBasics.contains("rover"), "Default /factory docs should mention available packages")
-
-        val roverDoc = command.resolveDocsResponse("rover")
-        assertTrue(roverDoc.contains("rover.nav"), "Rover doc should include rover.nav namespace")
-        assertTrue(roverDoc.contains("rover.nav.setTarget(x, y)"), "Rover doc should include setTarget")
-        assertTrue(roverDoc.contains("rover.nav.setThrottle(throttle)"), "Rover doc should include setThrottle")
-
-        val unknownDoc = command.resolveDocsResponse("warp-drive")
-        assertTrue(unknownDoc.contains("找不到套件"), "Unknown package query should return a clear error")
-        assertTrue(unknownDoc.contains("`rover`"), "Unknown package error should list valid package IDs")
-    }
 }

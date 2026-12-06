@@ -2,6 +2,7 @@ package luna.chatter.memory
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpHeaders
@@ -11,6 +12,8 @@ import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -407,19 +410,25 @@ class ChatterMemoryToolIntegrationTest {
 
     @Test
     fun `slow or failing memory tool triggers fail-open unavailable notice and still produces reply`() =
-        runBlocking {
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
             val embeddingClient =
                 GeminiEmbeddingClient(
                     httpClient =
                         createMockHttpClient(
-                            MockEngine { _ ->
-                                delay(300L)
-                                respond(
-                                    content = mockEmbeddingResponseJson(),
-                                    status = HttpStatusCode.OK,
-                                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                                )
-                            },
+                            MockEngine(
+                                MockEngineConfig().apply {
+                                    dispatcher = testDispatcher
+                                    addHandler { _ ->
+                                        delay(300L)
+                                        respond(
+                                            content = mockEmbeddingResponseJson(),
+                                            status = HttpStatusCode.OK,
+                                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                                        )
+                                    }
+                                },
+                            ),
                         ),
                     apiKey = "test-api-key",
                 )

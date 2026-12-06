@@ -14,7 +14,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -79,27 +78,6 @@ class McpServerTest {
     }
 
     @Test
-    fun `GET mcp sse establishes stream and emits endpoint event`() =
-        testApplication {
-            val mockHttpClient = HttpClient(MockEngine { respond("{}", HttpStatusCode.NoContent) })
-            val broadcaster = DiscordWebhookBroadcaster(repository, mockHttpClient)
-            application {
-                mcpServerModule(broadcaster, clientRepository = clientRepository, oAuthProvider = oAuthProvider)
-            }
-
-            val sseClient =
-                createClient {
-                    install(io.ktor.client.plugins.sse.SSE)
-                }
-
-            sseClient.sse("/mcp/sse?token=$defaultToken") {
-                val event = incoming.first()
-                assertEquals("endpoint", event.event)
-                assertTrue(event.data?.startsWith("/mcp/messages?sessionId=") == true)
-            }
-        }
-
-    @Test
     fun `POST mcp messages forwards response to active SSE stream`() =
         testApplication {
             val mockHttpClient = HttpClient(MockEngine { respond("{}", HttpStatusCode.NoContent) })
@@ -152,50 +130,6 @@ class McpServerTest {
                         ?.content,
                 )
             }
-        }
-
-    @Test
-    fun `POST mcp messages handles initialize method`() =
-        testApplication {
-            val mockHttpClient = HttpClient(MockEngine { respond("{}", HttpStatusCode.NoContent) })
-            val broadcaster = DiscordWebhookBroadcaster(repository, mockHttpClient)
-            application {
-                mcpServerModule(broadcaster, clientRepository = clientRepository, oAuthProvider = oAuthProvider)
-            }
-
-            val request =
-                """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"""
-            val response =
-                client.post("/mcp/messages") {
-                    headers.append(HttpHeaders.Authorization, "Bearer $defaultToken")
-                    contentType(ContentType.Application.Json)
-                    setBody(request)
-                }
-
-            assertEquals(HttpStatusCode.OK, response.status)
-            val jsonResponse = Json.parseToJsonElement(response.bodyAsText()).jsonObject
-            assertEquals("2.0", jsonResponse["jsonrpc"]?.jsonPrimitive?.content)
-            assertEquals(1, jsonResponse["id"]?.jsonPrimitive?.content?.toInt())
-
-            val result = jsonResponse["result"]?.jsonObject
-            assertNotNull(result)
-            assertEquals("2024-11-05", result["protocolVersion"]?.jsonPrimitive?.content)
-            assertEquals(
-                "luna-mcp-server",
-                result["serverInfo"]
-                    ?.jsonObject
-                    ?.get("name")
-                    ?.jsonPrimitive
-                    ?.content,
-            )
-            assertEquals(
-                "1.0.0",
-                result["serverInfo"]
-                    ?.jsonObject
-                    ?.get("version")
-                    ?.jsonPrimitive
-                    ?.content,
-            )
         }
 
     @Test

@@ -378,45 +378,74 @@ class BoundedChannelBurstCoordinatorTest {
     fun `evicts eldest channel entry when active channels exceed maxEntries`() =
         runTest {
             val coordinator = BoundedChannelBurstCoordinator(maxEntries = 2)
-            val gate1 = CompletableDeferred<Unit>()
             val gate2 = CompletableDeferred<Unit>()
-            val entered1 = CompletableDeferred<Unit>()
             val entered2 = CompletableDeferred<Unit>()
+            val gate3 = CompletableDeferred<Unit>()
+            val entered3 = CompletableDeferred<Unit>()
 
+            // Channel 1 stays in DEBOUNCING with a coalesced waiter (eldest entry)
             val r1 =
                 async {
                     coordinator.executeWithDebounce(Snowflake(1L), Snowflake(101L), Snowflake(10L), false) { _, _ ->
-                        entered1.complete(Unit)
-                        gate1.await()
                         true
                     }
                 }
-            entered1.await()
+            runCurrent()
+            val r1Waiter =
+                async {
+                    coordinator.executeWithDebounce(Snowflake(1L), Snowflake(102L), Snowflake(11L), false) { _, _ ->
+                        true
+                    }
+                }
+            runCurrent()
 
+            // Channel 2 opens after channel 1 (newer entry)
             val r2 =
                 async {
-                    coordinator.executeWithDebounce(Snowflake(2L), Snowflake(102L), Snowflake(11L), false) { _, _ ->
+                    coordinator.executeWithDebounce(Snowflake(2L), Snowflake(201L), Snowflake(20L), false) { _, _ ->
                         entered2.complete(Unit)
                         gate2.await()
                         true
                     }
                 }
-            entered2.await()
+            runCurrent()
             assertEquals(2, coordinator.size)
 
+            // Opening channel 3 evicts eldest channel 1 (DEBOUNCING) and completes its runner and waiter with false
             val r3 =
                 async {
-                    coordinator.executeWithDebounce(Snowflake(3L), Snowflake(103L), Snowflake(12L), false) { _, _ ->
+                    coordinator.executeWithDebounce(Snowflake(3L), Snowflake(301L), Snowflake(30L), false) { _, _ ->
+                        entered3.complete(Unit)
+                        gate3.await()
                         true
                     }
                 }
+            runCurrent()
+            assertFalse(coordinator.isActive(1L), "Eldest debouncing channel 1 should be evicted")
+            assertEquals(2, coordinator.size)
+            assertFalse(r1.await(), "Evicted debouncing runner on channel 1 should return false")
+            assertFalse(r1Waiter.await(), "Evicted debouncing waiter on channel 1 should return false")
+
+            // Let channels 2 and 3 finish debouncing and enter EXECUTING (channel 2 is now eldest)
+            advanceTimeBy(2_000L)
+            runCurrent()
+            entered2.await()
+            entered3.await()
+
+            // Opening channel 4 evicts eldest channel 2 (EXECUTING) and cancels its execution job
+            val r4 =
+                async {
+                    coordinator.executeWithDebounce(Snowflake(4L), Snowflake(401L), Snowflake(40L), false) { _, _ ->
+                        true
+                    }
+                }
+            gate3.complete(Unit)
             advanceUntilIdle()
 
-            assertFalse(r1.await(), "Eldest channel 1 should have been evicted and cancelled")
-            assertFalse(coordinator.isActive(1L))
-            gate2.complete(Unit)
-            assertTrue(r2.await())
-            assertTrue(r3.await())
+            assertFalse(r2.await(), "Eldest executing channel 2 should have been evicted and cancelled")
+            assertFalse(coordinator.isActive(2L), "Channel 2 should be inactive after eviction")
+            assertTrue(r3.await(), "Channel 3 should complete normally")
+            assertTrue(r4.await(), "Channel 4 should complete normally")
             assertEquals(0, coordinator.size)
         }
 }

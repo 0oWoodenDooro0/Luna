@@ -167,6 +167,7 @@ class JsonlAiTraceRecorder internal constructor(
     private val clock: Clock = Clock.systemUTC(),
     private val emitCorrelationLog: Boolean = true,
     private val beforeWriteHook: (() -> Unit)? = null,
+    private val afterWriteHook: () -> Unit = {},
 ) : AiTraceRecorder {
     constructor(
         traceDir: Path,
@@ -185,6 +186,7 @@ class JsonlAiTraceRecorder internal constructor(
         clock = clock,
         emitCorrelationLog = emitCorrelationLog,
         beforeWriteHook = null,
+        afterWriteHook = {},
     )
 
     private val logger = LoggerFactory.getLogger(JsonlAiTraceRecorder::class.java)
@@ -313,6 +315,7 @@ class JsonlAiTraceRecorder internal constructor(
                     pruneRetention(today, currentTargetFile = targetFile)
                     bytesSincePrune = 0L
                 }
+                afterWriteHook()
             } catch (e: Exception) {
                 emitWarn(
                     operation = "writeTrace",

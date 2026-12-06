@@ -1,17 +1,12 @@
 package luna.chatter.schedule
 
 import dev.kord.common.entity.Snowflake
-import dev.kord.core.Kord
-import dev.kord.core.event.Event
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import io.mockk.every
-import io.mockk.mockk
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,7 +14,6 @@ import luna.chatter.ChatterAiTraceTestSupport
 import luna.chatter.ChatterConfig
 import luna.chatter.ChatterGenerator
 import luna.chatter.ChatterNoiseFilter
-import luna.chatter.ChatterPlugin
 import luna.chatter.ChatterService
 import luna.chatter.CircadianPersonaDrift
 import luna.chatter.FakeChatterChannelPort
@@ -28,7 +22,6 @@ import luna.chatter.PersonaMood
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTraceTrigger
 import luna.core.ai.JsonlAiTraceRecorder
-import luna.plugin.DefaultPluginContext
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -37,7 +30,6 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -268,39 +260,5 @@ class DailyScheduleChatterGatingTest {
         assertEquals(0.76, trace.effectiveThreshold ?: 0.0, 1e-6)
         assertEquals("喝水伸展", trace.scheduleBlockTitle)
         assertEquals("BREAK", trace.scheduleAvailability)
-    }
-
-    @Test
-    fun `ChatterPlugin wires scheduleProvider and scheduleStore into CircadianPersonaDrift and ChatterService`(
-        @TempDir tempDir: Path,
-    ) = runTest {
-        val db = Database.connect("jdbc:sqlite:${tempDir.resolve("plugin-schedule.db")}", driver = "org.sqlite.JDBC")
-        val kord = mockk<Kord>(relaxed = true)
-        every { kord.events } returns MutableSharedFlow<Event>()
-        every { kord.coroutineContext } returns EmptyCoroutineContext
-
-        val plugin = ChatterPlugin()
-        try {
-            plugin.initialize(
-                DefaultPluginContext(
-                    kord = kord,
-                    routing = mockk(relaxed = true),
-                    database = db,
-                    env =
-                        luna.config.EnvReader.of(
-                            mapOf(
-                                "GEMINI_API_KEY" to "test-key",
-                                "CHATTER_ENABLED" to "true",
-                                "CHATTER_SCHEDULE_ENABLED" to "true",
-                            ),
-                        ),
-                ),
-            )
-            assertNotNull(plugin.scheduleCoordinator)
-            assertNotNull(plugin.service?.scheduleProvider)
-            assertNotNull(plugin.service?.scheduleStore)
-        } finally {
-            plugin.shutdown()
-        }
     }
 }

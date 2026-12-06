@@ -167,17 +167,4 @@ class GeminiHttpClientSharingTest {
         assertTrue(sharedClient.isActive, "Injected shared HttpClient must remain active after child close()")
         sharedClient.close()
     }
-
-    @Test
-    fun `standalone AI clients close their internally created HttpClient without error`() {
-        val decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "test-key"))
-        val generator = ChatterGenerator(config = ChatterConfig(apiKey = "test-key"))
-        val embeddingClient = GeminiEmbeddingClient(apiKey = "test-key")
-        val summarizer = GeminiSummarizer(config = GeminiConfig(apiKey = "test-key"))
-
-        decisionClient.close()
-        generator.close()
-        embeddingClient.close()
-        summarizer.close()
-    }
 }

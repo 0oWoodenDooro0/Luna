@@ -4,7 +4,9 @@ import dev.kord.common.entity.Snowflake
 import dev.kord.core.Kord
 import dev.kord.core.entity.ReactionEmoji
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -34,7 +36,7 @@ class DefaultChatterEmojiService(
     apiKey: String = "",
     private val applicationEmojiFetcher: (suspend () -> List<GuildCustomEmoji>)? = null,
     private val clock: Clock = Clock.systemUTC(),
-    timeSource: () -> Long = { clock.millis() },
+    private val timeSource: () -> Long = { clock.millis() },
     visionMaxConcurrency: Int = ChatterEmojiVisionResolver.DEFAULT_MAX_CONCURRENCY,
     visionRoundTimeoutMs: Long = ChatterEmojiVisionResolver.DEFAULT_ROUND_TIMEOUT_MS,
     visionFailureCooldownMs: Long = ChatterEmojiVisionResolver.DEFAULT_FAILURE_COOLDOWN_MS,
@@ -48,6 +50,7 @@ class DefaultChatterEmojiService(
 ) : ChatterEmojiService {
     private val logger = LoggerFactory.getLogger(DefaultChatterEmojiService::class.java)
     private val sqliteStore: ChatterEmojiSqliteStore? = database?.let { ChatterEmojiSqliteStore(it, clock) }
+    internal var visionDispatcher: CoroutineDispatcher = Dispatchers.Default
     private val visionResolver: ChatterEmojiVisionResolver? =
         if (sqliteStore != null && interactionClient != null) {
             ChatterEmojiVisionResolver(
@@ -60,6 +63,7 @@ class DefaultChatterEmojiService(
                 maxConcurrency = visionMaxConcurrency,
                 roundTimeoutMs = visionRoundTimeoutMs,
                 failureCooldownMs = visionFailureCooldownMs,
+                dispatcherProvider = { visionDispatcher },
             ).takeIf { it.isEnabled }
         } else {
             null
@@ -103,24 +107,12 @@ class DefaultChatterEmojiService(
     override suspend fun recordMessageUsage(
         guildId: Snowflake?,
         content: String,
-    ) {
-        recordMessageUsageInternal(
-            guildId = guildId,
-            content = content,
-            extraKnownAppIds = emptySet(),
-        )
-    }
+    ) = recordMessageUsageInternal(guildId = guildId, content = content, extraKnownAppIds = emptySet())
 
     override suspend fun recordReactionUsage(
         guildId: Snowflake?,
         emoji: ReactionEmoji,
-    ) {
-        recordReactionUsageInternal(
-            guildId = guildId,
-            emoji = emoji,
-            extraKnownAppIds = emptySet(),
-        )
-    }
+    ) = recordReactionUsageInternal(guildId = guildId, emoji = emoji, extraKnownAppIds = emptySet())
 
     override fun beginTurn(
         channelId: Snowflake,
@@ -532,7 +524,7 @@ class DefaultChatterEmojiService(
 
             if (unattempted.isNotEmpty() && (effectiveTimeoutMs == null || effectiveTimeoutMs > 0L)) {
                 roundBudget?.markAttempted(unattempted)
-                val callStartedAtNanos = System.nanoTime()
+                val callStartedAtMs = timeSource()
                 try {
                     resolver.resolveMissing(unattempted, timeoutMs = effectiveTimeoutMs)
                 } catch (e: CancellationException) {
@@ -544,7 +536,7 @@ class DefaultChatterEmojiService(
                         e.message,
                     )
                 } finally {
-                    roundBudget?.recordVisionElapsedNanos(System.nanoTime() - callStartedAtNanos)
+                    roundBudget?.recordVisionElapsedNanos((timeSource() - callStartedAtMs).coerceAtLeast(0L) * 1_000_000L)
                 }
                 return
             }

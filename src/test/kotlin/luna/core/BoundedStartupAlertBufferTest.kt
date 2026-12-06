@@ -9,11 +9,11 @@ import dev.kord.common.entity.Snowflake
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import luna.config.EnvReader
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
@@ -231,9 +231,11 @@ class BoundedStartupAlertBufferTest {
                 notifier.submit(makeEvent(2, severity = ErrorAlertSeverity.ERROR, message = "Plugin init error #2"))
                 notifier.submit(makeEvent(3, severity = ErrorAlertSeverity.WARN, message = "Startup warning #3"))
 
-                // Give background worker thread time to drain channel into startup buffer
+                // Wait deterministically for background worker to buffer all 3 pre-ready events
                 withContext(Dispatchers.Default) {
-                    delay(50)
+                    withTimeout(2_000L) {
+                        notifier.awaitStartupBufferedCount(3)
+                    }
                 }
                 assertTrue(delivered.isEmpty(), "Pre-ready alerts must not dispatch before ReadyEvent (onReady)")
 
@@ -348,7 +350,9 @@ class BoundedStartupAlertBufferTest {
                 host.start(loginKord = false)
 
                 withContext(Dispatchers.Default) {
-                    delay(50)
+                    withTimeout(2_000L) {
+                        host.ownerErrorNotifier.awaitStartupBufferedCount(2)
+                    }
                 }
                 assertTrue(delivered.isEmpty(), "Startup plugin error must stay buffered before Kord ReadyEvent")
 

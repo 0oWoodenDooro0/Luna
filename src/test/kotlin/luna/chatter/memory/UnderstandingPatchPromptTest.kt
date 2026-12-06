@@ -38,6 +38,14 @@ class UnderstandingPatchPromptTest {
                 instruction.contains("DELETE"),
             "SYSTEM_INSTRUCTION must document all patch actions",
         )
+        assertTrue(
+            instruction.contains("relationshipUpdates"),
+            "SYSTEM_INSTRUCTION must document relationshipUpdates, got:\n$instruction",
+        )
+        assertTrue(
+            instruction.contains("targetUserId") && instruction.contains("affinityDelta") && instruction.contains("toneStyle"),
+            "SYSTEM_INSTRUCTION must document targetUserId, affinityDelta, and toneStyle",
+        )
     }
 
     @Test
@@ -148,19 +156,6 @@ class UnderstandingPatchPromptTest {
         assertTrue(prompt.contains("playful sarcasm"), "Expected toneStyle for Alice in prompt, got:\n$prompt")
         assertTrue(prompt.contains("DISLIKED"), "Expected DISLIKED tier for Bob in prompt, got:\n$prompt")
         assertTrue(prompt.contains("-45"), "Expected affinityScore -45 for Bob in prompt, got:\n$prompt")
-    }
-
-    @Test
-    fun `system instruction documents relationshipUpdates schema`() {
-        val instruction = UnderstandingPatchPrompt.SYSTEM_INSTRUCTION
-        assertTrue(
-            instruction.contains("relationshipUpdates"),
-            "SYSTEM_INSTRUCTION must document relationshipUpdates, got:\n$instruction",
-        )
-        assertTrue(
-            instruction.contains("targetUserId") && instruction.contains("affinityDelta") && instruction.contains("toneStyle"),
-            "SYSTEM_INSTRUCTION must document targetUserId, affinityDelta, and toneStyle",
-        )
     }
 
     @Test

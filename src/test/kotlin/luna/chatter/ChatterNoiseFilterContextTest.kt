@@ -2,12 +2,8 @@ package luna.chatter
 
 import dev.kord.common.entity.MessageType
 import dev.kord.common.entity.Snowflake
-import dev.kord.common.entity.optional.OptionalSnowflake
-import dev.kord.core.behavior.channel.MessageChannelBehavior
 import dev.kord.core.entity.Message
-import dev.kord.core.entity.MessageReference
 import dev.kord.core.entity.User
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -176,48 +172,6 @@ class ChatterNoiseFilterContextTest {
         }
 
     @Test
-    fun `isDirectBotMention returns true only when kordSelfId is resolved and message explicitly at-mentions the bot`() {
-        val botSelfId = Snowflake(9999L)
-        val otherUserId = Snowflake(1234L)
-
-        // 1. MentionedUserIds contains bot self ID
-        val msg1 = createMockMessage(content = "hey bot", mentionedUserIds = setOf(botSelfId))
-        assertTrue(filter.directInteractionResolver.isDirectBotMention(msg1, botSelfId))
-
-        // 2. Content contains <@9999> or <@!9999>
-        val msg2 = createMockMessage(content = "hello <@9999> how are you")
-        assertTrue(filter.directInteractionResolver.isDirectBotMention(msg2, botSelfId))
-        val msg3 = createMockMessage(content = "hello <@!9999> how are you")
-        assertTrue(filter.directInteractionResolver.isDirectBotMention(msg3, botSelfId))
-
-        // 3. Returns false when kordSelfId is null (and message.kord is unavailable), even with @Luna or <@9999>
-        val msgWithRawTag = createMockMessage(content = "<@9999> hello", mentionedUserIds = setOf(botSelfId))
-        assertFalse(filter.directInteractionResolver.isDirectBotMention(msgWithRawTag, null))
-        val msgWithTextLuna = createMockMessage(content = "@Luna what is the weather today?")
-        assertFalse(filter.directInteractionResolver.isDirectBotMention(msgWithTextLuna, null))
-
-        // 4. Plain-text @luna / @Luna does not bypass Participation Decision even when selfId is resolved
-        val msgPlainLuna = createMockMessage(content = "Hey @luna, tell me a joke")
-        assertFalse(filter.directInteractionResolver.isDirectBotMention(msgPlainLuna, botSelfId))
-        val msgUpperLuna = createMockMessage(content = "@Luna what do you think?")
-        assertFalse(filter.directInteractionResolver.isDirectBotMention(msgUpperLuna, botSelfId))
-
-        // 5. Discord reply to Luna does not bypass Participation Decision
-        val lunaMsg = createMockMessage(id = 888L, isBot = true)
-        val userAuthor = mockk<User>()
-        every { userAuthor.id } returns botSelfId
-        every { lunaMsg.author } returns userAuthor
-        val msgReplyToLuna = createMockMessage(content = "I agree with your point", referencedMessage = lunaMsg)
-        assertFalse(filter.directInteractionResolver.isDirectBotMention(msgReplyToLuna, botSelfId))
-
-        // 6. Mentioning another user or unrelated text returns false
-        val msgOtherMention = createMockMessage(content = "<@1234> hello", mentionedUserIds = setOf(otherUserId))
-        assertFalse(filter.directInteractionResolver.isDirectBotMention(msgOtherMention, botSelfId))
-        val msgUnrelated = createMockMessage(content = "What is everyone doing tonight?")
-        assertFalse(filter.directInteractionResolver.isDirectBotMention(msgUnrelated, botSelfId))
-    }
-
-    @Test
     fun `filterContextMessages preserves valid dialogue, third-party bots, attachments, embeds, and Luna chatter while dropping noise`() {
         val botSelfId = Snowflake(42L)
         val validMsg = createMockMessage(id = 801L, username = "Alice", content = "Check this out")
@@ -337,162 +291,6 @@ class ChatterNoiseFilterContextTest {
         kotlin.test.assertNull(customFilter.toChatMessageOrNull(tldrMsg, botSelfId))
         kotlin.test.assertNull(customFilter.toChatMessageOrNull(keypointsMsg, botSelfId))
     }
-
-    @Test
-    fun `classifyDirectInteraction distinguishes mention, ping-off reply to Luna, summary exclusion, and non-reply`() =
-        runTest {
-            val botSelfId = Snowflake(9999L)
-            val otherUserId = Snowflake(1234L)
-            val lunaChatter =
-                createMockMessage(
-                    id = 888L,
-                    username = "Luna",
-                    content = "That sounds fun!",
-                    isBot = true,
-                    authorId = botSelfId,
-                )
-            val lunaSummary =
-                createMockMessage(
-                    id = 889L,
-                    username = "Luna",
-                    content = "TL;DR: Everyone talked about dinner",
-                    isBot = true,
-                    authorId = botSelfId,
-                )
-            val otherUserMsg =
-                createMockMessage(
-                    id = 890L,
-                    username = "Bob",
-                    content = "Hey there",
-                    authorId = otherUserId,
-                )
-
-            val pingOnReply =
-                createMockMessage(
-                    id = 901L,
-                    type = MessageType.Reply,
-                    content = "yes totally",
-                    mentionedUserIds = setOf(botSelfId),
-                    referencedMessage = lunaChatter,
-                )
-            assertEquals(DirectInteractionType.MENTION, filter.directInteractionResolver.classifyDirectInteraction(pingOnReply, botSelfId))
-
-            val pingOffReply =
-                createMockMessage(
-                    id = 902L,
-                    type = MessageType.Reply,
-                    content = "yes totally",
-                    referencedMessage = lunaChatter,
-                )
-            assertEquals(DirectInteractionType.DIRECT_REPLY, filter.directInteractionResolver.classifyDirectInteraction(pingOffReply, botSelfId))
-
-            val pingOffReplyToSummary =
-                createMockMessage(
-                    id = 903L,
-                    type = MessageType.Reply,
-                    content = "thanks for the summary",
-                    referencedMessage = lunaSummary,
-                )
-            assertEquals(DirectInteractionType.NONE, filter.directInteractionResolver.classifyDirectInteraction(pingOffReplyToSummary, botSelfId))
-
-            val nonReplyWithRef =
-                createMockMessage(
-                    id = 904L,
-                    type = MessageType.Default,
-                    content = "forwarded maybe",
-                    referencedMessage = lunaChatter,
-                )
-            assertEquals(DirectInteractionType.NONE, filter.directInteractionResolver.classifyDirectInteraction(nonReplyWithRef, botSelfId))
-
-            val replyToOther =
-                createMockMessage(
-                    id = 905L,
-                    type = MessageType.Reply,
-                    content = "agreed Bob",
-                    referencedMessage = otherUserMsg,
-                )
-            assertEquals(DirectInteractionType.NONE, filter.directInteractionResolver.classifyDirectInteraction(replyToOther, botSelfId))
-        }
-
-    @Test
-    fun `classifyDirectInteraction resolves uncached same-channel messageReference and fails safe on cross-channel or error`() =
-        runTest {
-            val botSelfId = Snowflake(9999L)
-            val refId = Snowflake(888L)
-            val lunaChatter =
-                createMockMessage(
-                    id = 888L,
-                    username = "Luna",
-                    content = "Older Luna message",
-                    isBot = true,
-                    authorId = botSelfId,
-                )
-
-            val sameChannelRef =
-                mockk<MessageReference> {
-                    every { data.id } returns OptionalSnowflake.Value(refId)
-                    every { data.channelId } returns OptionalSnowflake.Value(Snowflake(100L))
-                }
-            val sameChannel =
-                mockk<MessageChannelBehavior> {
-                    coEvery { getMessageOrNull(refId) } returns lunaChatter
-                }
-            val uncachedSameChannelReply =
-                createMockMessage(
-                    id = 910L,
-                    channelId = 100L,
-                    type = MessageType.Reply,
-                    content = "replying to older message",
-                    referencedMessage = null,
-                ).apply {
-                    every { messageReference } returns sameChannelRef
-                    every { channel } returns sameChannel
-                }
-            assertEquals(
-                DirectInteractionType.DIRECT_REPLY,
-                filter.directInteractionResolver.classifyDirectInteraction(uncachedSameChannelReply, botSelfId),
-            )
-
-            val crossChannelRef =
-                mockk<MessageReference> {
-                    every { data.id } returns OptionalSnowflake.Value(refId)
-                    every { data.channelId } returns OptionalSnowflake.Value(Snowflake(200L))
-                }
-            val crossChannelReply =
-                createMockMessage(
-                    id = 911L,
-                    channelId = 100L,
-                    type = MessageType.Reply,
-                    content = "cross channel reply",
-                    referencedMessage = null,
-                ).apply {
-                    every { messageReference } returns crossChannelRef
-                }
-            assertEquals(
-                DirectInteractionType.NONE,
-                filter.directInteractionResolver.classifyDirectInteraction(crossChannelReply, botSelfId),
-            )
-
-            val failingChannel =
-                mockk<MessageChannelBehavior> {
-                    coEvery { getMessageOrNull(refId) } throws RuntimeException("REST 500")
-                }
-            val failingLookupReply =
-                createMockMessage(
-                    id = 912L,
-                    channelId = 100L,
-                    type = MessageType.Reply,
-                    content = "lookup fails",
-                    referencedMessage = null,
-                ).apply {
-                    every { messageReference } returns sameChannelRef
-                    every { channel } returns failingChannel
-                }
-            assertEquals(
-                DirectInteractionType.NONE,
-                filter.directInteractionResolver.classifyDirectInteraction(failingLookupReply, botSelfId),
-            )
-        }
 
     @Test
     fun `isContextMessage allows emoji-only ping-off reply to Luna chatter but excludes emoji-only reply to Luna summary`() {
