@@ -1,6 +1,6 @@
 # Plugin Interaction Seams and Factory Game Architecture
 
-Status: accepted
+Status: partially superseded by ADR 0034 (PluginContext seams retained; Factory Game extracted)
 
 ## Context
 Luna hosts independent features as `LunaPlugin` implementations discovered via `ServiceLoader` and wired through `PluginContext`. Integrating a continuous, interactive programmable factory game (`Factory Game`) exposed three structural gaps in `luna.plugin`:

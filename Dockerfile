@@ -11,7 +11,6 @@ COPY libs/socialpeek/build.gradle.kts ./libs/socialpeek/
 COPY libs/config/build.gradle.kts ./libs/config/
 COPY libs/mcp-data/build.gradle.kts ./libs/mcp-data/
 COPY libs/ledger/build.gradle.kts ./libs/ledger/
-COPY libs/factory-game/build.gradle.kts ./libs/factory-game/
 COPY mcp-server/build.gradle.kts ./mcp-server/
 
 # Make gradlew executable and download the Gradle distribution, retrying transient
@@ -31,7 +30,6 @@ RUN ./gradlew dependencies --no-daemon || true
 COPY src ./src
 COPY libs ./libs
 COPY mcp-server ./mcp-server
-COPY docs/factory-game ./docs/factory-game
 COPY .env.example ./.env.example
 
 # Build the fat jar and mcp-server distribution

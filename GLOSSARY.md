@@ -312,40 +312,4 @@ _Avoid_: Bot ping, forced trigger, direct chat, mention-only trigger
 The centralized Discord interaction dispatcher provided via `Plugin Context` that routes Slash Commands by root command name and Button, Select Menu, and Modal Submit interactions by custom-ID prefix to their owning `Luna Plugin`.
 _Avoid_: Event bus, command registry, Discord handler map
 
-**Factory Game**:
-Luna's programmable automation minigame where players write per-machine Lua firmware to operate a continuous-2D planetary homestead—exploring and mining ore veins, tracking sunlight for power, and trading through a server-wide weekly exchange.
-_Avoid_: Bot RPG, idle game, crafting plugin
-
-**Machine**:
-An individually addressable controllable hardware entity or base facility in `Factory Game` (such as a Rover, Solar Panel, Small Battery, Charging Station, Base Storage, or Exchange/Shop) governed by deterministic simulation rules and, when programmable, bound to its own `Machine Firmware`.
-_Avoid_: Unit, building, device, actor
-
-**Machine Module**:
-A named hardware sub-component installed on a programmable `Machine` that exposes a scoped Lua API namespace (for example, `rover.nav` for navigation target and throttle control rather than flat top-level rover methods).
-_Avoid_: Machine API, sub-object, hardware skill, flat command
-
-**Machine Firmware**:
-The standalone Lua script bound one-to-one to a single programmable `Machine`—starting blank until written by the player—that controls the machine through its `Machine Module` APIs without exposing manual coroutine `yield`, `wait`, or `step` primitives.
-_Avoid_: Bot script, macro, shared array script, behavior tree
-
-**Package Documentation Catalog**:
-The single-source-of-truth registry of `Factory Game` Lua 5.4 basics (`docs/factory-game/lua-basics.md`) and per-namespace package docs (`docs/factory-game/packages/*.md`) shared between repository Markdown documentation and Discord's `/factory docs` command.
-_Avoid_: Help text, command manual, wiki dump
-
-**Timed Hardware Action**:
-A `Machine Module` action with world side effects (such as `rover.scanner.scan`, `rover.drill.mine`, `rover.cargo.unload`, `station.charger.charge`, or `station.rescue.dispatch`) that never exposes a separate execution-precondition gate, transparently yields the owning machine's Lua coroutine across one or more simulation ticks when physically executable, and always reports its outcome via a `status` field.
-_Avoid_: Blocking sleep, explicit yield, instant action, `canX()` gate
-
-**Component Proxy**:
-A read-only view of another `Machine` or base facility obtained via `getComponent(id)` inside `Machine Firmware`. It exposes only telemetry getters and omits all action and setter functions so mutations remain strictly owned by each machine's own firmware.
-_Avoid_: Shared global, remote RPC handle, mutable reference
-
-**Sector Rescan**:
-The ore-vein replenishment mechanism in `Factory Game` that prunes depleted veins and populates unoccupied 2D coordinates with fresh unknown veins up to the map cap—running automatically once per game week (7 game days), with player-programmable triggering planned for a future phase.
-_Avoid_: Map reset, vein respawn timer, world wipe
-
-**Weekly Exchange**:
-The guild-wide shared order board in `Factory Game` that rotates every real-world Monday (`00:00 UTC+8`), publishing 6 randomized ore fulfillment orders (ore type, required quantity, and credit reward) to incentivize storage planning and adaptive mining firmware.
-_Avoid_: Global shop, daily market, player auction house
-
 

@@ -1,6 +1,6 @@
 # Factory Game Phase 1 Lua Runtime, Simulation Scheduling, and World Boundaries
 
-Status: accepted
+Status: superseded by ADR 0034
 
 ## Context
 ADR 0031 established `:libs:factory-game`, `FactoryGamePlugin`, and the Phase 1 `Machine` specifications (`docs/factory-game/machines/*.md`). Implementing playable Phase 1 gameplay under Luna's `-Xmx384m -XX:+UseSerialGC` container (`eclipse-temurin:17-jre-jammy`, `amd64`/`arm64` glibc) requires four hard-to-reverse runtime and gameplay decisions:

@@ -214,8 +214,6 @@ object EnvSchemaAuditor {
             EnvVarSchema("PLUGINS_SOCIAL_PREVIEW_ENABLED", isRequired = false, defaultValue = "false", section = 4),
             EnvVarSchema("PLUGINS_SUMMARIZER_ENABLED", isRequired = false, defaultValue = "false", section = 4),
             EnvVarSchema("PLUGINS_UNDERCOVER_ENABLED", isRequired = false, defaultValue = "false", section = 4),
-            EnvVarSchema("PLUGINS_FACTORY_GAME_ENABLED", isRequired = false, defaultValue = "false", section = 4),
-            EnvVarSchema("FACTORY_GAME_DB_PATH", isRequired = false, defaultValue = "./.data/factory-game.db", section = 4),
             EnvVarSchema("MCP_PORT", isRequired = false, defaultValue = "8081", section = 5),
             EnvVarSchema("MCP_DB_PATH", isRequired = false, defaultValue = "./.data/luna.db", section = 5),
             EnvVarSchema("MCP_PUBLIC_BASE_URL", isRequired = false, defaultValue = "https://woodendoor.website", section = 5),
