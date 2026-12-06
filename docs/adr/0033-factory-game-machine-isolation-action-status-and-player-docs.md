@@ -1,6 +1,6 @@
 # Factory Game Machine Isolation, Action Status Contract, and Player Docs
 
-Status: accepted (amends ADR 0032)
+Status: superseded by ADR 0034
 
 ## Context
 ADR 0032 established Phase 1's Lua 5.4 runtime and fixed `5s` simulation tick, but injected shared base tables (`grid`, `station`, `base`, `market`) as globals into every machine, allowed `solar-panel` firmware to execute `station.rescue.dispatch()`, performed rover charging passively without station firmware, returned `{ ok, error }` alongside a `canDispatch()` precondition helper, and included full gameplay code examples in `docs/factory-game/`. These blurred machine ownership boundaries and handed players ready-made scripts instead of pure hardware specifications.

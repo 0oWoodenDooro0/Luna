@@ -297,7 +297,7 @@ class PluginLoaderTest {
         runTest {
             val plugin =
                 object : LunaPlugin {
-                    override val name: String = "factory-game"
+                    override val name: String = "sample-plugin"
 
                     override suspend fun initialize(context: PluginContext) {}
                 }
@@ -319,9 +319,9 @@ class PluginLoaderTest {
             val infoMessages = events.filter { it.level == Level.INFO }.map { it.formattedMessage }
             assertTrue(
                 infoMessages.any { msg ->
-                    msg.contains("factory-game") &&
+                    msg.contains("sample-plugin") &&
                         msg.contains("disabled_by_config") &&
-                        msg.contains("PLUGINS_FACTORY_GAME_ENABLED")
+                        msg.contains("PLUGINS_SAMPLE_PLUGIN_ENABLED")
                 },
                 "Expected INFO log naming skipped plugin, reason, and env key, got: $infoMessages",
             )
