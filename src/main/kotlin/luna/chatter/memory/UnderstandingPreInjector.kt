@@ -85,12 +85,14 @@ open class UnderstandingPreInjector(
                                 userId = cleanAuthorId,
                                 limit = AUTHOR_LIMIT,
                             )
+                        val coreFacts = loadUserLtmFactsFailOpen(cleanGuildId, cleanAuthorId, AUTHOR_CORE_FACT_LIMIT)
                         val relLine = formatRelationshipLine(relationships[cleanAuthorId])
-                        if (relLine != null || entries.isNotEmpty()) {
+                        if (relLine != null || coreFacts.isNotEmpty() || entries.isNotEmpty()) {
                             add(
                                 UnderstandingGroup(
                                     header = "[當前發言者 (uid:$cleanAuthorId)]",
                                     relationshipLine = relLine,
+                                    coreFacts = coreFacts,
                                     entries = entries,
                                 ),
                             )
@@ -103,12 +105,14 @@ open class UnderstandingPreInjector(
                                 userId = speaker.userId,
                                 limit = OTHER_SPEAKER_ENTRY_LIMIT,
                             )
+                        val coreFacts = loadUserLtmFactsFailOpen(cleanGuildId, speaker.userId, OTHER_SPEAKER_CORE_FACT_LIMIT)
                         val relLine = formatRelationshipLine(relationships[speaker.userId])
-                        if (relLine != null || entries.isNotEmpty()) {
+                        if (relLine != null || coreFacts.isNotEmpty() || entries.isNotEmpty()) {
                             add(
                                 UnderstandingGroup(
                                     header = "[近期群友 ${speaker.displayName} (uid:${speaker.userId})]",
                                     relationshipLine = relLine,
+                                    coreFacts = coreFacts,
                                     entries = entries,
                                 ),
                             )
@@ -119,8 +123,15 @@ open class UnderstandingPreInjector(
                             guildId = cleanGuildId,
                             limit = GUILD_LIMIT,
                         )
-                    if (guildEntries.isNotEmpty()) {
-                        add(UnderstandingGroup(header = "[本伺服器印象]", entries = guildEntries))
+                    val guildCoreFacts = loadGuildLtmFactsFailOpen(cleanGuildId, GUILD_CORE_FACT_LIMIT)
+                    if (guildCoreFacts.isNotEmpty() || guildEntries.isNotEmpty()) {
+                        add(
+                            UnderstandingGroup(
+                                header = "[本伺服器印象]",
+                                coreFacts = guildCoreFacts,
+                                entries = guildEntries,
+                            ),
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -140,6 +151,7 @@ open class UnderstandingPreInjector(
         if (sb.length > maxChars) return null
 
         val touchedIds = mutableListOf<Long>()
+        val touchedLtmFactIds = mutableListOf<Long>()
         var hasContent = false
         var budgetExhausted = false
         for (group in groups) {
@@ -160,6 +172,22 @@ open class UnderstandingPreInjector(
                 sb.append(relLine)
                 hasContent = true
             }
+            for (fact in group.coreFacts) {
+                val factLine = "\n- [核心事實] ${fact.content}"
+                val needed = factLine.length + if (headerAppended) 0 else headerLine.length
+                if (sb.length + needed > maxChars) {
+                    budgetExhausted = true
+                    break
+                }
+                if (!headerAppended) {
+                    sb.append(headerLine)
+                    headerAppended = true
+                }
+                sb.append(factLine)
+                touchedLtmFactIds.add(fact.id)
+                hasContent = true
+            }
+            if (budgetExhausted) break
             for (entry in group.entries) {
                 val entryLine = "\n- ${entry.subject}：${entry.content}"
                 val needed = entryLine.length + if (headerAppended) 0 else headerLine.length
@@ -189,6 +217,21 @@ open class UnderstandingPreInjector(
                     "UnderstandingPreInjector failed to touch last_accessed_at (guildId={}, count={}): {}",
                     cleanGuildId,
                     touchedIds.size,
+                    e.message,
+                )
+            }
+        }
+
+        if (touchedLtmFactIds.isNotEmpty()) {
+            try {
+                memoryStore.touchLtmFacts(cleanGuildId, touchedLtmFactIds)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(
+                    "UnderstandingPreInjector failed to touch ltm_facts last_accessed_at (guildId={}, count={}): {}",
+                    cleanGuildId,
+                    touchedLtmFactIds.size,
                     e.message,
                 )
             }
@@ -279,9 +322,37 @@ open class UnderstandingPreInjector(
         }
     }
 
+    private fun loadUserLtmFactsFailOpen(
+        guildId: String,
+        userId: String,
+        limit: Int,
+    ): List<LtmFactRecord> =
+        try {
+            memoryStore.listUserLtmFacts(guildId = guildId, userId = userId, limit = limit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn("UnderstandingPreInjector failed open during user ltm_facts lookup (guildId={}): {}", guildId, e.message)
+            emptyList()
+        }
+
+    private fun loadGuildLtmFactsFailOpen(
+        guildId: String,
+        limit: Int,
+    ): List<LtmFactRecord> =
+        try {
+            memoryStore.listGuildLtmFacts(guildId = guildId, limit = limit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn("UnderstandingPreInjector failed open during guild ltm_facts lookup (guildId={}): {}", guildId, e.message)
+            emptyList()
+        }
+
     private data class UnderstandingGroup(
         val header: String,
         val relationshipLine: String? = null,
+        val coreFacts: List<LtmFactRecord> = emptyList(),
         val entries: List<SocialUnderstandingRecord>,
     )
 
@@ -290,6 +361,9 @@ open class UnderstandingPreInjector(
         const val OTHER_SPEAKER_COUNT_LIMIT = 2
         const val OTHER_SPEAKER_ENTRY_LIMIT = 5
         const val GUILD_LIMIT = 8
+        const val AUTHOR_CORE_FACT_LIMIT = 8
+        const val OTHER_SPEAKER_CORE_FACT_LIMIT = 4
+        const val GUILD_CORE_FACT_LIMIT = 6
         private const val BOT_SUFFIX = "[BOT]"
         private const val YOU_SUFFIX = "[YOU]"
         private const val LUNA_NAME = "Luna"

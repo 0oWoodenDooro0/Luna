@@ -41,6 +41,21 @@ data class ChatterMemoryRecord(
     val expiresAt: Long? = null,
     val importance: Int = ChatterMemoryStore.DEFAULT_IMPORTANCE,
     val keywords: String = "",
+    val heatScore: Double = 0.0,
+)
+
+/**
+ * Persisted condensed `Core Fact` in `ltm_facts`, promoted from high-heat `Atomic Fact` records.
+ */
+data class LtmFactRecord(
+    val id: Long,
+    val guildId: String,
+    val scope: MemoryScope,
+    val targetUserId: String?,
+    val content: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val lastAccessedAt: Long,
 )
 
 /**
@@ -138,4 +153,32 @@ sealed class UnderstandingMutation {
         val id: Long,
         val guildId: String,
     ) : UnderstandingMutation()
+}
+
+/**
+ * Transactional `Core Fact` (`ltm_facts`) mutation applied during background `Heat Promotion`.
+ */
+sealed class LtmFactMutation {
+    data class Add(
+        val guildId: String,
+        val scope: MemoryScope,
+        val targetUserId: String?,
+        val content: String,
+    ) : LtmFactMutation()
+
+    data class Update(
+        val id: Long,
+        val guildId: String,
+        val content: String,
+    ) : LtmFactMutation()
+
+    data class Reaffirm(
+        val id: Long,
+        val guildId: String,
+    ) : LtmFactMutation()
+
+    data class Delete(
+        val id: Long,
+        val guildId: String,
+    ) : LtmFactMutation()
 }

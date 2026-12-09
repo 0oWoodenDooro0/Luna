@@ -116,7 +116,16 @@ open class ChatterMemoryToolHandler(
                     } else {
                         emptyList()
                     }
-                formatHitsResponse(hits, userUnderstandings)
+                val userLtmFacts =
+                    if (rawTargetUserId != null && resolvedTargetUserId != null) {
+                        fetchAndTouchUserLtmFactsFailOpen(
+                            guildId = cleanGuildId,
+                            targetUserId = resolvedTargetUserId,
+                        )
+                    } else {
+                        emptyList()
+                    }
+                formatHitsResponse(hits, userUnderstandings, userLtmFacts)
             }
         } catch (e: TimeoutCancellationException) {
             logger.warn(
@@ -168,9 +177,37 @@ open class ChatterMemoryToolHandler(
             emptyList()
         }
 
+    private fun fetchAndTouchUserLtmFactsFailOpen(
+        guildId: String,
+        targetUserId: String,
+    ): List<LtmFactRecord> =
+        try {
+            val facts =
+                memoryStore.listUserLtmFacts(
+                    guildId = guildId,
+                    userId = targetUserId,
+                    limit = MAX_USER_LTM_FACTS_IN_TOOL,
+                )
+            if (facts.isNotEmpty()) {
+                memoryStore.touchLtmFacts(guildId, facts.map { it.id })
+            }
+            facts
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(
+                "Core Fact lookup failed open in search_long_term_memory (guildId={}, targetUserId={}): {}",
+                guildId,
+                targetUserId,
+                e.message,
+            )
+            emptyList()
+        }
+
     private fun formatHitsResponse(
         hits: List<ChatterMemorySearchHit>,
         userUnderstandings: List<SocialUnderstandingRecord> = emptyList(),
+        userLtmFacts: List<LtmFactRecord> = emptyList(),
     ): String =
         buildJsonObject {
             put("status", "ok")
@@ -204,6 +241,22 @@ open class ChatterMemoryToolHandler(
                                     put("subject", understanding.subject)
                                     put("content", understanding.content)
                                     put("updated_at", formatTemporalDate(understanding.updatedAt, clampFutureToToday = true))
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+            if (userLtmFacts.isNotEmpty()) {
+                put(
+                    "user_ltm_facts",
+                    buildJsonArray {
+                        for (fact in userLtmFacts) {
+                            add(
+                                buildJsonObject {
+                                    put("id", fact.id)
+                                    put("content", fact.content)
+                                    put("updated_at", formatTemporalDate(fact.updatedAt, clampFutureToToday = true))
                                 },
                             )
                         }
@@ -257,6 +310,7 @@ open class ChatterMemoryToolHandler(
         const val MAX_LIMIT = 8
         const val DEFAULT_LIMIT = 5
         const val MAX_USER_UNDERSTANDINGS_IN_TOOL = 10
+        const val MAX_USER_LTM_FACTS_IN_TOOL = 10
         const val EMPTY_RESULTS_NOTE = "近期 10 分鐘對話已在上下文中，且未找到符合門檻的較早長期記憶。"
         private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 

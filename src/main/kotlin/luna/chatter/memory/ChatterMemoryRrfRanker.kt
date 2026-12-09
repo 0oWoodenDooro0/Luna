@@ -23,6 +23,7 @@ internal object ChatterMemoryRrfRanker {
         scoreCutoff: Double,
         limit: Int,
         nowMs: Long = System.currentTimeMillis(),
+        heatPromotionConfig: HeatPromotionConfig = HeatPromotionConfig(),
     ): List<ChatterMemorySearchHit> {
         val recordsById = LinkedHashMap<Long, ChatterMemoryRecord>()
         val lexicalRanks = HashMap<Long, Int>()
@@ -66,7 +67,19 @@ internal object ChatterMemoryRrfRanker {
                 val importanceMultiplier =
                     IMPORTANCE_MULTIPLIER_BASE +
                         (clampedImportance - ChatterMemoryStore.MIN_IMPORTANCE) * IMPORTANCE_MULTIPLIER_STEP
-                val finalScore = rrfScore * decayMultiplier * importanceMultiplier
+                val effectiveHeat =
+                    MemoryHeatCalculator.computeDecayedHeat(
+                        heatScore = record.heatScore,
+                        lastAccessedAtMs = record.lastAccessedAt,
+                        nowMs = nowMs,
+                        halfLifeDays = heatPromotionConfig.decayHalfLifeDays,
+                    )
+                val heatMultiplier =
+                    MemoryHeatCalculator.computeRankingMultiplier(
+                        effectiveHeat = effectiveHeat,
+                        promoteThreshold = heatPromotionConfig.promoteThreshold,
+                    )
+                val finalScore = rrfScore * decayMultiplier * importanceMultiplier * heatMultiplier
                 ChatterMemorySearchHit(
                     memory = record,
                     score = finalScore,

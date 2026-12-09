@@ -4,8 +4,75 @@ import luna.config.ConfigValidationException
 import luna.config.EnvReader
 
 /**
+ * Configuration for `Memory Heat` decay, retrieval boost, and background `Heat Promotion` into `ltm_facts`.
+ */
+data class HeatPromotionConfig(
+    val hitIncrement: Double = DEFAULT_HIT_INCREMENT,
+    val decayHalfLifeDays: Double = DEFAULT_DECAY_HALF_LIFE_DAYS,
+    val promoteThreshold: Double = DEFAULT_PROMOTE_THRESHOLD,
+    val maxLtmFactsPerUser: Int = DEFAULT_MAX_LTM_FACTS_PER_USER,
+    val maxLtmFactsPerGuild: Int = DEFAULT_MAX_LTM_FACTS_PER_GUILD,
+) {
+    init {
+        require(hitIncrement.isFinite() && hitIncrement > 0.0) { "hitIncrement must be positive finite" }
+        require(decayHalfLifeDays.isFinite() && decayHalfLifeDays > 0.0) { "decayHalfLifeDays must be positive finite" }
+        require(promoteThreshold.isFinite() && promoteThreshold > 0.0) { "promoteThreshold must be positive finite" }
+        require(maxLtmFactsPerUser >= 1) { "maxLtmFactsPerUser must be >= 1" }
+        require(maxLtmFactsPerGuild >= 1) { "maxLtmFactsPerGuild must be >= 1" }
+    }
+
+    companion object {
+        const val DEFAULT_HIT_INCREMENT = 1.0
+        const val DEFAULT_DECAY_HALF_LIFE_DAYS = 7.0
+        const val DEFAULT_PROMOTE_THRESHOLD = 3.0
+        const val DEFAULT_MAX_LTM_FACTS_PER_USER = 20
+        const val DEFAULT_MAX_LTM_FACTS_PER_GUILD = 30
+
+        fun from(env: EnvReader): HeatPromotionConfig {
+            val hitIncrement =
+                requirePositiveDouble(
+                    "CHATTER_MEMORY_HEAT_HIT_INCREMENT",
+                    env.double("CHATTER_MEMORY_HEAT_HIT_INCREMENT", DEFAULT_HIT_INCREMENT),
+                )
+            val decayHalfLifeDays =
+                requirePositiveDouble(
+                    "CHATTER_MEMORY_HEAT_DECAY_HALF_LIFE_DAYS",
+                    env.double("CHATTER_MEMORY_HEAT_DECAY_HALF_LIFE_DAYS", DEFAULT_DECAY_HALF_LIFE_DAYS),
+                )
+            val promoteThreshold =
+                requirePositiveDouble(
+                    "CHATTER_MEMORY_HEAT_PROMOTE_THRESHOLD",
+                    env.double("CHATTER_MEMORY_HEAT_PROMOTE_THRESHOLD", DEFAULT_PROMOTE_THRESHOLD),
+                )
+            val maxLtmFactsPerUser =
+                env.int("CHATTER_MEMORY_MAX_LTM_FACTS_PER_USER", DEFAULT_MAX_LTM_FACTS_PER_USER, 1..Int.MAX_VALUE)
+            val maxLtmFactsPerGuild =
+                env.int("CHATTER_MEMORY_MAX_LTM_FACTS_PER_GUILD", DEFAULT_MAX_LTM_FACTS_PER_GUILD, 1..Int.MAX_VALUE)
+
+            return HeatPromotionConfig(
+                hitIncrement = hitIncrement,
+                decayHalfLifeDays = decayHalfLifeDays,
+                promoteThreshold = promoteThreshold,
+                maxLtmFactsPerUser = maxLtmFactsPerUser,
+                maxLtmFactsPerGuild = maxLtmFactsPerGuild,
+            )
+        }
+
+        private fun requirePositiveDouble(
+            key: String,
+            value: Double,
+        ): Double {
+            if (!value.isFinite() || value <= 0.0) {
+                throw ConfigValidationException("Invalid configuration for $key: must be a positive finite number, but got '$value'")
+            }
+            return value
+        }
+    }
+}
+
+/**
  * Configuration for Chatter `Working Memory Window`, `Long-Term Memory` (SQLite + `sqlite-vec` + `FTS5`),
- * background `Memory Distillation`, and `Agentic Memory Retrieval`.
+ * background `Memory Distillation`, `Heat Promotion`, and `Agentic Memory Retrieval`.
  */
 data class ChatterMemoryConfig(
     val historyWindowMinutes: Long = DEFAULT_HISTORY_WINDOW_MINUTES,
@@ -28,6 +95,7 @@ data class ChatterMemoryConfig(
     val maxUnderstandingsPerGuild: Int = DEFAULT_MAX_UNDERSTANDINGS_PER_GUILD,
     val understandingPreInjectMaxChars: Int = DEFAULT_UNDERSTANDING_PRE_INJECT_MAX_CHARS,
     val sqliteVecExtensionPath: String = DEFAULT_SQLITE_VEC_EXTENSION_PATH,
+    val heatPromotion: HeatPromotionConfig = HeatPromotionConfig(),
 ) {
     val cleanDistillModel: String
         get() = distillModel.trim().removePrefix("models/").ifBlank { DEFAULT_DISTILL_MODEL }
@@ -129,6 +197,7 @@ data class ChatterMemoryConfig(
                     1..Int.MAX_VALUE,
                 )
             val sqliteVecExtensionPath = env.string("SQLITE_VEC_EXTENSION_PATH", DEFAULT_SQLITE_VEC_EXTENSION_PATH)
+            val heatPromotion = HeatPromotionConfig.from(env)
 
             return ChatterMemoryConfig(
                 historyWindowMinutes = historyWindowMinutes,
@@ -151,6 +220,7 @@ data class ChatterMemoryConfig(
                 maxUnderstandingsPerGuild = maxUnderstandingsPerGuild,
                 understandingPreInjectMaxChars = understandingPreInjectMaxChars,
                 sqliteVecExtensionPath = sqliteVecExtensionPath,
+                heatPromotion = heatPromotion,
             )
         }
     }

@@ -66,7 +66,7 @@ internal object SqliteMemorySearchHelper {
                 }
             val sql =
                 """
-                SELECT m.id, m.guild_id, m.scope, m.target_user_id, m.content, m.created_at, m.updated_at, m.last_accessed_at, m.expires_at, m.importance, m.keywords
+                SELECT m.id, m.guild_id, m.scope, m.target_user_id, m.content, m.created_at, m.updated_at, m.last_accessed_at, m.expires_at, m.importance, m.keywords, m.heat_score
                 FROM chatter_memories_fts f
                 JOIN chatter_memories m ON m.id = f.rowid
                 WHERE chatter_memories_fts MATCH ?
@@ -93,7 +93,7 @@ internal object SqliteMemorySearchHelper {
             val likeClauses = tokens.joinToString(" OR ") { "(m.content LIKE ? ESCAPE '\\' OR m.keywords LIKE ? ESCAPE '\\')" }
             val sql =
                 """
-                SELECT m.id, m.guild_id, m.scope, m.target_user_id, m.content, m.created_at, m.updated_at, m.last_accessed_at, m.expires_at, m.importance, m.keywords
+                SELECT m.id, m.guild_id, m.scope, m.target_user_id, m.content, m.created_at, m.updated_at, m.last_accessed_at, m.expires_at, m.importance, m.keywords, m.heat_score
                 FROM chatter_memories m
                 WHERE m.guild_id = ?
                   AND ${scopeFilter.clause}
@@ -177,16 +177,136 @@ internal object SqliteMemorySearchHelper {
             }
     }
 
-    fun updateLastAccessedAt(
+    fun recordAccessAndHeat(
         conn: Connection,
-        ids: List<Long>,
+        records: List<ChatterMemoryRecord>,
         now: Long,
+        heatConfig: HeatPromotionConfig,
     ) {
-        val placeholders = ids.joinToString(",") { "?" }
-        conn.prepareStatement("UPDATE chatter_memories SET last_accessed_at = ? WHERE id IN ($placeholders)").use { ps ->
-            ps.setLong(1, now)
-            ids.forEachIndexed { index, id -> ps.setLong(index + 2, id) }
-            ps.executeUpdate()
+        if (records.isEmpty()) return
+        conn
+            .prepareStatement("UPDATE chatter_memories SET last_accessed_at = ?, heat_score = ? WHERE id = ?")
+            .use { ps ->
+                for (record in records) {
+                    val nextHeat =
+                        MemoryHeatCalculator.computeNextHeat(
+                            heatScore = record.heatScore,
+                            lastAccessedAtMs = record.lastAccessedAt,
+                            nowMs = now,
+                            halfLifeDays = heatConfig.decayHalfLifeDays,
+                            hitIncrement = heatConfig.hitIncrement,
+                        )
+                    ps.setLong(1, now)
+                    ps.setDouble(2, nextHeat)
+                    ps.setLong(3, record.id)
+                    ps.addBatch()
+                }
+                ps.executeBatch()
+            }
+    }
+
+    fun findHotMemories(
+        conn: Connection,
+        nowMs: Long,
+        heatConfig: HeatPromotionConfig,
+        limit: Int,
+    ): List<ChatterMemoryRecord> {
+        if (limit <= 0) return emptyList()
+        val candidates =
+            conn
+                .prepareStatement(
+                    """
+                    SELECT id, guild_id, scope, target_user_id, content, created_at, updated_at, last_accessed_at, expires_at, importance, keywords, heat_score
+                    FROM chatter_memories
+                    WHERE heat_score > 0.0
+                      AND (expires_at IS NULL OR expires_at > ?)
+                    ORDER BY heat_score DESC, updated_at DESC, id DESC
+                    """.trimIndent(),
+                ).use { ps ->
+                    ps.setLong(1, nowMs)
+                    ps.executeQuery().use { rs ->
+                        buildList { while (rs.next()) add(readMemoryRecord(rs)) }
+                    }
+                }
+        return candidates
+            .map { record ->
+                record to
+                    MemoryHeatCalculator.computeDecayedHeat(
+                        heatScore = record.heatScore,
+                        lastAccessedAtMs = record.lastAccessedAt,
+                        nowMs = nowMs,
+                        halfLifeDays = heatConfig.decayHalfLifeDays,
+                    )
+            }.filter { (_, effectiveHeat) -> effectiveHeat >= heatConfig.promoteThreshold }
+            .sortedWith(
+                compareByDescending<Pair<ChatterMemoryRecord, Double>> { it.second }
+                    .thenByDescending { it.first.updatedAt }
+                    .thenByDescending { it.first.id },
+            ).take(limit)
+            .map { it.first }
+    }
+
+    fun evictLruOverflow(
+        conn: Connection,
+        guildId: String,
+        scope: MemoryScope,
+        targetUserId: String?,
+        cap: Int,
+        vecEnabled: Boolean,
+    ) {
+        val scopeWhere =
+            if (scope == MemoryScope.USER) {
+                "guild_id = ? AND scope = 'user' AND target_user_id = ?"
+            } else {
+                "guild_id = ? AND scope = 'guild'"
+            }
+        val params =
+            if (scope == MemoryScope.USER) {
+                listOf(guildId, requireNotNull(targetUserId))
+            } else {
+                listOf(guildId)
+            }
+
+        val totalCount =
+            conn.prepareStatement("SELECT COUNT(*) FROM chatter_memories WHERE $scopeWhere").use { ps ->
+                params.forEachIndexed { index, param -> ps.setString(index + 1, param) }
+                ps.executeQuery().use { rs ->
+                    if (rs.next()) rs.getInt(1) else 0
+                }
+            }
+
+        val excess = totalCount - cap
+        if (excess <= 0) return
+
+        val victimIds =
+            conn
+                .prepareStatement(
+                    """
+                    SELECT id FROM chatter_memories
+                    WHERE $scopeWhere
+                    ORDER BY CASE WHEN importance >= 4 THEN 1 ELSE 0 END ASC, importance ASC, heat_score ASC, MAX(updated_at, last_accessed_at) ASC, id ASC
+                    LIMIT ?
+                    """.trimIndent(),
+                ).use { ps ->
+                    params.forEachIndexed { index, param -> ps.setString(index + 1, param) }
+                    ps.setInt(params.size + 1, excess)
+                    ps.executeQuery().use { rs ->
+                        buildList { while (rs.next()) add(rs.getLong(1)) }
+                    }
+                }
+
+        for (victimId in victimIds) {
+            val deleted =
+                conn
+                    .prepareStatement("DELETE FROM chatter_memories WHERE id = ? AND guild_id = ?")
+                    .use { ps ->
+                        ps.setLong(1, victimId)
+                        ps.setString(2, guildId)
+                        ps.executeUpdate() > 0
+                    }
+            if (deleted && vecEnabled) {
+                deleteVectorRow(conn, victimId)
+            }
         }
     }
 
@@ -203,6 +323,7 @@ internal object SqliteMemorySearchHelper {
             expiresAt = rs.getObject("expires_at")?.let { (it as Number).toLong() },
             importance = rs.getInt("importance"),
             keywords = rs.getString("keywords") ?: "",
+            heatScore = rs.getDouble("heat_score"),
         )
 
     fun buildVectorSearchSql(
@@ -212,7 +333,7 @@ internal object SqliteMemorySearchHelper {
         val prefilterScopeClause = scopeClause.replace("m.", "m2.")
         val prefilterRecencySql = if (hasRecencyFilter) "AND m2.updated_at <= ?" else ""
         return """
-            SELECT m.id, m.guild_id, m.scope, m.target_user_id, m.content, m.created_at, m.updated_at, m.last_accessed_at, m.expires_at, m.importance, m.keywords, v.distance
+            SELECT m.id, m.guild_id, m.scope, m.target_user_id, m.content, m.created_at, m.updated_at, m.last_accessed_at, m.expires_at, m.importance, m.keywords, m.heat_score, v.distance
             FROM chatter_memories_vec v
             JOIN chatter_memories m ON m.id = v.memory_id
             WHERE v.embedding MATCH ? AND v.k = ?

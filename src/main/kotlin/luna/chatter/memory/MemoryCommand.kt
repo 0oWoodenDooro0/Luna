@@ -37,9 +37,10 @@ class MemoryCommand(
                     required = true
                     minValue = 1
                 }
-                string("kind", "記憶類型（預設 fact 事實；understanding 印象）") {
+                string("kind", "記憶類型（預設 fact 事實；core_fact 核心事實；understanding 印象）") {
                     required = false
                     choice("事實 (fact)", KIND_FACT)
+                    choice("核心事實 (core_fact)", KIND_CORE_FACT)
                     choice("印象 (understanding)", KIND_UNDERSTANDING)
                 }
             }
@@ -112,6 +113,15 @@ class MemoryCommand(
                             line = "[事實 #${record.id}] ${record.content} (updated $updatedDate$expirySuffix)",
                         )
                     }
+                val coreFacts =
+                    memoryStore.listUserLtmFacts(guildId = guildId, userId = userId).map { record ->
+                        val updatedDate = formatUtcDate(record.updatedAt)
+                        ListEntry(
+                            updatedAt = record.updatedAt,
+                            id = record.id,
+                            line = "[核心事實 #${record.id}] ${record.content} (updated $updatedDate)",
+                        )
+                    }
                 val understandings =
                     memoryStore.listUserUnderstandings(guildId = guildId, userId = userId).map { record ->
                         val updatedDate = formatUtcDate(record.updatedAt)
@@ -121,7 +131,7 @@ class MemoryCommand(
                             line = "[印象 #${record.id}] ${record.subject}: ${record.content} (updated $updatedDate)",
                         )
                     }
-                (facts + understandings).sortedWith(
+                (facts + coreFacts + understandings).sortedWith(
                     compareByDescending<ListEntry> { it.updatedAt }.thenByDescending { it.id },
                 )
             }.onFailure { e ->
@@ -170,8 +180,8 @@ class MemoryCommand(
         }
 
         val resolvedKind = kind?.trim()?.lowercase() ?: KIND_FACT
-        if (resolvedKind != KIND_FACT && resolvedKind != KIND_UNDERSTANDING) {
-            return "❌ 不支援的記憶類型 `$kind`，請選擇 `$KIND_FACT` 或 `$KIND_UNDERSTANDING`。"
+        if (resolvedKind != KIND_FACT && resolvedKind != KIND_CORE_FACT && resolvedKind != KIND_UNDERSTANDING) {
+            return "❌ 不支援的記憶類型 `$kind`，請選擇 `$KIND_FACT`、`$KIND_CORE_FACT` 或 `$KIND_UNDERSTANDING`。"
         }
 
         val deleted =
@@ -179,6 +189,14 @@ class MemoryCommand(
                 when (resolvedKind) {
                     KIND_UNDERSTANDING -> {
                         memoryStore.deleteOwnedUserUnderstanding(
+                            id = memoryId,
+                            guildId = guildId,
+                            userId = userId,
+                        )
+                    }
+
+                    KIND_CORE_FACT -> {
+                        memoryStore.deleteOwnedUserLtmFact(
                             id = memoryId,
                             guildId = guildId,
                             userId = userId,
@@ -206,7 +224,12 @@ class MemoryCommand(
                 return "❌ 刪除長期記憶時發生錯誤，請稍後再試。"
             }
 
-        val kindLabel = if (resolvedKind == KIND_UNDERSTANDING) "印象" else "記憶"
+        val kindLabel =
+            when (resolvedKind) {
+                KIND_UNDERSTANDING -> "印象"
+                KIND_CORE_FACT -> "核心事實"
+                else -> "記憶"
+            }
         return if (deleted) {
             "✅ 已永久刪除$kindLabel `#$memoryId`。"
         } else {
@@ -226,9 +249,10 @@ class MemoryCommand(
         val deletedCount =
             runCatching {
                 val factsDeleted = memoryStore.deleteAllOwnedUserMemories(guildId = guildId, userId = userId)
+                val coreFactsDeleted = memoryStore.deleteAllOwnedUserLtmFacts(guildId = guildId, userId = userId)
                 val understandingsDeleted = memoryStore.deleteAllOwnedUserUnderstandings(guildId = guildId, userId = userId)
                 val relationshipDeleted = if (memoryStore.deleteUserRelationship(guildId = guildId, userId = userId)) 1 else 0
-                factsDeleted + understandingsDeleted + relationshipDeleted
+                factsDeleted + coreFactsDeleted + understandingsDeleted + relationshipDeleted
             }.onFailure { e ->
                 logger.warn("Failed to clear user memories for guild={} user={}: {}", guildId, userId, e.message)
             }.getOrElse {
@@ -244,6 +268,7 @@ class MemoryCommand(
         internal const val PAGE_SIZE = 10
         internal const val DISCORD_MAX_MESSAGE_LENGTH = 2000
         internal const val KIND_FACT = "fact"
+        internal const val KIND_CORE_FACT = "core_fact"
         internal const val KIND_UNDERSTANDING = "understanding"
 
         internal fun truncateForDiscord(

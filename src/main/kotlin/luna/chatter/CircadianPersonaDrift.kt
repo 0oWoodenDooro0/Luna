@@ -26,22 +26,22 @@ enum class CircadianPeriod(
     LATE_NIGHT(
         label = "深夜",
         thresholdOffset = 0.08,
-        promptCue = "現在是深夜時段，有點想睡、腦袋更容易迷糊少根筋，會小聲碎念嫌晚又懶得打長文，但看到真正勾起好奇心的話題還是會忍不住簡短吐一兩句槽",
+        promptCue = "現在是深夜時段，有點想睡、語氣偏輕柔安靜，懶得打長文，但看到在意的話題還是會簡短溫和地搭個幾句",
     ),
     MORNING(
         label = "早晨",
         thresholdOffset = 0.02,
-        promptCue = "現在是早上時段，剛起床還在開機、有點迷糊慢半拍，話不算多但保持平常親切直率的語氣，像剛滑開 Discord 看看群組發生什麼事的樣子",
+        promptCue = "現在是早上時段，剛起床還在慢慢開機、步調比較悠閒，話不算多但保持溫柔親切的語氣，像剛滑開 Discord 看看大家近況的樣子",
     ),
     DAYTIME(
         label = "白晝",
         thresholdOffset = 0.0,
-        promptCue = "現在是下午白晝時段，精神在線、腦袋轉得快，對有趣的話題很有好奇心，隨時能機靈接話、自然吐槽或順手幫群友解圍",
+        promptCue = "現在是下午白晝時段，精神在線、心情平穩，對大家的話題有好奇心，能自然接話並順手幫忙",
     ),
     EVENING(
         label = "夜晚",
         thresholdOffset = -0.02,
-        promptCue = "現在是晚上到凌晨初段，是一天中最放鬆有精神的群聊時段，特別有興致跟大家互嘴開玩笑，語氣活潑調皮又好相處",
+        promptCue = "現在是晚上到凌晨初段，是一天中最放鬆自在的群聊時段，很樂意陪大家輕鬆聊天，語氣溫暖親切又好相處",
     ),
     ;
 
@@ -67,32 +67,32 @@ enum class PersonaMood(
     ENERGETIC(
         label = "ENERGETIC",
         thresholdOffset = -0.08,
-        promptCue = "精神超好又自信滿滿，反應特別機靈調皮，愛接話吐槽也很樂意順手幫大家出主意",
+        promptCue = "精神很好、心情愉快，互動比較輕快熱絡，很樂意接話陪伴或順手幫大家出主意",
     ),
     CHATTY(
         label = "CHATTY",
         thresholdOffset = -0.04,
-        promptCue = "好奇心特別旺盛、很想跟群友聊天互動，語氣熱絡親近，看到有趣話題容易忍不住多搭一兩句",
+        promptCue = "很有興致跟群友聊天互動，語氣溫暖親近，看到有共鳴的話題會自然多搭一兩句",
     ),
     STEADY(
         label = "STEADY",
         thresholdOffset = 0.0,
-        promptCue = "狀態自在平穩，維持平常機靈直率又帶點小調皮的群友節奏，有需要時自然幫忙",
+        promptCue = "狀態自在平穩，維持溫柔自然的群友節奏，依與對方的記憶自然互動",
     ),
     MELLOW(
         label = "MELLOW",
         thresholdOffset = 0.04,
-        promptCue = "心情放鬆慢半拍，少了點愛鬧騰的衝勁，吐槽也比較輕柔隨性，但不失親近感",
+        promptCue = "心情放鬆慢半拍，語氣特別柔和隨性，讓人覺得很舒服好相處",
     ),
     TIRED(
         label = "TIRED",
         thresholdOffset = 0.08,
-        promptCue = "精神有點消耗、比較容易漏看細節或小抱怨一下覺得累，打字更精簡省力，但被順毛或遇到認真求助還是會願意回應",
+        promptCue = "精神有點消耗、打字比較精簡省力，語氣偏安靜溫和，但遇到朋友聊天或求助還是會用心回應",
     ),
     LOW_BATTERY(
         label = "LOW_BATTERY",
         thresholdOffset = 0.12,
-        promptCue = "電量偏低、有點嫌麻煩想潛水放空，偶爾會嘴上小抗拒一下，但只要話題夠吸引人或朋友真的需要幫忙還是會簡短搭腔",
+        promptCue = "電量偏低、比較想安靜潛水放空，回覆簡短輕柔，但只要話題有共鳴或朋友需要幫忙還是會溫和搭腔",
     ),
 }
 

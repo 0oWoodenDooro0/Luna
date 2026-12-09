@@ -155,10 +155,56 @@ interface ChatterMemoryStore {
         userId: String,
     ): Boolean = false
 
+    fun findHotMemories(
+        nowMs: Long,
+        limit: Int = DEFAULT_HOT_MEMORY_SCAN_LIMIT,
+    ): List<ChatterMemoryRecord> = emptyList()
+
+    fun insertLtmFact(
+        guildId: String,
+        scope: MemoryScope,
+        targetUserId: String? = null,
+        content: String,
+    ): LtmFactRecord = throw UnsupportedOperationException("ltm_facts not supported by this ChatterMemoryStore")
+
+    fun listUserLtmFacts(
+        guildId: String,
+        userId: String,
+        limit: Int = Int.MAX_VALUE,
+    ): List<LtmFactRecord> = emptyList()
+
+    fun listGuildLtmFacts(
+        guildId: String,
+        limit: Int = Int.MAX_VALUE,
+    ): List<LtmFactRecord> = emptyList()
+
+    fun touchLtmFacts(
+        guildId: String,
+        ids: List<Long>,
+    ) {}
+
+    fun deleteOwnedUserLtmFact(
+        id: Long,
+        guildId: String,
+        userId: String,
+    ): Boolean = false
+
+    fun deleteAllOwnedUserLtmFacts(
+        guildId: String,
+        userId: String,
+    ): Int = 0
+
+    fun applyHeatPromotion(
+        mutations: List<LtmFactMutation>,
+        promotedMemoryIds: List<Long>,
+        guildId: String,
+    ) {}
+
     companion object {
         const val DEFAULT_IMPORTANCE = 3
         const val MIN_IMPORTANCE = 1
         const val MAX_IMPORTANCE = 5
         const val MAX_KEYWORDS_CHARS = 120
+        const val DEFAULT_HOT_MEMORY_SCAN_LIMIT = 50
     }
 }

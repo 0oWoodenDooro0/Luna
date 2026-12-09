@@ -221,13 +221,8 @@ class MemoryDistiller(
         if (!chatterEnabled || !config.enabled) return
 
         runCatching { memoryStore.purgeExpiredMemories(clock.millis()) }
-            .onSuccess { purged ->
-                if (purged > 0) {
-                    logger.debug("Purged {} expired chatter memories", purged)
-                }
-            }.onFailure { ex ->
-                logger.warn("Failed to purge expired chatter memories: {}", ex.message)
-            }
+            .onSuccess { if (it > 0) logger.debug("Purged {} expired chatter memories", it) }
+            .onFailure { logger.warn("Failed to purge expired chatter memories: {}", it.message) }
 
         val eligible = snapshotEligibleChannels()
         for (batch in eligible) {
@@ -261,16 +256,14 @@ class MemoryDistiller(
                 }
 
                 is DistillOutcome.Failed -> {
-                    // Evict transient failure state so the next eligible tick retries cleanly
-                    logger.warn(
-                        "Memory distillation failed transiently for channel {} (leaving cursor unchanged): {}",
-                        batch.channelId,
-                        outcome.reason,
-                    )
+                    logger.warn("Memory distillation failed transiently for channel {} (leaving cursor unchanged): {}", batch.channelId, outcome.reason)
                     clearInFlight(batch.channelId)
                 }
             }
         }
+        HeatPromotionPrompt.executeFailOpen(
+            HeatPromotionContext(memoryStore, interactionClient, config.cleanDistillModel, baseUrl, apiKey, MAX_DISTILL_OUTPUT_TOKENS, clock, traceRecorder),
+        )
     }
 
     fun trackedChannelCount(): Int = synchronized(lock) { activityTracker.size }

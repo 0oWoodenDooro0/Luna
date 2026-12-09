@@ -1,6 +1,6 @@
 # Chatter Memory Ranking Enhancements and Social Understanding Layer
 
-Status: accepted (amended by [ADR 0025](0025-chatter-user-affinity-and-selective-response.md))
+Status: accepted (amended by [ADR 0025](0025-chatter-user-affinity-and-selective-response.md), [ADR 0035](0035-memory-heat-promotion-and-gentle-adaptive-persona.md))
 
 ## Context
 
