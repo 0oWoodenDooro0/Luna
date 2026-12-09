@@ -255,6 +255,7 @@ class MemoryDistillerHeatPromotionTest {
                         listOf(
                             HttpStatusCode.InternalServerError to """{"error":{"message":"upstream boom"}}""",
                             HttpStatusCode.OK to interactionJsonResponse("bad", "not valid json"),
+                            HttpStatusCode.OK to interactionJsonResponse("bad-alias", """[{"action":"UPDATE","id":"f999","content":"ghost"}]"""),
                         ),
                     ),
                 )
@@ -265,6 +266,11 @@ class MemoryDistillerHeatPromotionTest {
             assertEquals(AiTraceOutcome.FAILED, traceRecorder.records.last().outcome)
 
             // 3. Invalid JSON also fails open and leaves source row intact
+            distiller.tick()
+            assertEquals(listOf(hot.id), store.listUserMemories("g1", "u1").map { it.id })
+            assertEquals(AiTraceOutcome.FAILED, traceRecorder.records.last().outcome)
+
+            // 4. Non-empty array where every mutation fails validation fails open without deleting source row
             distiller.tick()
             assertEquals(listOf(hot.id), store.listUserMemories("g1", "u1").map { it.id })
             assertEquals(AiTraceOutcome.FAILED, traceRecorder.records.last().outcome)

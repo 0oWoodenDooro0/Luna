@@ -135,7 +135,11 @@ internal object HeatPromotionPrompt {
                     is JsonObject -> json.decodeFromJsonElement<LtmFactMutationEnvelopeDto>(element).mutations
                     else -> throw IllegalArgumentException("Expected JSON array or object for HeatPromotion response")
                 }
-            dtos.mapNotNull { dto -> toMutationOrNull(scopeKey, dto, aliasMap) }
+            val parsed = dtos.mapNotNull { dto -> toMutationOrNull(scopeKey, dto, aliasMap) }
+            if (dtos.isNotEmpty() && parsed.isEmpty()) {
+                throw IllegalArgumentException("All ${dtos.size} HeatPromotion mutations failed validation")
+            }
+            parsed
         }
 
     suspend fun executeFailOpen(ctx: HeatPromotionContext) {
@@ -221,6 +225,7 @@ internal object HeatPromotionPrompt {
                             }
 
                             is InteractionExecutionResult.FunctionCall -> {
+                                logger.warn("Unexpected function call during HeatPromotion for guild {} (failing open)", scopeKey.guildId)
                                 session.fail(AiTraceFailureCategory.PARSE_ERROR, "Unexpected function call during heat promotion")
                                 return@withAiTraceSession
                             }
