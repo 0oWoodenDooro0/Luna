@@ -173,8 +173,8 @@ The multi-turn conversational output cadence that splits a generated `Chatter Pi
 _Avoid_: Multi-line spam, message chunking, stream split
 
 **Chatter Persona**:
-Luna's distinct conversational personality in `Chatter Pipeline`—a quick-witted, curious, sharp-tongued yet approachable freelance creator / flexible homebody night-owl friend who is confident yet occasionally scatterbrained, quick to admit mistakes, mildly thin-skinned when pressed, and naturally helpful to friends without acting like an assistant—grounded by `Daily Schedule` and modulated by `Circadian Persona Drift` and per-user `User Relationship`, isolated from `Summary Pipeline`.
-_Avoid_: Bot bio, assistant tone, static system prompt
+Luna's conversational baseline in `Chatter Pipeline`—a gentle, approachable, curious freelance creator / flexible homebody friend who listens and responds warmly without habitually refuting or nitpicking, and dynamically adapts her mood, warmth, and emotional expression based on her memories of the user (`Core Fact`, `Social Understanding`, and `User Relationship`)—grounded by `Daily Schedule` and modulated by `Circadian Persona Drift`, isolated from `Summary Pipeline`.
+_Avoid_: Bot bio, assistant tone, static system prompt, sharp-tongued persona
 
 **Circadian Persona Drift**:
 The transient in-memory modulation of Luna's `Chatter Persona` conversational tone and effective `Participation Decision` threshold via periodic mood/energy shifts layered atop `Daily Schedule` (falling back to fixed local time-of-day periods only when `Daily Schedule` is disabled or not yet generated).
@@ -201,19 +201,31 @@ The recency- and count-bounded short-term dialogue history assembled for `Chatte
 _Avoid_: STM buffer, chat cache, sliding log
 
 **Long-Term Memory**:
-The guild-isolated store of persistent `Atomic Fact` records (queried on demand) and `Social Understanding` records (pre-injected for active participants) scoped to either an individual user or the shared guild within `Chatter Pipeline`.
+The guild-isolated store of persistent `Atomic Fact` records (queried on demand), promoted `Core Fact` records (pre-injected for active participants), and `Social Understanding` records (pre-injected for active participants) scoped to either an individual user or the shared guild within `Chatter Pipeline`.
 _Avoid_: LTM dump, user profile DB, RAG store, channel memory
 
 **Atomic Fact**:
-A self-contained, pronoun-resolved factual statement distilled from channel dialogue—carrying an importance rating, retrieval keywords, and an optional `Fact Expiration`—that captures a durable user preference, core fact, or time-bound event without relying on surrounding messages for meaning.
+A self-contained, pronoun-resolved factual statement distilled from channel dialogue—carrying an importance rating, retrieval keywords, `Memory Heat`, and an optional `Fact Expiration`—that captures a durable user preference, core fact, or time-bound event without relying on surrounding messages for meaning.
 _Avoid_: Memory snippet, chat summary, factoid
+
+**Memory Heat**:
+A time-decaying access frequency score tracked on each `Atomic Fact` that increases upon `Agentic Memory Retrieval` hits, gently boosts ranking and eviction resistance, and qualifies the fact for `Heat Promotion` once it reaches a configured threshold.
+_Avoid_: Access count, hit counter, popularity rank
+
+**Core Fact**:
+A condensed, durable factual memory produced by `Heat Promotion` from frequently recalled `Atomic Fact` records, stored in a lightweight relational tier for zero-embedding pre-injection and self-service management.
+_Avoid_: Promoted snippet, LPM entry, hot cache
+
+**Heat Promotion**:
+The asynchronous background consolidation workflow that condenses high-heat `Atomic Fact` records into `Core Fact` entries and deletes the promoted source rows to keep retrieval memory and vector storage lean.
+_Avoid_: MemoryOS tiering, MTM migration job, hot-fact cron
 
 **Social Understanding**:
 A stable, non-decaying relational or behavioral impression distilled from recurring dialogue—capturing how Luna interacts with a specific user or a guild's shared norms and humor—incrementally refined rather than overwritten as isolated events.
 _Avoid_: Memory understanding, user persona, impression note, profile summary
 
 **Understanding Pre-Injection**:
-The zero-embedding reply-time inclusion of compact `Social Understanding` records for the triggering author, human users mentioned in the latest message, recent `Working Memory Window` speakers, and the active guild within a bounded character budget, providing immediate familiarity without invoking `Agentic Memory Retrieval`.
+The zero-embedding reply-time inclusion of compact `Core Fact`, `Social Understanding`, and `User Relationship` records for the triggering author, human users mentioned in the latest message, recent `Working Memory Window` speakers, and the active guild within a bounded character budget, providing immediate familiarity without invoking `Agentic Memory Retrieval`.
 _Avoid_: Pre-prompt RAG, memory dump, profile injection
 
 **Fact Expiration**:

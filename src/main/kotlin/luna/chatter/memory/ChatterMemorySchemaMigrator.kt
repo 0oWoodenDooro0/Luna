@@ -54,7 +54,8 @@ internal object ChatterMemorySchemaMigrator {
                         last_accessed_at INTEGER NOT NULL,
                         expires_at INTEGER,
                         importance INTEGER NOT NULL DEFAULT 3 CHECK(importance BETWEEN 1 AND 5),
-                        keywords TEXT NOT NULL DEFAULT ''
+                        keywords TEXT NOT NULL DEFAULT '',
+                        heat_score REAL NOT NULL DEFAULT 0.0
                     );
                     """.trimIndent(),
                 )
@@ -62,6 +63,7 @@ internal object ChatterMemorySchemaMigrator {
             createMemoriesIndexesAndFts(conn)
             ensureUnderstandingsSchema(conn)
             ensureRelationshipsSchema(conn)
+            ensureLtmFactsSchema(conn)
             return false
         }
 
@@ -81,6 +83,7 @@ internal object ChatterMemorySchemaMigrator {
         val hasChannelCheck = existingTableSql.contains("'channel'")
         val hasImportance = columns.contains("importance")
         val hasKeywords = columns.contains("keywords")
+        val hasHeatScore = columns.contains("heat_score")
 
         if (!hasChannelId && hasExpiresAt && !hasChannelCheck) {
             if (!hasImportance) {
@@ -95,25 +98,33 @@ internal object ChatterMemorySchemaMigrator {
                     stmt.execute("ALTER TABLE chatter_memories ADD COLUMN keywords TEXT NOT NULL DEFAULT '';")
                 }
             }
+            if (!hasHeatScore) {
+                conn.createStatement().use { stmt ->
+                    stmt.execute("ALTER TABLE chatter_memories ADD COLUMN heat_score REAL NOT NULL DEFAULT 0.0;")
+                }
+            }
             createMemoriesIndexesAndFts(conn)
             ensureUnderstandingsSchema(conn)
             ensureRelationshipsSchema(conn)
+            ensureLtmFactsSchema(conn)
             return false
         }
 
         logger.info(
-            "Migrating chatter_memories schema to guild scope with expires_at, importance, keywords " +
-                "(hasChannelId={}, hasExpiresAt={}, hasChannelCheck={}, hasImportance={}, hasKeywords={})",
+            "Migrating chatter_memories schema to guild scope with expires_at, importance, keywords, heat_score " +
+                "(hasChannelId={}, hasExpiresAt={}, hasChannelCheck={}, hasImportance={}, hasKeywords={}, hasHeatScore={})",
             hasChannelId,
             hasExpiresAt,
             hasChannelCheck,
             hasImportance,
             hasKeywords,
+            hasHeatScore,
         )
 
         val expiresSelectExpr = if (hasExpiresAt) "expires_at" else "NULL"
         val importanceSelectExpr = if (hasImportance) "importance" else "3"
         val keywordsSelectExpr = if (hasKeywords) "keywords" else "''"
+        val heatScoreSelectExpr = if (hasHeatScore) "heat_score" else "0.0"
         conn.createStatement().use { stmt ->
             stmt.execute("DROP TRIGGER IF EXISTS chatter_memories_ai;")
             stmt.execute("DROP TRIGGER IF EXISTS chatter_memories_ad;")
@@ -135,14 +146,15 @@ internal object ChatterMemorySchemaMigrator {
                     last_accessed_at INTEGER NOT NULL,
                     expires_at INTEGER,
                     importance INTEGER NOT NULL DEFAULT 3 CHECK(importance BETWEEN 1 AND 5),
-                    keywords TEXT NOT NULL DEFAULT ''
+                    keywords TEXT NOT NULL DEFAULT '',
+                    heat_score REAL NOT NULL DEFAULT 0.0
                 );
                 """.trimIndent(),
             )
             stmt.execute(
                 """
                 INSERT INTO chatter_memories_new(
-                    id, guild_id, scope, target_user_id, content, created_at, updated_at, last_accessed_at, expires_at, importance, keywords
+                    id, guild_id, scope, target_user_id, content, created_at, updated_at, last_accessed_at, expires_at, importance, keywords, heat_score
                 )
                 SELECT
                     id,
@@ -155,7 +167,8 @@ internal object ChatterMemorySchemaMigrator {
                     last_accessed_at,
                     $expiresSelectExpr,
                     $importanceSelectExpr,
-                    $keywordsSelectExpr
+                    $keywordsSelectExpr,
+                    $heatScoreSelectExpr
                 FROM chatter_memories;
                 """.trimIndent(),
             )
@@ -166,6 +179,7 @@ internal object ChatterMemorySchemaMigrator {
         createMemoriesIndexesAndFts(conn)
         ensureUnderstandingsSchema(conn)
         ensureRelationshipsSchema(conn)
+        ensureLtmFactsSchema(conn)
         conn.createStatement().use { stmt ->
             stmt.execute("INSERT INTO chatter_memories_fts(chatter_memories_fts) VALUES('rebuild');")
         }
@@ -223,7 +237,82 @@ internal object ChatterMemorySchemaMigrator {
         }
     }
 
+    private fun ensureLtmFactsSchema(conn: Connection) {
+        conn.createStatement().use { stmt ->
+            stmt.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ltm_facts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id TEXT NOT NULL,
+                    scope TEXT NOT NULL CHECK(scope IN ('user', 'guild')),
+                    target_user_id TEXT,
+                    content TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    last_accessed_at INTEGER NOT NULL
+                );
+                """.trimIndent(),
+            )
+            stmt.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_ltm_facts_guild_user
+                    ON ltm_facts(guild_id, scope, target_user_id, updated_at, last_accessed_at);
+                """.trimIndent(),
+            )
+            stmt.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_ltm_facts_guild_scope
+                    ON ltm_facts(guild_id, scope, updated_at, last_accessed_at);
+                """.trimIndent(),
+            )
+        }
+    }
+
     private val VECTOR_DIMENSION_REGEX = Regex("""float\[(\d+)]""")
+
+    fun initializeVectorSchemaFailOpen(
+        conn: Connection,
+        embeddingDimension: Int,
+        logger: org.slf4j.Logger,
+    ): Boolean {
+        val vecAvailable =
+            runCatching {
+                conn.createStatement().use { stmt ->
+                    stmt.executeQuery("SELECT vec_version();").use { rs -> rs.next() }
+                }
+                true
+            }.getOrElse { error ->
+                logger.warn(
+                    "sqlite-vec is unavailable on this SQLite connection; SqliteChatterMemoryStore running in lexical FTS5/LIKE fallback mode: {}",
+                    error.message,
+                )
+                false
+            }
+        if (!vecAvailable) return false
+
+        val existingVecSql =
+            conn
+                .prepareStatement(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chatter_memories_vec'",
+                ).use { ps ->
+                    ps.executeQuery().use { rs -> if (rs.next()) rs.getString("sql") else null }
+                }
+        if (existingVecSql != null && !isVectorDimensionCompatible(existingVecSql, embeddingDimension, logger)) {
+            return false
+        }
+
+        conn.createStatement().use { stmt ->
+            stmt.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS chatter_memories_vec USING vec0(
+                    memory_id INTEGER PRIMARY KEY,
+                    embedding float[$embeddingDimension] distance_metric=cosine
+                );
+                """.trimIndent(),
+            )
+        }
+        return true
+    }
 
     fun isVectorDimensionCompatible(
         existingTableSql: String,

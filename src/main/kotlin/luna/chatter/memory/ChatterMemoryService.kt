@@ -96,6 +96,7 @@ class ChatterMemoryService internal constructor(
                     maxPerGuild = memoryConfig.maxPerGuild,
                     maxUnderstandingsPerUser = memoryConfig.maxUnderstandingsPerUser,
                     maxUnderstandingsPerGuild = memoryConfig.maxUnderstandingsPerGuild,
+                    heatPromotionConfig = memoryConfig.heatPromotion,
                 )
             val embeddingClient =
                 if (chatterConfig.isConfigured) {
