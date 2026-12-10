@@ -24,6 +24,7 @@ import io.mockk.slot
 import luna.mcp.data.McpClientRecord
 import luna.mcp.data.McpClientRepository
 import luna.mcp.data.McpWebhookRepository
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import java.util.UUID
 
@@ -33,7 +34,7 @@ internal class McpWebhookTestSupport {
     val channelIdSnowflake = Snowflake(444555666L)
     val testClientId = "luna_cli_testclient123"
 
-    lateinit var database: Database
+    lateinit var sqlite: SqliteRuntime
     lateinit var clientRepo: McpClientRepository
     lateinit var webhookRepo: McpWebhookRepository
     lateinit var command: McpWebhookCommand
@@ -41,14 +42,15 @@ internal class McpWebhookTestSupport {
 
     fun setUp() {
         val dbName = "mcp_webhook_cmd_test_${UUID.randomUUID()}"
-        database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-        clientRepo = McpClientRepository(database)
-        webhookRepo = McpWebhookRepository(database)
+        val database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
+        sqlite = SqliteRuntime.fromDatabase(database)
+        clientRepo = McpClientRepository(sqlite)
+        webhookRepo = McpWebhookRepository(sqlite)
         command = McpWebhookCommand(clientRepo, webhookRepo)
         mockRequestHandler = mockk(relaxed = true)
     }
 
-    fun registerTestClient(
+    suspend fun registerTestClient(
         userId: Snowflake = testUserIdSnowflake,
         clientId: String = testClientId,
     ) {

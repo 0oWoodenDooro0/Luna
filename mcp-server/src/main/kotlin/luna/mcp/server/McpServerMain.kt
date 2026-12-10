@@ -8,11 +8,22 @@ import luna.ledger.LedgerService
 import luna.mcp.data.McpClientRepository
 import luna.mcp.data.McpDatabase
 import luna.mcp.data.McpWebhookRepository
+import luna.sqlite.SqliteRuntime
 import org.slf4j.LoggerFactory
+import java.io.Closeable
 import java.time.ZoneId
 
 object McpServerMain {
     private val logger = LoggerFactory.getLogger(McpServerMain::class.java)
+
+    internal data class ServerPluginsHandle(
+        val plugins: List<McpServerPlugin>,
+        val ledgerSqlite: SqliteRuntime? = null,
+    ) : Closeable {
+        override fun close() {
+            ledgerSqlite?.shutdown()
+        }
+    }
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -28,9 +39,9 @@ object McpServerMain {
 
         logger.info("Starting standalone MCP server on port {} with database path {}", config.port, config.dbPath)
 
-        val database = McpDatabase.connect(config.dbPath)
-        val repository = McpWebhookRepository(database)
-        val clientRepository = McpClientRepository(database)
+        val mcpSqlite = McpDatabase.connect(config.dbPath)
+        val repository = McpWebhookRepository(mcpSqlite)
+        val clientRepository = McpClientRepository(mcpSqlite)
         val broadcaster = DiscordWebhookBroadcaster(repository)
         val authConfig = config.toOAuthConfig()
 
@@ -39,7 +50,13 @@ object McpServerMain {
             authConfig.publicBaseUrl,
         )
 
-        val plugins = buildServerPlugins(config, broadcaster, repository)
+        val pluginsHandle =
+            try {
+                buildServerPlugins(config, broadcaster, repository)
+            } catch (t: Throwable) {
+                runCatching { mcpSqlite.shutdown() }
+                throw t
+            }
 
         val server =
             embeddedServer(CIO, port = config.port, host = "0.0.0.0") {
@@ -47,46 +64,75 @@ object McpServerMain {
                     broadcaster = broadcaster,
                     authConfig = authConfig,
                     clientRepository = clientRepository,
-                    plugins = plugins,
+                    plugins = pluginsHandle.plugins,
                 )
             }
 
         Runtime.getRuntime().addShutdownHook(
             Thread {
                 logger.info("Shutting down MCP server...")
-                server.stop(1000, 2000)
+                shutdownServer(
+                    stopServer = { server.stop(1000, 2000) },
+                    mcpSqlite = mcpSqlite,
+                    ledgerSqlite = pluginsHandle.ledgerSqlite,
+                )
             },
         )
 
         server.start(wait = true)
     }
 
+    internal fun shutdownServer(
+        stopServer: () -> Unit,
+        mcpSqlite: SqliteRuntime,
+        ledgerSqlite: SqliteRuntime?,
+    ) {
+        try {
+            stopServer()
+        } finally {
+            runCatching { ledgerSqlite?.shutdown() }
+                .onFailure { logger.warn("Failed to shut down ledger SqliteRuntime cleanly", it) }
+            runCatching { mcpSqlite.shutdown() }
+                .onFailure { logger.warn("Failed to shut down MCP SqliteRuntime cleanly", it) }
+        }
+    }
+
     internal fun buildServerPlugins(
         config: McpServerConfig,
         broadcaster: DiscordWebhookBroadcaster,
         repository: McpWebhookRepository,
-    ): List<McpServerPlugin> =
-        buildList {
-            add(DiscordWebhookPlugin(broadcaster, repository))
-            if (config.ledgerEnabled) {
-                logger.info(
-                    "Enabling LedgerPlugin with dbPath={} currency={} timezone={}",
-                    config.ledgerDbPath,
-                    config.ledgerDefaultCurrency,
-                    config.ledgerTimezone,
-                )
-                val ledgerDatabase = LedgerDatabase.connect(config.ledgerDbPath)
-                val ledgerService = LedgerService(LedgerRepository(ledgerDatabase))
-                add(
-                    LedgerPlugin(
-                        ledgerService = ledgerService,
-                        defaultCurrency = config.ledgerDefaultCurrency,
-                        timezone = ZoneId.of(config.ledgerTimezone),
-                        allowedUserIds = config.ledgerAllowedUserIds,
-                    ),
-                )
+    ): ServerPluginsHandle {
+        var ledgerSqlite: SqliteRuntime? = null
+        val plugins =
+            try {
+                buildList<McpServerPlugin> {
+                    add(DiscordWebhookPlugin(broadcaster, repository))
+                    if (config.ledgerEnabled) {
+                        logger.info(
+                            "Enabling LedgerPlugin with dbPath={} currency={} timezone={}",
+                            config.ledgerDbPath,
+                            config.ledgerDefaultCurrency,
+                            config.ledgerTimezone,
+                        )
+                        val openedLedger = LedgerDatabase.connect(config.ledgerDbPath)
+                        ledgerSqlite = openedLedger
+                        val ledgerService = LedgerService(LedgerRepository(openedLedger))
+                        add(
+                            LedgerPlugin(
+                                ledgerService = ledgerService,
+                                defaultCurrency = config.ledgerDefaultCurrency,
+                                timezone = ZoneId.of(config.ledgerTimezone),
+                                allowedUserIds = config.ledgerAllowedUserIds,
+                            ),
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                runCatching { ledgerSqlite?.shutdown() }
+                throw t
             }
-        }
+        return ServerPluginsHandle(plugins = plugins, ledgerSqlite = ledgerSqlite)
+    }
 }
 
 fun main(args: Array<String>) = McpServerMain.main(args)

@@ -70,7 +70,7 @@ class DiscordWebhookPlugin(
 
     override fun tools(): List<McpTool> = listOf(sendDiscordMessageTool, listTargetsTool)
 
-    private fun executeListTargets(clientId: String): McpToolResult {
+    private suspend fun executeListTargets(clientId: String): McpToolResult {
         val webhooks = repository.listByClientId(clientId)
         val tags = webhooks.map { it.tag }
         val payload =
