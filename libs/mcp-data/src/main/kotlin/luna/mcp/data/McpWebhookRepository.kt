@@ -1,23 +1,22 @@
 package luna.mcp.data
 
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 
 class McpWebhookRepository(
-    private val database: Database,
+    val sqlite: SqliteRuntime,
 ) {
     init {
-        McpDatabase.initSchema(database)
+        McpDatabase.initSchema(sqlite)
     }
 
-    fun addWebhook(record: McpWebhookRecord) {
-        transaction(database) {
+    suspend fun addWebhook(record: McpWebhookRecord) {
+        sqlite.write {
             McpWebhooksTable.insert {
                 it[id] = record.id
                 it[clientId] = record.clientId
@@ -31,11 +30,11 @@ class McpWebhookRepository(
         }
     }
 
-    fun findByClientAndTag(
+    suspend fun findByClientAndTag(
         clientId: String,
         tag: String,
     ): McpWebhookRecord? =
-        transaction(database) {
+        sqlite.read {
             McpWebhooksTable
                 .selectAll()
                 .where {
@@ -45,8 +44,8 @@ class McpWebhookRepository(
                 ?.let { rowToWebhook(it) }
         }
 
-    fun listByClientId(clientId: String): List<McpWebhookRecord> =
-        transaction(database) {
+    suspend fun listByClientId(clientId: String): List<McpWebhookRecord> =
+        sqlite.read {
             McpWebhooksTable
                 .selectAll()
                 .where { McpWebhooksTable.clientId eq clientId }
@@ -54,11 +53,11 @@ class McpWebhookRepository(
                 .map { rowToWebhook(it) }
         }
 
-    fun removeByTag(
+    suspend fun removeByTag(
         clientId: String,
         tag: String,
     ): Boolean =
-        transaction(database) {
+        sqlite.write {
             val deleted =
                 McpWebhooksTable.deleteWhere {
                     (McpWebhooksTable.clientId eq clientId) and
@@ -67,15 +66,15 @@ class McpWebhookRepository(
             deleted > 0
         }
 
-    fun deleteByClientId(clientId: String): Int =
-        transaction(database) {
+    suspend fun deleteByClientId(clientId: String): Int =
+        sqlite.write {
             McpWebhooksTable.deleteWhere {
                 McpWebhooksTable.clientId eq clientId
             }
         }
 
-    fun getAllWebhooks(): List<McpWebhookRecord> =
-        transaction(database) {
+    suspend fun getAllWebhooks(): List<McpWebhookRecord> =
+        sqlite.read {
             McpWebhooksTable
                 .selectAll()
                 .orderBy(McpWebhooksTable.createdAt)
@@ -96,8 +95,8 @@ class McpWebhookRepository(
 
     companion object {
         fun create(dbPath: String = ".data/luna.db"): McpWebhookRepository {
-            val database = McpDatabase.connect(dbPath)
-            return McpWebhookRepository(database)
+            val sqlite = McpDatabase.connect(dbPath)
+            return McpWebhookRepository(sqlite)
         }
     }
 }

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import luna.mcp.data.McpWebhookRecord
 import luna.mcp.data.McpWebhookRepository
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import java.util.UUID
 import kotlin.test.BeforeTest
@@ -24,7 +25,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class McpProtocolHandlerTest {
-    private lateinit var database: Database
+    private lateinit var sqlite: SqliteRuntime
     private lateinit var repository: McpWebhookRepository
     private lateinit var broadcaster: DiscordWebhookBroadcaster
     private lateinit var handler: McpProtocolHandler
@@ -32,8 +33,9 @@ class McpProtocolHandlerTest {
     @BeforeTest
     fun setUp() {
         val dbName = "test_protocol_${UUID.randomUUID()}"
-        database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-        repository = McpWebhookRepository(database)
+        val database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
+        sqlite = SqliteRuntime.fromDatabase(database)
+        repository = McpWebhookRepository(sqlite)
         val client =
             HttpClient(MockEngine { respond("{}", HttpStatusCode.NoContent) }) {
                 install(io.ktor.client.plugins.contentnegotiation.ContentNegotiation) {

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import luna.mcp.data.McpClientRecord
 import luna.mcp.data.McpClientRepository
 import luna.mcp.data.McpWebhookRepository
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import java.util.UUID
 import kotlin.test.BeforeTest
@@ -20,19 +21,20 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class McpOAuthTokenTest {
-    private lateinit var database: Database
+    private lateinit var sqlite: SqliteRuntime
     private lateinit var repository: McpWebhookRepository
     private lateinit var clientRepository: McpClientRepository
 
     @BeforeTest
     fun setUp() {
         val dbName = "test_oauth_token_${UUID.randomUUID()}"
-        database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-        repository = McpWebhookRepository(database)
-        clientRepository = McpClientRepository(database)
+        val database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
+        sqlite = SqliteRuntime.fromDatabase(database)
+        repository = McpWebhookRepository(sqlite)
+        clientRepository = McpClientRepository(sqlite)
     }
 
-    private fun registerTestClient(
+    private suspend fun registerTestClient(
         clientId: String = "test-client-id",
         secret: String? = null,
     ): McpClientRecord {

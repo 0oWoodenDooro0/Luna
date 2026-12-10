@@ -7,7 +7,7 @@ class LedgerService(
     private val repository: LedgerRepository,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    fun addEntry(request: AddLedgerEntryRequest): LedgerEntry {
+    suspend fun addEntry(request: AddLedgerEntryRequest): LedgerEntry {
         val ownerId = normalizeRequired(request.ownerId, "Owner ID")
         val currency = LedgerMoney.normalizeCurrency(request.currency)
         val amountMinor = LedgerMoney.parseToMinorUnits(request.amount, currency)
@@ -35,7 +35,7 @@ class LedgerService(
         return repository.insert(entry)
     }
 
-    fun listEntries(
+    suspend fun listEntries(
         ownerId: String,
         filter: LedgerFilter = LedgerFilter(),
     ): List<LedgerEntry> {
@@ -51,7 +51,7 @@ class LedgerService(
         return repository.list(normalizedOwnerId, normalizedFilter)
     }
 
-    fun getSummary(
+    suspend fun getSummary(
         ownerId: String,
         from: Long? = null,
         to: Long? = null,
@@ -68,7 +68,7 @@ class LedgerService(
         return LedgerSummary(from = from, to = to, currencies = currencies)
     }
 
-    fun updateEntry(
+    suspend fun updateEntry(
         ownerId: String,
         entryId: String,
         request: UpdateLedgerEntryRequest,
@@ -110,7 +110,7 @@ class LedgerService(
         return repository.update(normalizedOwnerId, normalizedEntryId, updated)
     }
 
-    fun deleteEntry(
+    suspend fun deleteEntry(
         ownerId: String,
         entryId: String,
     ): LedgerEntry? {
@@ -120,7 +120,7 @@ class LedgerService(
         return repository.softDelete(normalizedOwnerId, normalizedEntryId, deletedAt = now, updatedAt = now)
     }
 
-    fun listCategories(ownerId: String): List<LedgerCategoryCount> {
+    suspend fun listCategories(ownerId: String): List<LedgerCategoryCount> {
         val normalizedOwnerId = normalizeRequired(ownerId, "Owner ID")
         return repository.listCategories(normalizedOwnerId)
     }

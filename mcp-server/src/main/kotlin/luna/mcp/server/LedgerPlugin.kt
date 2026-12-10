@@ -105,7 +105,7 @@ class LedgerPlugin(
         name: String,
         description: String,
         schema: JsonObject,
-        block: (JsonObject?, String) -> McpToolResult,
+        block: suspend (JsonObject?, String) -> McpToolResult,
     ): McpTool =
         object : McpTool {
             override val name: String = name
@@ -131,7 +131,7 @@ class LedgerPlugin(
             }
         }
 
-    private fun executeAddEntry(
+    private suspend fun executeAddEntry(
         arguments: JsonObject?,
         ownerId: String,
     ): McpToolResult {
@@ -159,7 +159,7 @@ class LedgerPlugin(
         return McpToolResult.Text(text = entryToJson(entry).toString(), isError = false)
     }
 
-    private fun executeListEntries(
+    private suspend fun executeListEntries(
         arguments: JsonObject?,
         ownerId: String,
     ): McpToolResult {
@@ -200,7 +200,7 @@ class LedgerPlugin(
         return McpToolResult.Text(text = payload.toString(), isError = false)
     }
 
-    private fun executeGetSummary(
+    private suspend fun executeGetSummary(
         arguments: JsonObject?,
         ownerId: String,
     ): McpToolResult {
@@ -212,7 +212,7 @@ class LedgerPlugin(
         return McpToolResult.Text(text = summaryToJson(summary).toString(), isError = false)
     }
 
-    private fun executeUpdateEntry(
+    private suspend fun executeUpdateEntry(
         arguments: JsonObject?,
         ownerId: String,
     ): McpToolResult {
@@ -249,7 +249,7 @@ class LedgerPlugin(
         return McpToolResult.Text(text = entryToJson(updated).toString(), isError = false)
     }
 
-    private fun executeDeleteEntry(
+    private suspend fun executeDeleteEntry(
         arguments: JsonObject?,
         ownerId: String,
     ): McpToolResult {
@@ -266,7 +266,7 @@ class LedgerPlugin(
         return McpToolResult.Text(text = payload.toString(), isError = false)
     }
 
-    private fun executeListCategories(ownerId: String): McpToolResult {
+    private suspend fun executeListCategories(ownerId: String): McpToolResult {
         val categories = ledgerService.listCategories(ownerId)
         val payload =
             buildJsonObject {

@@ -35,6 +35,7 @@ import kotlinx.serialization.json.put
 import luna.mcp.data.McpClientRecord
 import luna.mcp.data.McpClientRepository
 import luna.mcp.data.McpWebhookRepository
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.slf4j.LoggerFactory
 import java.util.UUID
@@ -95,7 +96,7 @@ class McpServerPluginTest {
     private fun makeBroadcaster(): McpWebhookRepository {
         val dbName = "test_plugin_${UUID.randomUUID()}"
         val db = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-        return McpWebhookRepository(db)
+        return McpWebhookRepository(SqliteRuntime.fromDatabase(db))
     }
 
     private fun makeHttpClient(): HttpClient =
@@ -206,8 +207,9 @@ class McpServerPluginTest {
         testApplication {
             val dbName = "test_routes_plugin_${UUID.randomUUID()}"
             val db = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-            val webhookRepo = McpWebhookRepository(db)
-            val clientRepo = McpClientRepository(db)
+            val sqlite = SqliteRuntime.fromDatabase(db)
+            val webhookRepo = McpWebhookRepository(sqlite)
+            val clientRepo = McpClientRepository(sqlite)
             val oAuthProvider = McpOAuthProvider(clientRepository = clientRepo)
             val broadcaster = DiscordWebhookBroadcaster(webhookRepo, makeHttpClient())
 
@@ -318,8 +320,9 @@ class McpServerPluginTest {
         testApplication {
             val dbName = "test_missing_client_${UUID.randomUUID()}"
             val db = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-            val webhookRepo = McpWebhookRepository(db)
-            val clientRepo = McpClientRepository(db)
+            val sqlite = SqliteRuntime.fromDatabase(db)
+            val webhookRepo = McpWebhookRepository(sqlite)
+            val clientRepo = McpClientRepository(sqlite)
             val broadcaster = DiscordWebhookBroadcaster(webhookRepo, makeHttpClient())
             val sessionManager = McpSessionManager()
             sessionManager.registerSession("sess-missing", Channel(capacity = 8), "missing-client")

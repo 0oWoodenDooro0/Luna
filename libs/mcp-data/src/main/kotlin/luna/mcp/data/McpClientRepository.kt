@@ -1,23 +1,22 @@
 package luna.mcp.data
 
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 
 class McpClientRepository(
-    val database: Database,
+    val sqlite: SqliteRuntime,
 ) {
     init {
-        McpDatabase.initSchema(database)
+        McpDatabase.initSchema(sqlite)
     }
 
-    fun createClient(record: McpClientRecord) {
-        transaction(database) {
+    suspend fun createClient(record: McpClientRecord) {
+        sqlite.write {
             McpClientsTable.insert {
                 it[clientId] = record.clientId
                 it[userId] = record.userId
@@ -30,8 +29,8 @@ class McpClientRepository(
         }
     }
 
-    fun findByClientId(clientId: String): McpClientRecord? =
-        transaction(database) {
+    suspend fun findByClientId(clientId: String): McpClientRecord? =
+        sqlite.read {
             McpClientsTable
                 .selectAll()
                 .where { McpClientsTable.clientId eq clientId }
@@ -39,8 +38,8 @@ class McpClientRepository(
                 ?.let { rowToClient(it) }
         }
 
-    fun findByUserId(userId: String): McpClientRecord? =
-        transaction(database) {
+    suspend fun findByUserId(userId: String): McpClientRecord? =
+        sqlite.read {
             McpClientsTable
                 .selectAll()
                 .where { McpClientsTable.userId eq userId }
@@ -48,13 +47,13 @@ class McpClientRepository(
                 ?.let { rowToClient(it) }
         }
 
-    fun updateSecret(
+    suspend fun updateSecret(
         clientId: String,
         newHash: String,
         newSalt: String,
         updatedAt: Long,
     ): Boolean =
-        transaction(database) {
+        sqlite.write {
             val updated =
                 McpClientsTable.update({ McpClientsTable.clientId eq clientId }) {
                     it[secretHash] = newHash
@@ -64,8 +63,8 @@ class McpClientRepository(
             updated > 0
         }
 
-    fun deleteClient(clientId: String): Boolean =
-        transaction(database) {
+    suspend fun deleteClient(clientId: String): Boolean =
+        sqlite.write {
             val deleted =
                 McpClientsTable.deleteWhere {
                     McpClientsTable.clientId eq clientId
@@ -86,8 +85,8 @@ class McpClientRepository(
 
     companion object {
         fun create(dbPath: String = ".data/luna.db"): McpClientRepository {
-            val database = McpDatabase.connect(dbPath)
-            return McpClientRepository(database)
+            val sqlite = McpDatabase.connect(dbPath)
+            return McpClientRepository(sqlite)
         }
     }
 }

@@ -61,7 +61,7 @@ interface McpServerPlugin {
  * Resolves [McpAuthContext] for [clientId], populating [McpAuthContext.ownerId] from [clientRepository]
  * when available and logging a structured warning if the repository or client record is missing.
  */
-internal fun resolveMcpAuthContext(
+internal suspend fun resolveMcpAuthContext(
     clientId: String,
     clientRepository: McpClientRepository?,
     logger: Logger,

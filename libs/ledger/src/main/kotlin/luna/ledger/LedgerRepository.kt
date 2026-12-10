@@ -1,5 +1,6 @@
 package luna.ledger
 
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -12,18 +13,16 @@ import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.like
 import org.jetbrains.exposed.v1.core.lowerCase
 import org.jetbrains.exposed.v1.core.or
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 
 class LedgerRepository(
-    private val database: Database,
+    private val sqlite: SqliteRuntime,
 ) {
-    fun insert(entry: LedgerEntry): LedgerEntry {
-        transaction(database) {
+    suspend fun insert(entry: LedgerEntry): LedgerEntry {
+        sqlite.write {
             LedgerEntriesTable.insert {
                 it[id] = entry.id
                 it[ownerId] = entry.ownerId
@@ -42,13 +41,13 @@ class LedgerRepository(
         return entry
     }
 
-    fun list(
+    suspend fun list(
         ownerId: String,
         filter: LedgerFilter,
     ): List<LedgerEntry> {
         val clampedLimit = filter.limit.coerceIn(1, 100)
         val clampedOffset = filter.offset.coerceAtLeast(0).toLong()
-        return transaction(database) {
+        return sqlite.read {
             LedgerEntriesTable
                 .selectAll()
                 .where { buildFilterCondition(ownerId, filter) }
@@ -59,11 +58,11 @@ class LedgerRepository(
         }
     }
 
-    fun findById(
+    suspend fun findById(
         ownerId: String,
         entryId: String,
     ): LedgerEntry? =
-        transaction(database) {
+        sqlite.read {
             LedgerEntriesTable
                 .selectAll()
                 .where {
@@ -74,12 +73,12 @@ class LedgerRepository(
                 ?.toLedgerEntry()
         }
 
-    fun listForRange(
+    suspend fun listForRange(
         ownerId: String,
         from: Long?,
         to: Long?,
     ): List<LedgerEntry> =
-        transaction(database) {
+        sqlite.read {
             var condition: Op<Boolean> =
                 (LedgerEntriesTable.ownerId eq ownerId) and LedgerEntriesTable.deletedAt.isNull()
             from?.let { condition = condition and (LedgerEntriesTable.occurredAt greaterEq it) }
@@ -90,13 +89,13 @@ class LedgerRepository(
                 .map { it.toLedgerEntry() }
         }
 
-    fun update(
+    suspend fun update(
         ownerId: String,
         entryId: String,
         updated: LedgerEntry,
     ): LedgerEntry? {
         val count =
-            transaction(database) {
+            sqlite.write {
                 LedgerEntriesTable.update(
                     where = {
                         (LedgerEntriesTable.id eq entryId) and
@@ -117,13 +116,13 @@ class LedgerRepository(
         return if (count > 0) updated else null
     }
 
-    fun softDelete(
+    suspend fun softDelete(
         ownerId: String,
         entryId: String,
         deletedAt: Long,
         updatedAt: Long,
     ): LedgerEntry? =
-        transaction(database) {
+        sqlite.write {
             val count =
                 LedgerEntriesTable.update(
                     where = {
@@ -148,9 +147,9 @@ class LedgerRepository(
             }
         }
 
-    fun listCategories(ownerId: String): List<LedgerCategoryCount> {
+    suspend fun listCategories(ownerId: String): List<LedgerCategoryCount> {
         val countExpr = LedgerEntriesTable.id.count()
-        return transaction(database) {
+        return sqlite.read {
             LedgerEntriesTable
                 .select(LedgerEntriesTable.category, countExpr)
                 .where {
