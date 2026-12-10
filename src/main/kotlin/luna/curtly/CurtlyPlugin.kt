@@ -37,11 +37,11 @@ class CurtlyPlugin(
 
         val discordClientSecret = context.env.string("DISCORD_CLIENT_SECRET", "")
 
-        // 1. Initialize URL & analytics tables in SQLite via context.database
-        val storage = customStorage ?: ExposedUrlStorage(database = context.database, autoCreateTable = true)
+        // 1. Initialize URL & analytics tables in SQLite via context.sqlite
+        val storage = customStorage ?: ExposedUrlStorage(sqlite = context.sqlite, autoCreateTable = true)
         val service = customService ?: CurtlyService(storage = storage, baseUrl = baseUrl, enableAuditMode = true)
 
-        val userStorage = UserStorage(context.database)
+        val userStorage = UserStorage(context.sqlite)
         val oauthClient = HttpDiscordOAuthClient(clientId = discordClientId, clientSecret = discordClientSecret)
         val authService = customAuthService ?: AuthService(userStorage, discordOAuthClient = oauthClient)
 

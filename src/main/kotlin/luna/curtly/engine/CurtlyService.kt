@@ -14,7 +14,7 @@ class CurtlyService(
      * Shortens a long URL and returns the full short URL.
      * Optionally accepts customKey, expiresInSeconds, expiresAt, maxClicks, and ownerId.
      */
-    fun shorten(
+    suspend fun shorten(
         longUrl: String,
         customKey: String? = null,
         expiresInSeconds: Long? = null,
@@ -81,7 +81,7 @@ class CurtlyService(
      * Optionally records click metadata (IP, User-Agent, Referer, Timestamp) if audit mode is enabled or metadata is provided.
      * Returns null if key does not exist or if link has expired / reached max clicks.
      */
-    fun resolve(
+    suspend fun resolve(
         key: String,
         metadata: ClickMetadata? = null,
     ): String? {
@@ -111,7 +111,7 @@ class CurtlyService(
     /**
      * Resolves a key to the original long URL with individual metadata parameters.
      */
-    fun resolve(
+    suspend fun resolve(
         key: String,
         ip: String? = null,
         userAgent: String? = null,
@@ -130,65 +130,65 @@ class CurtlyService(
     /**
      * Gets stored URL entry details by key without incrementing click count.
      */
-    fun getEntry(key: String): UrlEntry? = storage.get(key)
+    suspend fun getEntry(key: String): UrlEntry? = storage.get(key)
 
     /**
      * Gets all stored URL entries.
      */
-    fun getAll(): Map<String, UrlEntry> = storage.getAll()
+    suspend fun getAll(): Map<String, UrlEntry> = storage.getAll()
 
     /**
      * Gets all URL entries created by a specific ownerId.
      */
-    fun getByOwnerId(ownerId: String): Map<String, UrlEntry> = storage.getByOwnerId(ownerId)
+    suspend fun getByOwnerId(ownerId: String): Map<String, UrlEntry> = storage.getByOwnerId(ownerId)
 
     /**
      * Gets all short URL keys created by a specific ownerId.
      */
-    fun getKeysByOwnerId(ownerId: String): List<String> = storage.getByOwnerId(ownerId).keys.toList()
+    suspend fun getKeysByOwnerId(ownerId: String): List<String> = storage.getByOwnerId(ownerId).keys.toList()
 
     /**
      * Counts the total number of short URLs created by a specific ownerId.
      */
-    fun countByOwnerId(ownerId: String): Int = storage.countByOwnerId(ownerId)
+    suspend fun countByOwnerId(ownerId: String): Int = storage.countByOwnerId(ownerId)
 
     /**
      * Removes a stored short URL entry by key.
      * Returns true if entry existed and was removed, false otherwise.
      */
-    fun remove(key: String): Boolean = storage.remove(key)
+    suspend fun remove(key: String): Boolean = storage.remove(key)
 
     /**
      * Alias for remove. Removes a stored short URL entry by key.
      */
-    fun delete(key: String): Boolean = storage.delete(key)
+    suspend fun delete(key: String): Boolean = storage.delete(key)
 
     /**
      * Removes all short URLs created by a specific ownerId.
      * Returns the count of entries removed.
      */
-    fun removeByOwnerId(ownerId: String): Int = storage.removeByOwnerId(ownerId)
+    suspend fun removeByOwnerId(ownerId: String): Int = storage.removeByOwnerId(ownerId)
 
     /**
      * Alias for removeByOwnerId. Removes all short URLs created by a specific ownerId.
      */
-    fun deleteByOwnerId(ownerId: String): Int = removeByOwnerId(ownerId)
+    suspend fun deleteByOwnerId(ownerId: String): Int = removeByOwnerId(ownerId)
 
     /**
      * Retrieves all recorded click logs for a specific key.
      */
-    fun getClickLogs(key: String): List<ClickLog> = storage.getClickLogs(key)
+    suspend fun getClickLogs(key: String): List<ClickLog> = storage.getClickLogs(key)
 
     /**
      * Retrieves all recorded click logs across all short URLs.
      */
-    fun getAllClickLogs(): List<ClickLog> = storage.getAllClickLogs()
+    suspend fun getAllClickLogs(): List<ClickLog> = storage.getAllClickLogs()
 
     /**
      * Generates a ClickAnalytics report for a specific short link key.
      * Returns null if the key does not exist.
      */
-    fun getAnalytics(key: String): ClickAnalytics? {
+    suspend fun getAnalytics(key: String): ClickAnalytics? {
         val entry = storage.get(key) ?: return null
         val logs = storage.getClickLogs(key)
 
@@ -222,7 +222,7 @@ class CurtlyService(
     /**
      * Generates a map of ClickAnalytics reports for all stored short URL keys.
      */
-    fun getAllAnalytics(): Map<String, ClickAnalytics> {
+    suspend fun getAllAnalytics(): Map<String, ClickAnalytics> {
         val allEntries = storage.getAll()
         return allEntries.keys
             .mapNotNull { key ->
@@ -233,7 +233,7 @@ class CurtlyService(
     /**
      * Generates a map of ClickAnalytics reports for all short URLs owned by a specific ownerId.
      */
-    fun getAnalyticsByOwnerId(ownerId: String): Map<String, ClickAnalytics> {
+    suspend fun getAnalyticsByOwnerId(ownerId: String): Map<String, ClickAnalytics> {
         val ownerEntries = storage.getByOwnerId(ownerId)
         return ownerEntries.keys
             .mapNotNull { key ->
@@ -244,5 +244,5 @@ class CurtlyService(
     /**
      * Clears click logs for a specific key.
      */
-    fun clearClickLogs(key: String): Boolean = storage.clearClickLogs(key)
+    suspend fun clearClickLogs(key: String): Boolean = storage.clearClickLogs(key)
 }

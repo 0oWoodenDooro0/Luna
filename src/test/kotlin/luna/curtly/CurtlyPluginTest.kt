@@ -21,9 +21,9 @@ import luna.curtly.engine.ClickLogsEntries
 import luna.curtly.engine.UrlEntries
 import luna.plugin.DefaultPluginContext
 import luna.plugin.InteractionRouter
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import kotlin.test.assertEquals
@@ -43,6 +43,7 @@ class CurtlyPluginTest {
         testApplication {
             val mockKord = mockk<Kord>(relaxed = true)
             val testDb = createTestDb()
+            val testSqlite = SqliteRuntime.fromDatabase(testDb)
             val plugin = CurtlyPlugin()
 
             application {
@@ -52,6 +53,7 @@ class CurtlyPluginTest {
                             kord = mockKord,
                             routing = this,
                             database = testDb,
+                            sqlite = testSqlite,
                             env = EnvReader.of("BASE_URL" to "https://short.test/s/"),
                         )
 
@@ -65,7 +67,7 @@ class CurtlyPluginTest {
             startApplication()
 
             // Verify database tables were created and operational
-            transaction(testDb) {
+            testSqlite.read {
                 val urls = UrlEntries.selectAll().toList()
                 val clickLogs = ClickLogsEntries.selectAll().toList()
                 assertEquals(0, urls.size)
@@ -243,5 +245,47 @@ class CurtlyPluginTest {
                     "Unrelated command should not match CurtlyPlugin routes",
                 )
             }
+        }
+
+    @Test
+    fun `curtly plugin uses context sqlite runtime rather than legacy database field`() =
+        testApplication {
+            val mockKord = mockk<Kord>(relaxed = true)
+            val legacyDb = createTestDb()
+            val runtimeDb = createTestDb()
+            val runtimeSqlite = SqliteRuntime.fromDatabase(runtimeDb)
+            val plugin = CurtlyPlugin()
+
+            application {
+                routing {
+                    val context =
+                        DefaultPluginContext(
+                            kord = mockKord,
+                            routing = this,
+                            database = legacyDb,
+                            sqlite = runtimeSqlite,
+                            env = EnvReader.of("BASE_URL" to "https://short.test/s/"),
+                        )
+
+                    runBlocking {
+                        plugin.initialize(context)
+                    }
+                }
+            }
+
+            startApplication()
+
+            val shortenRes =
+                client.post("/api/shorten") {
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"longUrl":"https://kotlinlang.org","customKey":"sqlite-only"}""")
+                }
+            assertEquals(HttpStatusCode.OK, shortenRes.status)
+
+            val persistedCount =
+                runtimeSqlite.read {
+                    UrlEntries.selectAll().toList().size
+                }
+            assertEquals(1, persistedCount)
         }
 }

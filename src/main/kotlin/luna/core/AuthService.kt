@@ -19,7 +19,7 @@ class AuthService(
         return UserSession(userId = user.id, username = user.username)
     }
 
-    fun register(
+    suspend fun register(
         username: String,
         passwordRaw: String,
     ): UserSession {
@@ -27,7 +27,7 @@ class AuthService(
         return UserSession(userId = user.id, username = user.username)
     }
 
-    fun authenticate(
+    suspend fun authenticate(
         username: String,
         passwordRaw: String,
     ): UserSession? {
@@ -35,5 +35,5 @@ class AuthService(
         return UserSession(userId = user.id, username = user.username)
     }
 
-    fun findById(id: String): User? = userStorage.findById(id)
+    suspend fun findById(id: String): User? = userStorage.findById(id)
 }

@@ -19,6 +19,7 @@ import luna.core.UserSession
 import luna.core.UserStorage
 import luna.curtly.engine.CurtlyService
 import luna.curtly.engine.InMemoryUrlStorage
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -38,7 +39,7 @@ class CurtlyAdapterTest {
         testApplication {
             val storage = InMemoryUrlStorage()
             val curtlyService = CurtlyService(storage = storage, baseUrl = "http://localhost:8080/s/", enableAuditMode = true)
-            val authService = AuthService(UserStorage(createTestDb()))
+            val authService = AuthService(UserStorage(SqliteRuntime.fromDatabase(createTestDb())))
 
             application {
                 install(Sessions) {

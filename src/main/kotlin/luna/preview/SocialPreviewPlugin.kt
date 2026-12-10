@@ -31,7 +31,7 @@ class SocialPreviewPlugin(
         private set
 
     override suspend fun initialize(context: PluginContext) {
-        val storage = PreviewSettingsStorage(context.database)
+        val storage = PreviewSettingsStorage(context.sqlite)
         settingsStorage = storage
 
         val apiKey = context.env.string("YOUTUBE_API_KEY")
