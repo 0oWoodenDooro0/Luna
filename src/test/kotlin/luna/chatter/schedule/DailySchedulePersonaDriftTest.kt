@@ -1,5 +1,6 @@
 package luna.chatter.schedule
 
+import kotlinx.coroutines.test.runTest
 import luna.chatter.CircadianPeriod
 import luna.chatter.CircadianPersonaDrift
 import luna.chatter.PersonaMood
@@ -60,88 +61,92 @@ class DailySchedulePersonaDriftTest {
     }
 
     @Test
-    fun `active DailySchedule replaces fixed CircadianPeriod while keeping PersonaMood`() {
-        // 03:00 Asia/Taipei (19:00 UTC prev day) would normally be LATE_NIGHT (+0.08)
-        val lateNightInstant = Instant.parse("2026-11-18T19:00:00Z")
-        val schedule = sampleSchedule(AvailabilityState.AVAILABLE)
-        val drift =
-            CircadianPersonaDrift(
-                timezone = "Asia/Taipei",
-                clock = Clock.fixed(lateNightInstant, ZoneId.of("UTC")),
-                random = fixedMoodRandom(PersonaMood.ENERGETIC),
-                scheduleProvider = FakeScheduleProvider(schedule = schedule),
-            )
+    fun `active DailySchedule replaces fixed CircadianPeriod while keeping PersonaMood`() =
+        runTest {
+            // 03:00 Asia/Taipei (19:00 UTC prev day) would normally be LATE_NIGHT (+0.08)
+            val lateNightInstant = Instant.parse("2026-11-18T19:00:00Z")
+            val schedule = sampleSchedule(AvailabilityState.AVAILABLE)
+            val drift =
+                CircadianPersonaDrift(
+                    timezone = "Asia/Taipei",
+                    clock = Clock.fixed(lateNightInstant, ZoneId.of("UTC")),
+                    random = fixedMoodRandom(PersonaMood.ENERGETIC),
+                    scheduleProvider = FakeScheduleProvider(schedule = schedule),
+                )
 
-        val state = drift.currentState(baseThreshold = 0.70)
+            val state = drift.currentState(baseThreshold = 0.70)
 
-        assertNull(state.circadianPeriod)
-        assertEquals(PersonaMood.ENERGETIC, state.mood)
-        assertEquals(schedule.blocks.first(), state.scheduleBlock)
-        assertEquals(schedule, state.dailySchedule)
-        // 0.70 + 0.0 (AVAILABLE) - 0.08 (ENERGETIC) = 0.62 (not +0.08 from LATE_NIGHT)
-        assertEquals(0.62, state.effectiveThreshold, 1e-6)
-    }
-
-    @Test
-    fun `BREAK block applies positive threshold offset on top of PersonaMood`() {
-        val instant = Instant.parse("2026-11-19T04:00:00Z")
-        val schedule = sampleSchedule(AvailabilityState.BREAK)
-        val drift =
-            CircadianPersonaDrift(
-                timezone = "Asia/Taipei",
-                clock = Clock.fixed(instant, ZoneId.of("UTC")),
-                random = fixedMoodRandom(PersonaMood.STEADY),
-                scheduleProvider = FakeScheduleProvider(schedule = schedule),
-            )
-
-        val state = drift.currentState(baseThreshold = 0.70)
-
-        assertNull(state.circadianPeriod)
-        assertEquals(AvailabilityState.BREAK, state.scheduleBlock?.availability)
-        assertEquals(0.70 + CircadianPersonaDrift.BREAK_THRESHOLD_OFFSET, state.effectiveThreshold, 1e-6)
-    }
+            assertNull(state.circadianPeriod)
+            assertEquals(PersonaMood.ENERGETIC, state.mood)
+            assertEquals(schedule.blocks.first(), state.scheduleBlock)
+            assertEquals(schedule, state.dailySchedule)
+            // 0.70 + 0.0 (AVAILABLE) - 0.08 (ENERGETIC) = 0.62 (not +0.08 from LATE_NIGHT)
+            assertEquals(0.62, state.effectiveThreshold, 1e-6)
+        }
 
     @Test
-    fun `falls back cleanly to CircadianPeriod when scheduleProvider returns null block`() {
-        val lateNightInstant = Instant.parse("2026-11-18T19:00:00Z")
-        val drift =
-            CircadianPersonaDrift(
-                timezone = "Asia/Taipei",
-                clock = Clock.fixed(lateNightInstant, ZoneId.of("UTC")),
-                random = fixedMoodRandom(PersonaMood.STEADY),
-                scheduleProvider = FakeScheduleProvider(enabled = true, schedule = null, block = null),
-            )
+    fun `BREAK block applies positive threshold offset on top of PersonaMood`() =
+        runTest {
+            val instant = Instant.parse("2026-11-19T04:00:00Z")
+            val schedule = sampleSchedule(AvailabilityState.BREAK)
+            val drift =
+                CircadianPersonaDrift(
+                    timezone = "Asia/Taipei",
+                    clock = Clock.fixed(instant, ZoneId.of("UTC")),
+                    random = fixedMoodRandom(PersonaMood.STEADY),
+                    scheduleProvider = FakeScheduleProvider(schedule = schedule),
+                )
 
-        val state = drift.currentState(baseThreshold = 0.70)
+            val state = drift.currentState(baseThreshold = 0.70)
 
-        assertEquals(CircadianPeriod.LATE_NIGHT, state.circadianPeriod)
-        assertEquals(PersonaMood.STEADY, state.mood)
-        assertNull(state.scheduleBlock)
-        assertNull(state.dailySchedule)
-        assertNotNull(state.circadianPeriod)
-        assertEquals(0.78, state.effectiveThreshold, 1e-6)
-    }
+            assertNull(state.circadianPeriod)
+            assertEquals(AvailabilityState.BREAK, state.scheduleBlock?.availability)
+            assertEquals(0.70 + CircadianPersonaDrift.BREAK_THRESHOLD_OFFSET, state.effectiveThreshold, 1e-6)
+        }
 
     @Test
-    fun `disabled drift with active DailySchedule keeps scheduleBlock and BREAK offset while omitting mood and period`() {
-        val instant = Instant.parse("2026-11-19T04:00:00Z")
-        val schedule = sampleSchedule(AvailabilityState.BREAK)
-        val drift =
-            CircadianPersonaDrift(
-                timezone = "Asia/Taipei",
-                enabled = false,
-                clock = Clock.fixed(instant, ZoneId.of("UTC")),
-                random = fixedMoodRandom(PersonaMood.ENERGETIC),
-                scheduleProvider = FakeScheduleProvider(enabled = true, schedule = schedule),
-            )
+    fun `falls back cleanly to CircadianPeriod when scheduleProvider returns null block`() =
+        runTest {
+            val lateNightInstant = Instant.parse("2026-11-18T19:00:00Z")
+            val drift =
+                CircadianPersonaDrift(
+                    timezone = "Asia/Taipei",
+                    clock = Clock.fixed(lateNightInstant, ZoneId.of("UTC")),
+                    random = fixedMoodRandom(PersonaMood.STEADY),
+                    scheduleProvider = FakeScheduleProvider(enabled = true, schedule = null, block = null),
+                )
 
-        val state = drift.currentState(baseThreshold = 0.70)
+            val state = drift.currentState(baseThreshold = 0.70)
 
-        assertEquals(false, state.driftEnabled)
-        assertNull(state.circadianPeriod)
-        assertNull(state.mood)
-        assertEquals(schedule.blocks.first(), state.scheduleBlock)
-        assertEquals(schedule, state.dailySchedule)
-        assertEquals(0.70 + CircadianPersonaDrift.BREAK_THRESHOLD_OFFSET, state.effectiveThreshold, 1e-6)
-    }
+            assertEquals(CircadianPeriod.LATE_NIGHT, state.circadianPeriod)
+            assertEquals(PersonaMood.STEADY, state.mood)
+            assertNull(state.scheduleBlock)
+            assertNull(state.dailySchedule)
+            assertNotNull(state.circadianPeriod)
+            assertEquals(0.78, state.effectiveThreshold, 1e-6)
+        }
+
+    @Test
+    fun `disabled drift with active DailySchedule keeps scheduleBlock and BREAK offset while omitting mood and period`() =
+        runTest {
+            val instant = Instant.parse("2026-11-19T04:00:00Z")
+            val schedule = sampleSchedule(AvailabilityState.BREAK)
+            val drift =
+                CircadianPersonaDrift(
+                    timezone = "Asia/Taipei",
+                    enabled = false,
+                    clock = Clock.fixed(instant, ZoneId.of("UTC")),
+                    random = fixedMoodRandom(PersonaMood.ENERGETIC),
+                    scheduleProvider = FakeScheduleProvider(enabled = true, schedule = schedule),
+                )
+
+            val state = drift.currentState(baseThreshold = 0.70)
+
+            assertEquals(false, state.driftEnabled)
+            assertNull(state.circadianPeriod)
+            assertNull(state.mood)
+            assertEquals(schedule.blocks.first(), state.scheduleBlock)
+            assertEquals(schedule, state.dailySchedule)
+            assertEquals(0.70 + CircadianPersonaDrift.BREAK_THRESHOLD_OFFSET, state.effectiveThreshold, 1e-6)
+        }
 }

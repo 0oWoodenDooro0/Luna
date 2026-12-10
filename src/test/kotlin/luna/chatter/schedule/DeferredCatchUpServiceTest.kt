@@ -225,7 +225,7 @@ class DeferredCatchUpServiceTest {
             val ambientMsg = mockMessage(1001L, "這個梗圖超好笑", authorName = "Alice", authorId = 200001L, mentionsBot = false)
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1002L))
+            coEvery { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1002L))
 
             val catchUpPort = mockk<CatchUpChannelPort>()
             coEvery { catchUpPort.fetchMissedMessages(channelId, Snowflake(1001UL), 30) } returns listOf(ambientMsg, mentionMsg)
@@ -275,7 +275,7 @@ class DeferredCatchUpServiceTest {
             coVerify(exactly = 1) { channelPort.sendReply(mentionMsg, "好啊晚點上線！", pingRepliedUser = true) }
             coVerify(exactly = 0) { channelPort.sendMessage(any(), any()) }
             coVerify(exactly = 1) { channelPort.addReaction(ambientMsg, ReactionEmoji.Unicode("😂")) }
-            verify(exactly = 1) { store.clearCatchUpWatermark(channelId.toString()) }
+            coVerify(exactly = 1) { store.clearCatchUpWatermark(channelId.toString()) }
             assertTrue(
                 traceRecorder.records.any {
                     it.scheduleBlockTitle == availableBlock.activityTitle &&
@@ -293,7 +293,7 @@ class DeferredCatchUpServiceTest {
             val staleMsg = mockMessage(1001L, "超久以前的訊息", timestampMillis = staleTimestamp)
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1001L))
+            coEvery { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1001L))
 
             val catchUpPort = mockk<CatchUpChannelPort>()
             coEvery { catchUpPort.fetchMissedMessages(channelId, Snowflake(1001UL), 30) } returns listOf(staleMsg)
@@ -309,7 +309,7 @@ class DeferredCatchUpServiceTest {
             service.onBecomeAvailable(AvailabilityState.SLEEPING, availableBlock)
 
             coVerify(exactly = 0) { triageClient.triage(any(), any(), any(), any()) }
-            verify(exactly = 1) { store.clearCatchUpWatermark(channelId.toString()) }
+            coVerify(exactly = 1) { store.clearCatchUpWatermark(channelId.toString()) }
         }
 
     @Test
@@ -317,7 +317,7 @@ class DeferredCatchUpServiceTest {
         runTest {
             val messages = (1L..5L).map { id -> mockMessage(1000L + id, "msg $id") }
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1005L))
+            coEvery { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1005L))
 
             val catchUpPort = mockk<CatchUpChannelPort>()
             coEvery { catchUpPort.fetchMissedMessages(channelId, Snowflake(1001UL), 3) } returns messages
@@ -346,7 +346,7 @@ class DeferredCatchUpServiceTest {
             service.onBecomeAvailable(AvailabilityState.BUSY, availableBlock)
 
             assertEquals(listOf("1003", "1004", "1005"), capturedCandidates.map { it.messageId })
-            verify(exactly = 1) { store.clearCatchUpWatermark(channelId.toString()) }
+            coVerify(exactly = 1) { store.clearCatchUpWatermark(channelId.toString()) }
         }
 
     @Test
@@ -357,7 +357,7 @@ class DeferredCatchUpServiceTest {
             val msg3 = mockMessage(1003L, "ambient 3")
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1003L))
+            coEvery { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1003L))
 
             val catchUpPort = mockk<CatchUpChannelPort>()
             coEvery { catchUpPort.fetchMissedMessages(channelId, Snowflake(1001UL), 30) } returns listOf(msg1, msg2, msg3)
@@ -410,7 +410,7 @@ class DeferredCatchUpServiceTest {
             val msg2 = mockMessage(1002L, "@Luna 第二則", mentionsBot = true)
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1002L), watermark(channelId2, 2001L, 2001L))
+            coEvery { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1002L), watermark(channelId2, 2001L, 2001L))
 
             val catchUpPort = mockk<CatchUpChannelPort>()
             coEvery { catchUpPort.fetchMissedMessages(channelId, Snowflake(1001UL), 30) } returns listOf(msg1, msg2)
@@ -450,7 +450,7 @@ class DeferredCatchUpServiceTest {
             coVerify(exactly = 1) { channelPort.sendReply(msg1, "先回你這則！", pingRepliedUser = true) }
             coVerify(exactly = 0) { channelPort.sendReply(msg2, any(), any()) }
             coVerify(exactly = 0) { catchUpPort.fetchMissedMessages(channelId2, any(), any()) }
-            verify(exactly = 0) { store.clearCatchUpWatermark(channelId2.toString()) }
+            coVerify(exactly = 0) { store.clearCatchUpWatermark(channelId2.toString()) }
         }
 
     @Test
@@ -458,7 +458,7 @@ class DeferredCatchUpServiceTest {
         runTest {
             val msg1 = mockMessage(1001L, "@Luna 剛剛問你的事", authorId = 200001L, mentionsBot = true)
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1001L))
+            coEvery { store.listPendingCatchUps() } returns listOf(watermark(channelId, 1001L, 1001L))
 
             val catchUpPort = mockk<CatchUpChannelPort>()
             coEvery { catchUpPort.fetchMissedMessages(channelId, Snowflake(1001UL), 30) } returns listOf(msg1)
@@ -535,7 +535,7 @@ class DeferredCatchUpServiceTest {
                 val msg2 = mockMessage(2001L, "channel 2 msg", channel = channelId2)
 
                 val store = mockk<DailyScheduleStore>(relaxed = true)
-                every { store.listPendingCatchUps() } returns
+                coEvery { store.listPendingCatchUps() } returns
                     listOf(watermark(channelId, 1001L, 1001L), watermark(channelId2, 2001L, 2001L))
 
                 val catchUpPort = mockk<CatchUpChannelPort>()
@@ -564,8 +564,8 @@ class DeferredCatchUpServiceTest {
                     "Expected observable WARN log on degraded/failed triage",
                 )
                 // Channel 2 still processed and watermark cleared despite channel 1 triage failure
-                verify(exactly = 0) { store.clearCatchUpWatermark(channelId.toString()) }
-                verify(exactly = 1) { store.clearCatchUpWatermark(channelId2.toString()) }
+                coVerify(exactly = 0) { store.clearCatchUpWatermark(channelId.toString()) }
+                coVerify(exactly = 1) { store.clearCatchUpWatermark(channelId2.toString()) }
             } finally {
                 logger.detachAppender(appender)
             }

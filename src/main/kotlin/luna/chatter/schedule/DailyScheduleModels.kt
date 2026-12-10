@@ -197,5 +197,5 @@ interface DailyScheduleProvider {
 
     fun currentBlock(): ScheduleBlock?
 
-    fun upcomingCommitments(): List<ScheduleCommitment> = emptyList()
+    suspend fun upcomingCommitments(): List<ScheduleCommitment> = emptyList()
 }

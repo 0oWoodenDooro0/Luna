@@ -118,7 +118,7 @@ data class PersonaState(
  * Provider seam supplying current [PersonaState] for Chatter participation evaluation and prompt building.
  */
 interface PersonaStateProvider {
-    fun currentState(baseThreshold: Double = ChatterConfig.DEFAULT_DECISION_THRESHOLD): PersonaState
+    suspend fun currentState(baseThreshold: Double = ChatterConfig.DEFAULT_DECISION_THRESHOLD): PersonaState
 }
 
 /**
@@ -143,7 +143,7 @@ class CircadianPersonaDrift(
     private var currentMood: PersonaMood? = null
     private var moodExpiresAt: Instant? = null
 
-    override fun currentState(baseThreshold: Double): PersonaState {
+    override suspend fun currentState(baseThreshold: Double): PersonaState {
         val now = clock.instant()
         val localTime = now.atZone(zoneId)
         val formattedWeekday = formatWeekday(localTime.dayOfWeek)

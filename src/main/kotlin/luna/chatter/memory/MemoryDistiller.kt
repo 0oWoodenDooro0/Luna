@@ -140,7 +140,7 @@ class MemoryDistiller(
         }
 
     /** Observes a Discord message for distillation scheduling or cold-start cursor initialization. */
-    fun observeMessage(
+    suspend fun observeMessage(
         message: Message,
         guildId: String?,
     ) {
@@ -167,6 +167,7 @@ class MemoryDistiller(
         val existingCursor =
             runCatching { memoryStore.getCursor(channelId) }
                 .onFailure { ex ->
+                    if (ex is CancellationException) throw ex
                     logger.warn("Failed to read distillation cursor for channel {}: {}", channelId, ex.message)
                 }.getOrElse { return }
 
@@ -179,6 +180,7 @@ class MemoryDistiller(
                         lastSummarizedMessageId = messageId,
                     )
                 }.onFailure { ex ->
+                    if (ex is CancellationException) throw ex
                     logger.warn("Failed to cold-start distillation cursor for channel {}: {}", channelId, ex.message)
                 }.isSuccess
             if (!coldStarted) return
@@ -222,7 +224,10 @@ class MemoryDistiller(
 
         runCatching { memoryStore.purgeExpiredMemories(clock.millis()) }
             .onSuccess { if (it > 0) logger.debug("Purged {} expired chatter memories", it) }
-            .onFailure { logger.warn("Failed to purge expired chatter memories: {}", it.message) }
+            .onFailure {
+                if (it is CancellationException) throw it
+                logger.warn("Failed to purge expired chatter memories: {}", it.message)
+            }
 
         val eligible = snapshotEligibleChannels()
         for (batch in eligible) {

@@ -208,7 +208,7 @@ class ChatterTurnExecutorTest {
             fixture.filter.recordAmbientFatigue(channelId)
 
             val memoryStore = mockk<ChatterMemoryStore>(relaxed = true)
-            every {
+            coEvery {
                 memoryStore.getUserRelationship(guildId = guildId.toString(), userId = authorId.toString())
             } returns UserRelationship(guildId = guildId.toString(), userId = authorId.toString(), affinityScore = 45)
             every { fixture.chatterGenerator.memoryStore } returns memoryStore
@@ -297,7 +297,7 @@ class ChatterTurnExecutorTest {
             val guildId = Snowflake(500L)
             val authorId = Snowflake(201L)
             val memoryStore = mockk<ChatterMemoryStore>(relaxed = true)
-            every {
+            coEvery {
                 memoryStore.getUserRelationship(guildId = guildId.toString(), userId = authorId.toString())
             } returns UserRelationship(guildId = guildId.toString(), userId = authorId.toString(), affinityScore = -70)
             every { fixture.chatterGenerator.memoryStore } returns memoryStore
@@ -435,7 +435,7 @@ class ChatterTurnExecutorTest {
             val guildId = Snowflake(500L)
             val authorId = Snowflake(201L)
             val memoryStore = mockk<ChatterMemoryStore>(relaxed = true)
-            every {
+            coEvery {
                 memoryStore.getUserRelationship(guildId = guildId.toString(), userId = authorId.toString())
             } returns UserRelationship(guildId = guildId.toString(), userId = authorId.toString(), affinityScore = -70)
             every { fixture.chatterGenerator.memoryStore } returns memoryStore

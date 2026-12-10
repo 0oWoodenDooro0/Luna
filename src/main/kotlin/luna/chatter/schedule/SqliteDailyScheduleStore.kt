@@ -3,24 +3,25 @@ package luna.chatter.schedule
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import luna.chatter.ChatterConfig
-import org.jetbrains.exposed.v1.jdbc.Database
-import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import luna.sqlite.SqliteRuntime
+import luna.sqlite.jdbcConnection
 import java.sql.Connection
 import java.sql.ResultSet
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * SQLite-backed implementation of [DailyScheduleStore] using Exposed's JDBC connection
+ * SQLite-backed implementation of [DailyScheduleStore] backed by [SqliteRuntime]
  * and JSON-encoded [ScheduleBlock] lists.
  */
 class SqliteDailyScheduleStore(
-    private val database: Database,
+    private val sqlite: SqliteRuntime,
     private val clock: Clock = Clock.systemUTC(),
     private val timezone: ZoneId = ZoneId.of(ChatterConfig.DEFAULT_TIMEZONE),
 ) : DailyScheduleStore {
+    private val lastPrunedDate = AtomicReference<LocalDate?>(null)
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -29,8 +30,8 @@ class SqliteDailyScheduleStore(
         }
 
     init {
-        transaction(database) {
-            val conn = currentJdbcConnection()
+        sqlite.writeBlocking {
+            val conn = jdbcConnection()
             conn.createStatement().use { stmt ->
                 stmt.execute(
                     """
@@ -88,9 +89,9 @@ class SqliteDailyScheduleStore(
         }
     }
 
-    override fun getSchedule(date: LocalDate): DailySchedule? =
-        transaction(database) {
-            val conn = currentJdbcConnection()
+    override suspend fun getSchedule(date: LocalDate): DailySchedule? =
+        sqlite.read {
+            val conn = jdbcConnection()
             conn
                 .prepareStatement(
                     """
@@ -117,10 +118,10 @@ class SqliteDailyScheduleStore(
                 }
         }
 
-    override fun saveSchedule(schedule: DailySchedule) {
+    override suspend fun saveSchedule(schedule: DailySchedule) {
         val blocksJson = json.encodeToString(schedule.blocks)
-        transaction(database) {
-            val conn = currentJdbcConnection()
+        sqlite.write {
+            val conn = jdbcConnection()
             conn
                 .prepareStatement(
                     """
@@ -144,9 +145,9 @@ class SqliteDailyScheduleStore(
         }
     }
 
-    override fun getPreviousDaySummary(date: LocalDate): String? =
-        transaction(database) {
-            val conn = currentJdbcConnection()
+    override suspend fun getPreviousDaySummary(date: LocalDate): String? =
+        sqlite.read {
+            val conn = jdbcConnection()
             conn
                 .prepareStatement(
                     """
@@ -164,15 +165,15 @@ class SqliteDailyScheduleStore(
                 }
         }
 
-    override fun recordPendingCatchUp(
+    override suspend fun recordPendingCatchUp(
         channelId: String,
         guildId: String,
         messageId: String,
         messageAtMillis: Long,
     ): CatchUpWatermark =
-        transaction(database) {
+        sqlite.write {
             val now = clock.millis()
-            val conn = currentJdbcConnection()
+            val conn = jdbcConnection()
             conn
                 .prepareStatement(
                     """
@@ -203,14 +204,14 @@ class SqliteDailyScheduleStore(
             }
         }
 
-    override fun getCatchUpWatermark(channelId: String): CatchUpWatermark? =
-        transaction(database) {
-            getCatchUpWatermarkInternal(currentJdbcConnection(), channelId)
+    override suspend fun getCatchUpWatermark(channelId: String): CatchUpWatermark? =
+        sqlite.read {
+            getCatchUpWatermarkInternal(jdbcConnection(), channelId)
         }
 
-    override fun listPendingCatchUps(): List<CatchUpWatermark> =
-        transaction(database) {
-            val conn = currentJdbcConnection()
+    override suspend fun listPendingCatchUps(): List<CatchUpWatermark> =
+        sqlite.read {
+            val conn = jdbcConnection()
             conn
                 .prepareStatement(
                     """
@@ -232,9 +233,9 @@ class SqliteDailyScheduleStore(
                 }
         }
 
-    override fun clearCatchUpWatermark(channelId: String) {
-        transaction(database) {
-            val conn = currentJdbcConnection()
+    override suspend fun clearCatchUpWatermark(channelId: String) {
+        sqlite.write {
+            val conn = jdbcConnection()
             conn
                 .prepareStatement("DELETE FROM chatter_catchup_watermarks WHERE channel_id = ?")
                 .use { ps ->
@@ -244,10 +245,16 @@ class SqliteDailyScheduleStore(
         }
     }
 
-    override fun upsertCommitment(commitment: ScheduleCommitment) {
-        transaction(database) {
-            val conn = currentJdbcConnection()
-            pruneExpiredCommitmentsLocked(conn, currentLocalDate())
+    override suspend fun upsertCommitment(commitment: ScheduleCommitment) {
+        sqlite.write {
+            val conn = jdbcConnection()
+            val today = currentLocalDate()
+            pruneExpiredCommitmentsLocked(conn, today)
+            if (!commitment.targetDate.isBefore(today)) {
+                lastPrunedDate.set(today)
+            } else {
+                lastPrunedDate.set(null)
+            }
             conn
                 .prepareStatement(
                     """
@@ -281,9 +288,9 @@ class SqliteDailyScheduleStore(
         }
     }
 
-    override fun cancelCommitment(id: String): Boolean =
-        transaction(database) {
-            val conn = currentJdbcConnection()
+    override suspend fun cancelCommitment(id: String): Boolean =
+        sqlite.write {
+            val conn = jdbcConnection()
             conn
                 .prepareStatement("DELETE FROM chatter_schedule_commitments WHERE id = ?")
                 .use { ps ->
@@ -292,21 +299,23 @@ class SqliteDailyScheduleStore(
                 }
         }
 
-    override fun listCommitmentsForDate(date: LocalDate): List<ScheduleCommitment> =
-        transaction(database) {
-            val conn = currentJdbcConnection()
-            pruneExpiredCommitmentsLocked(conn, currentLocalDate())
+    override suspend fun listCommitmentsForDate(date: LocalDate): List<ScheduleCommitment> {
+        val today = currentLocalDate()
+        maybePruneExpiredCommitments(today)
+        return sqlite.read {
+            val conn = jdbcConnection()
             conn
                 .prepareStatement(
                     """
                     SELECT id, target_date, start_minute, end_minute,
                            activity_title, activity_detail, status_text, availability, activity_type, created_at
                     FROM chatter_schedule_commitments
-                    WHERE target_date = ?
+                    WHERE target_date = ? AND target_date >= ?
                     ORDER BY start_minute ASC, created_at ASC
                     """.trimIndent(),
                 ).use { ps ->
                     ps.setString(1, date.toString())
+                    ps.setString(2, today.toString())
                     ps.executeQuery().use { rs ->
                         buildList {
                             while (rs.next()) {
@@ -316,14 +325,17 @@ class SqliteDailyScheduleStore(
                     }
                 }
         }
+    }
 
-    override fun listUpcomingCommitments(
+    override suspend fun listUpcomingCommitments(
         fromDate: LocalDate,
         toDateInclusive: LocalDate,
-    ): List<ScheduleCommitment> =
-        transaction(database) {
-            val conn = currentJdbcConnection()
-            pruneExpiredCommitmentsLocked(conn, currentLocalDate())
+    ): List<ScheduleCommitment> {
+        val today = currentLocalDate()
+        maybePruneExpiredCommitments(today)
+        val effectiveFrom = if (fromDate.isBefore(today)) today else fromDate
+        return sqlite.read {
+            val conn = jdbcConnection()
             conn
                 .prepareStatement(
                     """
@@ -334,7 +346,7 @@ class SqliteDailyScheduleStore(
                     ORDER BY target_date ASC, start_minute ASC, created_at ASC
                     """.trimIndent(),
                 ).use { ps ->
-                    ps.setString(1, fromDate.toString())
+                    ps.setString(1, effectiveFrom.toString())
                     ps.setString(2, toDateInclusive.toString())
                     ps.executeQuery().use { rs ->
                         buildList {
@@ -345,6 +357,17 @@ class SqliteDailyScheduleStore(
                     }
                 }
         }
+    }
+
+    private suspend fun maybePruneExpiredCommitments(today: LocalDate) {
+        if (lastPrunedDate.get() == today) return
+        sqlite.write {
+            if (lastPrunedDate.get() != today) {
+                pruneExpiredCommitmentsLocked(jdbcConnection(), today)
+                lastPrunedDate.set(today)
+            }
+        }
+    }
 
     private fun pruneExpiredCommitmentsLocked(
         conn: Connection,
@@ -431,6 +454,4 @@ class SqliteDailyScheduleStore(
             lastPendingAtMillis = rs.getLong("last_pending_at"),
             updatedAtMillis = rs.getLong("updated_at"),
         )
-
-    private fun currentJdbcConnection(): Connection = TransactionManager.current().connection.connection as Connection
 }

@@ -48,7 +48,7 @@ class ChatterEmojiServiceCadenceAndReactionTest {
 
             val service: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = null,
+                    sqlite = null,
                     applicationEmojiFetcher = { listOf(appEmoji) },
                     clock = clock,
                     replyEmojiCooldownTurns = 2,
@@ -122,7 +122,7 @@ class ChatterEmojiServiceCadenceAndReactionTest {
             val guildEmoji = GuildCustomEmoji(Snowflake(222L), "party", isAnimated = true)
             val service: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = null,
+                    sqlite = null,
                     applicationEmojiFetcher = { listOf(appEmoji) },
                 )
 

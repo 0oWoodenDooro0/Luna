@@ -87,7 +87,7 @@ open class DailyScheduleCoordinator(
         return schedule.blockAt(localTime)
     }
 
-    override fun upcomingCommitments(): List<ScheduleCommitment> {
+    override suspend fun upcomingCommitments(): List<ScheduleCommitment> {
         if (!enabled) return emptyList()
         val today = currentLocalDate()
         return runCatching {
@@ -96,6 +96,7 @@ open class DailyScheduleCoordinator(
                 toDateInclusive = today.plusDays(MAX_COMMITMENT_HORIZON_DAYS),
             )
         }.onFailure { ex ->
+            if (ex is CancellationException) throw ex
             logger.warn("Failed to list upcoming schedule commitments: {}", ex.message)
         }.getOrDefault(emptyList())
     }

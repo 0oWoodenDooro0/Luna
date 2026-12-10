@@ -19,6 +19,8 @@ import luna.chatter.memory.MemoryScope
 import luna.chatter.memory.SqliteChatterMemoryStore
 import luna.chatter.memory.UnderstandingPreInjector
 import luna.core.LunaHost
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test
@@ -31,6 +33,14 @@ class ChatterUnderstandingPreInjectionIntegrationTest {
     @TempDir
     lateinit var tempDir: Path
 
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
+
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -40,8 +50,8 @@ class ChatterUnderstandingPreInjectionIntegrationTest {
 
     private fun createStore(): SqliteChatterMemoryStore {
         val dbPath = tempDir.resolve("gen-preinject-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
-        return SqliteChatterMemoryStore(database = db)
+        val sqlite = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
+        return SqliteChatterMemoryStore(sqlite = sqlite)
     }
 
     private fun createTestClient(engine: MockEngine): HttpClient =

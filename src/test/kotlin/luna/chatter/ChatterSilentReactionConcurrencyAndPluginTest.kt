@@ -46,7 +46,7 @@ class ChatterSilentReactionConcurrencyAndPluginTest {
 
     private fun fixedPersonaProvider(effectiveThreshold: Double = 0.70): PersonaStateProvider =
         object : PersonaStateProvider {
-            override fun currentState(baseThreshold: Double): PersonaState =
+            override suspend fun currentState(baseThreshold: Double): PersonaState =
                 PersonaState(
                     driftEnabled = false,
                     timezone = "Asia/Taipei",

@@ -19,6 +19,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import luna.core.LunaHost
 import luna.core.ai.GeminiEmbeddingClient
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
@@ -34,6 +36,14 @@ class ChatterMemoryToolUnderstandingTest {
     @TempDir
     lateinit var tempDir: Path
 
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun mockEmbeddingResponseJson(): String {
@@ -43,8 +53,8 @@ class ChatterMemoryToolUnderstandingTest {
 
     private fun createStore(clock: Clock = Clock.fixed(Instant.parse("2026-01-01T01:00:00Z"), ZoneOffset.UTC)): SqliteChatterMemoryStore {
         val dbPath = tempDir.resolve("tool-understanding-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
-        return SqliteChatterMemoryStore(database = db, clock = clock)
+        val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
+        return SqliteChatterMemoryStore(sqlite = db, clock = clock)
     }
 
     private fun createMockEmbeddingClient(callCounter: AtomicInteger = AtomicInteger(0)): GeminiEmbeddingClient {
@@ -191,7 +201,7 @@ class ChatterMemoryToolUnderstandingTest {
                 )
                 val failingUnderstandingStore =
                     object : ChatterMemoryStore by baseStore {
-                        override fun listUserUnderstandings(
+                        override suspend fun listUserUnderstandings(
                             guildId: String,
                             userId: String,
                             limit: Int,

@@ -6,15 +6,15 @@ package luna.chatter.memory
 interface ChatterMemoryStore {
     val isVectorSearchEnabled: Boolean
 
-    fun getCursor(channelId: String): ChatterMemoryCursor?
+    suspend fun getCursor(channelId: String): ChatterMemoryCursor?
 
-    fun upsertCursor(
+    suspend fun upsertCursor(
         channelId: String,
         guildId: String,
         lastSummarizedMessageId: String,
     ): ChatterMemoryCursor
 
-    fun insertMemory(
+    suspend fun insertMemory(
         guildId: String,
         scope: MemoryScope,
         targetUserId: String? = null,
@@ -25,7 +25,7 @@ interface ChatterMemoryStore {
         keywords: String = "",
     ): ChatterMemoryRecord
 
-    fun updateMemory(
+    suspend fun updateMemory(
         id: Long,
         guildId: String,
         content: String,
@@ -35,35 +35,35 @@ interface ChatterMemoryStore {
         keywords: String = "",
     ): Boolean
 
-    fun deleteMemory(
+    suspend fun deleteMemory(
         id: Long,
         guildId: String,
     ): Boolean
 
-    fun applyReconciliation(
+    suspend fun applyReconciliation(
         mutations: List<MemoryMutation>,
         cursorUpdate: ChatterMemoryCursor? = null,
     )
 
-    fun listUserMemories(
+    suspend fun listUserMemories(
         guildId: String,
         userId: String,
     ): List<ChatterMemoryRecord>
 
-    fun deleteOwnedUserMemory(
+    suspend fun deleteOwnedUserMemory(
         id: Long,
         guildId: String,
         userId: String,
     ): Boolean
 
-    fun deleteAllOwnedUserMemories(
+    suspend fun deleteAllOwnedUserMemories(
         guildId: String,
         userId: String,
     ): Int
 
-    fun purgeExpiredMemories(nowMs: Long): Int
+    suspend fun purgeExpiredMemories(nowMs: Long): Int
 
-    fun search(
+    suspend fun search(
         guildId: String,
         queryText: String,
         queryEmbedding: FloatArray? = null,
@@ -76,7 +76,7 @@ interface ChatterMemoryStore {
         updateLastAccessed: Boolean = true,
     ): List<ChatterMemorySearchHit>
 
-    fun insertUnderstanding(
+    suspend fun insertUnderstanding(
         guildId: String,
         scope: MemoryScope,
         targetUserId: String? = null,
@@ -84,65 +84,65 @@ interface ChatterMemoryStore {
         content: String,
     ): SocialUnderstandingRecord
 
-    fun updateUnderstanding(
+    suspend fun updateUnderstanding(
         id: Long,
         guildId: String,
         subject: String,
         content: String,
     ): Boolean
 
-    fun reaffirmUnderstanding(
+    suspend fun reaffirmUnderstanding(
         id: Long,
         guildId: String,
     ): Boolean
 
-    fun deleteUnderstanding(
+    suspend fun deleteUnderstanding(
         id: Long,
         guildId: String,
     ): Boolean
 
-    fun deleteOwnedUserUnderstanding(
+    suspend fun deleteOwnedUserUnderstanding(
         id: Long,
         guildId: String,
         userId: String,
     ): Boolean
 
-    fun deleteAllOwnedUserUnderstandings(
+    suspend fun deleteAllOwnedUserUnderstandings(
         guildId: String,
         userId: String,
     ): Int
 
-    fun listUserUnderstandings(
+    suspend fun listUserUnderstandings(
         guildId: String,
         userId: String,
         limit: Int = Int.MAX_VALUE,
     ): List<SocialUnderstandingRecord>
 
-    fun listGuildUnderstandings(
+    suspend fun listGuildUnderstandings(
         guildId: String,
         limit: Int = Int.MAX_VALUE,
     ): List<SocialUnderstandingRecord>
 
-    fun touchUnderstandings(
+    suspend fun touchUnderstandings(
         guildId: String,
         ids: List<Long>,
     )
 
-    fun applyUnderstandingMutations(mutations: List<UnderstandingMutation>)
+    suspend fun applyUnderstandingMutations(mutations: List<UnderstandingMutation>)
 
-    fun getUserRelationship(
+    suspend fun getUserRelationship(
         guildId: String,
         userId: String,
         now: Long? = null,
     ): UserRelationship = UserRelationship.neutral(guildId = guildId, userId = userId, now = now ?: 0L)
 
-    fun listUserRelationships(
+    suspend fun listUserRelationships(
         guildId: String,
         userIds: Collection<String>,
         now: Long? = null,
     ): Map<String, UserRelationship> = emptyMap()
 
-    fun applyRelationshipUpdate(
+    suspend fun applyRelationshipUpdate(
         guildId: String,
         userId: String,
         affinityDelta: Int,
@@ -150,51 +150,51 @@ interface ChatterMemoryStore {
         now: Long? = null,
     ): UserRelationship = UserRelationship.neutral(guildId = guildId, userId = userId, now = now ?: 0L)
 
-    fun deleteUserRelationship(
+    suspend fun deleteUserRelationship(
         guildId: String,
         userId: String,
     ): Boolean = false
 
-    fun findHotMemories(
+    suspend fun findHotMemories(
         nowMs: Long,
         limit: Int = DEFAULT_HOT_MEMORY_SCAN_LIMIT,
     ): List<ChatterMemoryRecord> = emptyList()
 
-    fun insertLtmFact(
+    suspend fun insertLtmFact(
         guildId: String,
         scope: MemoryScope,
         targetUserId: String? = null,
         content: String,
     ): LtmFactRecord = throw UnsupportedOperationException("ltm_facts not supported by this ChatterMemoryStore")
 
-    fun listUserLtmFacts(
+    suspend fun listUserLtmFacts(
         guildId: String,
         userId: String,
         limit: Int = Int.MAX_VALUE,
     ): List<LtmFactRecord> = emptyList()
 
-    fun listGuildLtmFacts(
+    suspend fun listGuildLtmFacts(
         guildId: String,
         limit: Int = Int.MAX_VALUE,
     ): List<LtmFactRecord> = emptyList()
 
-    fun touchLtmFacts(
+    suspend fun touchLtmFacts(
         guildId: String,
         ids: List<Long>,
     ) {}
 
-    fun deleteOwnedUserLtmFact(
+    suspend fun deleteOwnedUserLtmFact(
         id: Long,
         guildId: String,
         userId: String,
     ): Boolean = false
 
-    fun deleteAllOwnedUserLtmFacts(
+    suspend fun deleteAllOwnedUserLtmFacts(
         guildId: String,
         userId: String,
     ): Int = 0
 
-    fun applyHeatPromotion(
+    suspend fun applyHeatPromotion(
         mutations: List<LtmFactMutation>,
         promotedMemoryIds: List<Long>,
         guildId: String,

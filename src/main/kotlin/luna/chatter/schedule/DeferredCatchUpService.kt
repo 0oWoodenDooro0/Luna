@@ -83,6 +83,7 @@ class DeferredCatchUpService(
         val pendingWatermarks =
             runCatching { scheduleStore.listPendingCatchUps() }
                 .onFailure { ex ->
+                    if (ex is CancellationException) throw ex
                     logger.warn("DeferredCatchUpService failed to list pending CatchUpWatermarks: {}", ex.message)
                 }.getOrNull()
                 ?: return
@@ -396,7 +397,7 @@ class DeferredCatchUpService(
 
     private fun messageTimestampMillis(message: Message): Long = runCatching { message.timestamp.toEpochMilliseconds() }.getOrElse { timing.clock.millis() }
 
-    private fun resolveAuthorAffinities(
+    private suspend fun resolveAuthorAffinities(
         guildId: String,
         candidates: List<CatchUpCandidateMessage>,
     ): Map<String, AffinityTier> {
@@ -460,9 +461,10 @@ class DeferredCatchUpService(
         session.finish()
     }
 
-    private fun clearWatermarkSafely(channelId: String) {
+    private suspend fun clearWatermarkSafely(channelId: String) {
         runCatching { scheduleStore.clearCatchUpWatermark(channelId) }
             .onFailure { ex ->
+                if (ex is CancellationException) throw ex
                 logger.warn("Deferred catch-up failed to clear CatchUpWatermark for channel {}: {}", channelId, ex.message)
             }
     }

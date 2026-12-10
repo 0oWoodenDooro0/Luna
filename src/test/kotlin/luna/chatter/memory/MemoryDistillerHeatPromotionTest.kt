@@ -25,6 +25,8 @@ import luna.core.ai.AiTraceSession
 import luna.core.ai.AiTraceTrigger
 import luna.core.ai.GeminiEmbeddingClient
 import luna.core.ai.GeminiInteractionClient
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Clock
@@ -38,6 +40,14 @@ import kotlin.test.assertTrue
 class MemoryDistillerHeatPromotionTest {
     @TempDir
     lateinit var tempDir: Path
+
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
 
     private class MutableClock(
         private var current: Instant,
@@ -83,8 +93,8 @@ class MemoryDistillerHeatPromotionTest {
         heatConfig: HeatPromotionConfig = HeatPromotionConfig(promoteThreshold = 2.0),
     ): SqliteChatterMemoryStore {
         val dbPath = tempDir.resolve("heat-promote-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
-        return SqliteChatterMemoryStore(database = db, clock = clock, heatPromotionConfig = heatConfig)
+        val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
+        return SqliteChatterMemoryStore(sqlite = db, clock = clock, heatPromotionConfig = heatConfig)
     }
 
     private fun interactionJsonResponse(

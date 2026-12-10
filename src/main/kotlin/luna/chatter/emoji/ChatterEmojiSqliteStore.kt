@@ -1,9 +1,6 @@
 package luna.chatter.emoji
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.and
@@ -11,15 +8,14 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.less
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import java.time.Clock
 import java.time.ZoneOffset
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Global SQLite table storing cached semantic meanings for Discord custom emojis keyed by [emojiId].
@@ -66,32 +62,22 @@ internal data class CustomEmojiMeaningRecord(
 
 /**
  * Unified internal SQLite store owning both `custom_emoji_meanings` and `emoji_usage_daily`
- * behind a single [Mutex] on [Dispatchers.IO] so concurrent reads/writes never bypass serialization.
+ * backed by the shared [SqliteRuntime].
  */
 internal class ChatterEmojiSqliteStore(
-    private val database: Database,
+    private val sqlite: SqliteRuntime,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    private val dbMutex = Mutex()
-    private var lastPrunedDay: Long? = null
+    private val lastPrunedDay = AtomicLong(Long.MIN_VALUE)
 
     init {
-        transaction(database) {
+        sqlite.writeBlocking {
             SchemaUtils.createMissingTablesAndColumns(CustomEmojiMeaningsTable, EmojiUsageDailyTable)
         }
     }
 
-    private suspend fun <T> withDb(block: () -> T): T =
-        dbMutex.withLock {
-            withContext(Dispatchers.IO) {
-                transaction(database) {
-                    block()
-                }
-            }
-        }
-
     suspend fun findMeaningById(emojiId: String): CustomEmojiMeaningRecord? =
-        withDb {
+        sqlite.read {
             CustomEmojiMeaningsTable
                 .selectAll()
                 .where(CustomEmojiMeaningsTable.emojiId eq emojiId)
@@ -103,7 +89,7 @@ internal class ChatterEmojiSqliteStore(
         val uniqueIds = emojiIds.filter { it.isNotBlank() }.distinct()
         if (uniqueIds.isEmpty()) return emptyMap()
 
-        return withDb {
+        return sqlite.read {
             CustomEmojiMeaningsTable
                 .selectAll()
                 .where(CustomEmojiMeaningsTable.emojiId inList uniqueIds)
@@ -129,7 +115,7 @@ internal class ChatterEmojiSqliteStore(
     ) {
         val now = clock.millis()
         val cleanMeaning = meaning.trim()
-        withDb {
+        sqlite.write {
             val existing =
                 CustomEmojiMeaningsTable
                     .selectAll()
@@ -167,7 +153,7 @@ internal class ChatterEmojiSqliteStore(
         if (uniqueIds.isEmpty()) return
 
         val now = clock.millis()
-        withDb {
+        sqlite.write {
             val existingById =
                 CustomEmojiMeaningsTable
                     .selectAll()
@@ -195,7 +181,7 @@ internal class ChatterEmojiSqliteStore(
         failedUntilEpochMs: Long,
     ) {
         val now = clock.millis()
-        withDb {
+        sqlite.write {
             val existing =
                 CustomEmojiMeaningsTable
                     .selectAll()
@@ -232,7 +218,7 @@ internal class ChatterEmojiSqliteStore(
         if (countsByEmoji.isEmpty()) return
 
         val today = currentEpochDay()
-        withDb {
+        sqlite.write {
             maybePruneExpiredInTx(today, DEFAULT_WINDOW_DAYS)
             for ((emojiId, delta) in countsByEmoji) {
                 val existing =
@@ -273,8 +259,13 @@ internal class ChatterEmojiSqliteStore(
         val today = currentEpochDay()
         val cutoff = cutoffEpochDay(today, windowDays)
 
-        return withDb {
-            maybePruneExpiredInTx(today, windowDays)
+        if (lastPrunedDay.get() != today) {
+            sqlite.write {
+                maybePruneExpiredInTx(today, windowDays)
+            }
+        }
+
+        return sqlite.read {
             EmojiUsageDailyTable
                 .selectAll()
                 .where(
@@ -289,10 +280,10 @@ internal class ChatterEmojiSqliteStore(
         today: Long,
         windowDays: Int,
     ) {
-        if (lastPrunedDay == today) return
+        if (lastPrunedDay.get() == today) return
         val cutoff = cutoffEpochDay(today, windowDays)
         EmojiUsageDailyTable.deleteWhere { EmojiUsageDailyTable.day less cutoff }
-        lastPrunedDay = today
+        lastPrunedDay.set(today)
     }
 
     private fun currentEpochDay(): Long =

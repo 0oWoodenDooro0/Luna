@@ -62,7 +62,7 @@ class ChatterServiceAffinityTest {
         private val relationships: Map<Pair<String, String>, UserRelationship> = emptyMap(),
         private val failure: Throwable? = null,
     ) : ChatterMemoryStore by io.mockk.mockk(relaxed = true) {
-        override fun getUserRelationship(
+        override suspend fun getUserRelationship(
             guildId: String,
             userId: String,
             now: Long?,

@@ -137,7 +137,7 @@ class ChatterPlugin(
             if (memoryConfig.enabled) {
                 runCatching {
                     ChatterMemoryService.create(
-                        database = context.database,
+                        sqlite = context.sqlite,
                         sharedHttpClient = httpClient,
                         chatterConfig = chatterConfig,
                         memoryConfig = memoryConfig,
@@ -165,7 +165,7 @@ class ChatterPlugin(
             runCatching {
                 val scheduleStore =
                     SqliteDailyScheduleStore(
-                        database = context.database,
+                        sqlite = context.sqlite,
                         timezone = ZoneId.of(chatterConfig.timezone),
                     )
                 val scheduleGenerator =
@@ -256,7 +256,7 @@ class ChatterPlugin(
                         )
                     }
                 DefaultChatterEmojiService(
-                    database = context.database,
+                    sqlite = context.sqlite,
                     visionModel = visionModel,
                     interactionClient = visionInteractionClient,
                     baseUrl = chatterConfig.cleanBaseUrl,

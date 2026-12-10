@@ -2,6 +2,7 @@ package luna.chatter.schedule
 
 import dev.kord.common.entity.Snowflake
 import dev.kord.core.entity.Message
+import kotlinx.coroutines.CancellationException
 import luna.core.ai.AiTraceDiscordContext
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
@@ -27,7 +28,7 @@ internal class ChatterScheduleGate(
         return block.takeIf { it.availability.isUnavailable }
     }
 
-    fun recordDeferredUnavailableMessage(
+    suspend fun recordDeferredUnavailableMessage(
         message: Message,
         guildId: Snowflake?,
         authorId: Snowflake?,
@@ -62,7 +63,7 @@ internal class ChatterScheduleGate(
         session.finish()
     }
 
-    fun recordDeferredInSession(
+    suspend fun recordDeferredInSession(
         message: Message,
         guildId: Snowflake?,
         isBotAuthor: Boolean,
@@ -92,7 +93,7 @@ internal class ChatterScheduleGate(
         }
     }
 
-    private fun recordPendingCatchUpIfNonBot(
+    private suspend fun recordPendingCatchUpIfNonBot(
         message: Message,
         guildId: Snowflake?,
         isBotAuthor: Boolean,
@@ -108,6 +109,7 @@ internal class ChatterScheduleGate(
                 messageAtMillis = messageAtMillis,
             )
         }.onFailure { e ->
+            if (e is CancellationException) throw e
             logger.warn("Failed to record pending CatchUpWatermark for channel {}: {}", message.channelId, e.message)
         }
     }

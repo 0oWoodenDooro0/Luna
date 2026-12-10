@@ -17,19 +17,19 @@ import luna.chatter.ChatterPromptBuilder
 import luna.chatter.GuildCustomEmoji
 import luna.chatter.toAvailableGuildCustomEmojis
 import luna.core.ai.GeminiInteractionClient
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import org.slf4j.LoggerFactory
 import java.time.Clock
 
 /**
  * Default implementation of [ChatterEmojiService].
  *
- * When [database] is `null`, SQLite meaning/usage persistence and vision resolution gracefully no-op
+ * When [sqlite] is `null`, SQLite meaning/usage persistence and vision resolution gracefully no-op
  * while in-memory cadence tracking, Application Emoji TTL caching, deterministic prompt pool slicing,
  * and reaction validation remain fully active.
  */
 class DefaultChatterEmojiService(
-    database: Database? = null,
+    sqlite: SqliteRuntime? = null,
     visionModel: String? = null,
     interactionClient: GeminiInteractionClient? = null,
     baseUrl: String = ChatterConfig.DEFAULT_BASE_URL,
@@ -49,7 +49,7 @@ class DefaultChatterEmojiService(
     recentReactionWindowMs: Long = BoundedChannelEmojiCadenceTracker.DEFAULT_RECENT_REACTION_WINDOW_MS,
 ) : ChatterEmojiService {
     private val logger = LoggerFactory.getLogger(DefaultChatterEmojiService::class.java)
-    private val sqliteStore: ChatterEmojiSqliteStore? = database?.let { ChatterEmojiSqliteStore(it, clock) }
+    private val sqliteStore: ChatterEmojiSqliteStore? = sqlite?.let { ChatterEmojiSqliteStore(it, clock) }
     internal var visionDispatcher: CoroutineDispatcher = Dispatchers.Default
     private val visionResolver: ChatterEmojiVisionResolver? =
         if (sqliteStore != null && interactionClient != null) {
