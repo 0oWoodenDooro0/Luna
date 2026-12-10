@@ -24,7 +24,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import luna.chatter.GuildCustomEmoji
 import luna.core.ai.GeminiInteractionClient
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteConfig
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
@@ -45,6 +47,14 @@ class ChatterEmojiServiceVisionAndMeaningTest {
     @TempDir
     lateinit var tempDir: Path
 
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
+
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -52,11 +62,14 @@ class ChatterEmojiServiceVisionAndMeaningTest {
             encodeDefaults = false
         }
 
-    private fun openDatabase(name: String): Database =
-        Database.connect(
-            url = "jdbc:sqlite:${tempDir.resolve(name).toFile().absolutePath}",
-            driver = "org.sqlite.JDBC",
-        )
+    private fun openSqlite(name: String): SqliteRuntime =
+        SqliteRuntime
+            .open(
+                SqliteConfig(
+                    dbPath = tempDir.resolve(name).toFile().absolutePath,
+                    vecExtensionPath = null,
+                ),
+            ).also { openedRuntimes += it }
 
     private fun createInteractionClient(engine: MockEngine): GeminiInteractionClient =
         GeminiInteractionClient(
@@ -97,7 +110,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
     @Test
     fun `resolves uncached emojis via vision caches in SQLite and annotates transcript and pools`() =
         runTest {
-            val db = openDatabase("vision-basic.db")
+            val sqlite = openSqlite("vision-basic.db")
             val requestedUris = CopyOnWriteArrayList<String>()
             val engine =
                 MockEngine { request ->
@@ -115,7 +128,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
 
             val service: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     visionModel = "gemini-2.5-flash-lite",
                     interactionClient = createInteractionClient(engine),
                     apiKey = "test-key",
@@ -149,7 +162,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
                 }
             val restartedService: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     visionModel = "gemini-2.5-flash-lite",
                     interactionClient = createInteractionClient(secondEngine),
                     apiKey = "test-key",
@@ -169,7 +182,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
     @Test
     fun `animated emoji falls back from gif to static png with warning log`() =
         runTest {
-            val db = openDatabase("vision-animated.db")
+            val sqlite = openSqlite("vision-animated.db")
             val requestedMimeTypes = CopyOnWriteArrayList<String>()
             val engine =
                 MockEngine { request ->
@@ -198,7 +211,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
             try {
                 val service: ChatterEmojiService =
                     DefaultChatterEmojiService(
-                        database = db,
+                        sqlite = sqlite,
                         visionModel = "gemini-2.5-flash-lite",
                         interactionClient = createInteractionClient(engine),
                         apiKey = "test-key",
@@ -224,7 +237,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
     @Test
     fun `enforces one hour failure cooldown and degrades gracefully to bare token`() =
         runTest {
-            val db = openDatabase("vision-cooldown.db")
+            val sqlite = openSqlite("vision-cooldown.db")
             val clock = MutableClock(1_700_000_000_000L)
             val calls = AtomicInteger(0)
             val engine =
@@ -247,7 +260,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
 
             val service: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     visionModel = "gemini-2.5-flash-lite",
                     interactionClient = createInteractionClient(engine),
                     apiKey = "test-key",
@@ -274,7 +287,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
     @Test
     fun `disables vision calls when vision model is blank while still reading cached meanings`() =
         runTest {
-            val db = openDatabase("vision-opt-in.db")
+            val sqlite = openSqlite("vision-opt-in.db")
             val calls = AtomicInteger(0)
             val engine =
                 MockEngine {
@@ -289,7 +302,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
             // Seed one meaning with vision enabled
             val seededService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     visionModel = "gemini-2.5-flash-lite",
                     interactionClient = createInteractionClient(engine),
                     apiKey = "test-key",
@@ -302,7 +315,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
             // Opt-out service (visionModel = null) reads cached 5001, leaves 5002 bare, zero HTTP calls
             val optOutService: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     visionModel = null,
                     interactionClient = createInteractionClient(engine),
                     apiKey = "test-key",
@@ -318,7 +331,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
     @Test
     fun `shares turn vision budget across stages enforces concurrency cap and degrades on timeout`() =
         runTest {
-            val db = openDatabase("vision-budget.db")
+            val sqlite = openSqlite("vision-budget.db")
             val inFlight = AtomicInteger(0)
             val maxObservedConcurrency = AtomicInteger(0)
             val totalCalls = AtomicInteger(0)
@@ -351,7 +364,7 @@ class ChatterEmojiServiceVisionAndMeaningTest {
             try {
                 val service: ChatterEmojiService =
                     DefaultChatterEmojiService(
-                        database = db,
+                        sqlite = sqlite,
                         visionModel = "gemini-2.5-flash-lite",
                         interactionClient = createInteractionClient(engine),
                         apiKey = "test-key",

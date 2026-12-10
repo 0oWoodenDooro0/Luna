@@ -7,32 +7,32 @@ import java.time.LocalDate
  * `Catch-Up Watermark` records.
  */
 interface DailyScheduleStore {
-    fun getSchedule(date: LocalDate): DailySchedule?
+    suspend fun getSchedule(date: LocalDate): DailySchedule?
 
-    fun saveSchedule(schedule: DailySchedule)
+    suspend fun saveSchedule(schedule: DailySchedule)
 
-    fun getPreviousDaySummary(date: LocalDate): String?
+    suspend fun getPreviousDaySummary(date: LocalDate): String?
 
-    fun recordPendingCatchUp(
+    suspend fun recordPendingCatchUp(
         channelId: String,
         guildId: String,
         messageId: String,
         messageAtMillis: Long,
     ): CatchUpWatermark
 
-    fun getCatchUpWatermark(channelId: String): CatchUpWatermark?
+    suspend fun getCatchUpWatermark(channelId: String): CatchUpWatermark?
 
-    fun listPendingCatchUps(): List<CatchUpWatermark>
+    suspend fun listPendingCatchUps(): List<CatchUpWatermark>
 
-    fun clearCatchUpWatermark(channelId: String)
+    suspend fun clearCatchUpWatermark(channelId: String)
 
-    fun upsertCommitment(commitment: ScheduleCommitment)
+    suspend fun upsertCommitment(commitment: ScheduleCommitment)
 
-    fun cancelCommitment(id: String): Boolean
+    suspend fun cancelCommitment(id: String): Boolean
 
-    fun listCommitmentsForDate(date: LocalDate): List<ScheduleCommitment>
+    suspend fun listCommitmentsForDate(date: LocalDate): List<ScheduleCommitment>
 
-    fun listUpcomingCommitments(
+    suspend fun listUpcomingCommitments(
         fromDate: LocalDate,
         toDateInclusive: LocalDate,
     ): List<ScheduleCommitment>

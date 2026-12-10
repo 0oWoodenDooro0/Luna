@@ -87,7 +87,7 @@ class DailyScheduleCoordinatorTest {
                 )
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.getSchedule(today) } returns persisted
+            coEvery { store.getSchedule(today) } returns persisted
             val generator = mockk<DailyScheduleGenerator>(relaxed = true)
             val presencePort = mockk<SchedulePresencePort>(relaxed = true)
             val firstWaitReached = CompletableDeferred<Unit>()
@@ -114,7 +114,7 @@ class DailyScheduleCoordinatorTest {
             assertEquals(persisted, coordinator.currentSchedule())
             assertEquals(morningBlock, coordinator.currentBlock())
             coVerify(exactly = 0) { generator.generate(any(), any()) }
-            verify(exactly = 0) { store.saveSchedule(any()) }
+            coVerify(exactly = 0) { store.saveSchedule(any()) }
             coVerify(exactly = 1) { presencePort.updatePresence(morningBlock) }
 
             coordinator.shutdown()
@@ -138,8 +138,8 @@ class DailyScheduleCoordinatorTest {
                 )
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.getSchedule(today) } returns null
-            every { store.getPreviousDaySummary(today) } returns "昨天趕稿到很晚"
+            coEvery { store.getSchedule(today) } returns null
+            coEvery { store.getPreviousDaySummary(today) } returns "昨天趕稿到很晚"
             val generator = mockk<DailyScheduleGenerator>()
             coEvery { generator.generate(today, "昨天趕稿到很晚") } returns Result.success(generated)
             val presencePort = mockk<SchedulePresencePort>(relaxed = true)
@@ -166,7 +166,7 @@ class DailyScheduleCoordinatorTest {
             assertEquals(generated, coordinator.currentSchedule())
             assertEquals(fullDay, coordinator.currentBlock())
             coVerify(exactly = 1) { generator.generate(today, "昨天趕稿到很晚") }
-            verify(exactly = 1) { store.saveSchedule(generated) }
+            coVerify(exactly = 1) { store.saveSchedule(generated) }
             coVerify(exactly = 1) { presencePort.updatePresence(fullDay) }
 
             coordinator.shutdown()
@@ -195,8 +195,8 @@ class DailyScheduleCoordinatorTest {
                     )
 
                 val store = mockk<DailyScheduleStore>(relaxed = true)
-                every { store.getSchedule(today) } returns null
-                every { store.getPreviousDaySummary(today) } returns null
+                coEvery { store.getSchedule(today) } returns null
+                coEvery { store.getPreviousDaySummary(today) } returns null
 
                 var attempts = 0
                 val generator = mockk<DailyScheduleGenerator>()
@@ -279,7 +279,7 @@ class DailyScheduleCoordinatorTest {
                 )
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.getSchedule(today) } returns schedule
+            coEvery { store.getSchedule(today) } returns schedule
             val generator = mockk<DailyScheduleGenerator>(relaxed = true)
             val presenceUpdates = mutableListOf<ScheduleBlock>()
             val presencePort =
@@ -360,9 +360,9 @@ class DailyScheduleCoordinatorTest {
             val day2Schedule = DailySchedule(day2, "Asia/Taipei", listOf(day2Block), "Day2 摘要", start.toEpochMilli())
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.getSchedule(day1) } returns day1Schedule
-            every { store.getSchedule(day2) } returns null
-            every { store.getPreviousDaySummary(day2) } returns "Day1 摘要"
+            coEvery { store.getSchedule(day1) } returns day1Schedule
+            coEvery { store.getSchedule(day2) } returns null
+            coEvery { store.getPreviousDaySummary(day2) } returns "Day1 摘要"
 
             val generator = mockk<DailyScheduleGenerator>()
             coEvery { generator.generate(day2, "Day1 摘要") } returns Result.success(day2Schedule)
@@ -398,7 +398,7 @@ class DailyScheduleCoordinatorTest {
             assertEquals(day2Schedule, coordinator.currentSchedule())
             assertEquals(day2Block, coordinator.currentBlock())
             coVerify(exactly = 1) { generator.generate(day2, "Day1 摘要") }
-            verify(exactly = 1) { store.saveSchedule(day2Schedule) }
+            coVerify(exactly = 1) { store.saveSchedule(day2Schedule) }
             coVerify(exactly = 1) { presencePort.updatePresence(day1Block) }
             coVerify(exactly = 1) { presencePort.updatePresence(day2Block) }
 
@@ -427,7 +427,7 @@ class DailyScheduleCoordinatorTest {
             assertFalse(coordinator.isEnabled(), "Coordinator should report disabled when configured false")
             assertNull(coordinator.currentSchedule())
             assertNull(coordinator.currentBlock())
-            verify(exactly = 0) { store.getSchedule(any()) }
+            coVerify(exactly = 0) { store.getSchedule(any()) }
             coVerify(exactly = 0) { generator.generate(any(), any()) }
             coVerify(exactly = 0) { presencePort.updatePresence(any()) }
         }
@@ -468,7 +468,7 @@ class DailyScheduleCoordinatorTest {
             val generator = mockk<DailyScheduleGenerator>(relaxed = true)
             val presencePort = mockk<SchedulePresencePort>(relaxed = true)
             val syncedInitial = CompletableDeferred<Unit>()
-            every { store.getSchedule(today) } returns schedule
+            coEvery { store.getSchedule(today) } returns schedule
             coEvery { presencePort.updatePresence(any()) } answers {
                 if (!syncedInitial.isCompleted) syncedInitial.complete(Unit)
             }
@@ -526,7 +526,7 @@ class DailyScheduleCoordinatorTest {
             val storeReturned = AtomicBoolean(false)
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.getSchedule(today) } answers {
+            coEvery { store.getSchedule(today) } answers {
                 enteredStore.countDown()
                 releaseStore.await(2, TimeUnit.SECONDS)
                 storeReturned.set(true)
@@ -554,8 +554,8 @@ class DailyScheduleCoordinatorTest {
                 assertTrue(storeReturned.get(), "Expected shutdown() to wait until in-flight store call finishes")
                 assertTrue(loopJob.isCompleted, "Expected scheduler loopJob to be completed before shutdown() returns")
 
-                verify(exactly = 0) { store.getPreviousDaySummary(any()) }
-                verify(exactly = 0) { store.listCommitmentsForDate(any()) }
+                coVerify(exactly = 0) { store.getPreviousDaySummary(any()) }
+                coVerify(exactly = 0) { store.listCommitmentsForDate(any()) }
             } finally {
                 releaseStore.countDown()
                 bgScope.cancel()

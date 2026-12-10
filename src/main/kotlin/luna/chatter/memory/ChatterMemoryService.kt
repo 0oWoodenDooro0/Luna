@@ -14,7 +14,7 @@ import luna.core.ai.GeminiEmbeddingClient
 import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.NoOpAiTraceRecorder
 import luna.plugin.InteractionRouter
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import org.slf4j.LoggerFactory
 import java.io.Closeable
 
@@ -77,7 +77,7 @@ class ChatterMemoryService internal constructor(
 
     companion object {
         fun create(
-            database: Database,
+            sqlite: SqliteRuntime,
             sharedHttpClient: HttpClient,
             chatterConfig: ChatterConfig,
             memoryConfig: ChatterMemoryConfig,
@@ -89,7 +89,7 @@ class ChatterMemoryService internal constructor(
         ): ChatterMemoryService {
             val store =
                 SqliteChatterMemoryStore(
-                    database = database,
+                    sqlite = sqlite,
                     defaultRecencyExcludeMinutes = memoryConfig.recencyExcludeMinutes.toInt(),
                     defaultScoreCutoff = memoryConfig.scoreCutoff,
                     maxPerUser = memoryConfig.maxPerUser,

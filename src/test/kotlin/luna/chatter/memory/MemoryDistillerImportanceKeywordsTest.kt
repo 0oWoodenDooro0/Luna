@@ -21,72 +21,74 @@ import kotlin.test.assertTrue
 
 class MemoryDistillerImportanceKeywordsTest {
     @Test
-    fun `stage 1 prompt includes importance rubric and keyword instructions and parser clamps and sanitizes`() {
-        val instruction = MemoryDistillationPrompt.EXTRACTION_SYSTEM_INSTRUCTION
-        assertTrue(instruction.contains("importance"), "Expected importance rubric in extraction prompt")
-        assertTrue(instruction.contains("1") && instruction.contains("5"), "Expected 1-5 scale in extraction prompt")
-        assertTrue(instruction.contains("keywords"), "Expected keywords instruction in extraction prompt")
+    fun `stage 1 prompt includes importance rubric and keyword instructions and parser clamps and sanitizes`() =
+        runTest {
+            val instruction = MemoryDistillationPrompt.EXTRACTION_SYSTEM_INSTRUCTION
+            assertTrue(instruction.contains("importance"), "Expected importance rubric in extraction prompt")
+            assertTrue(instruction.contains("1") && instruction.contains("5"), "Expected 1-5 scale in extraction prompt")
+            assertTrue(instruction.contains("keywords"), "Expected keywords instruction in extraction prompt")
 
-        val nowMs = Instant.parse("2026-01-01T00:00:00Z").toEpochMilli()
-        val oversizedKeywords = "alpha beta gamma delta epsilon " + "x".repeat(150)
-        val rawJson =
-            """
-            [
-              {"scope": "user", "target_user_id": "111", "content": "Alice is allergic to peanuts", "importance": 5, "keywords": "peanuts   allergy   food"},
-              {"scope": "user", "target_user_id": "111", "content": "Alice drank tea today", "importance": 0, "keywords": "$oversizedKeywords"},
-              {"scope": "user", "target_user_id": "111", "content": "Alice lives in Taipei", "importance": 99, "keywords": ["taipei", "residence", "home"]},
-              {"scope": "guild", "target_user_id": null, "content": "Server uses Kotlin", "importance": "high", "keywords": null},
-              {"scope": "guild", "target_user_id": null, "content": "Server plays Valorant"}
-            ]
-            """.trimIndent()
+            val nowMs = Instant.parse("2026-01-01T00:00:00Z").toEpochMilli()
+            val oversizedKeywords = "alpha beta gamma delta epsilon " + "x".repeat(150)
+            val rawJson =
+                """
+                [
+                  {"scope": "user", "target_user_id": "111", "content": "Alice is allergic to peanuts", "importance": 5, "keywords": "peanuts   allergy   food"},
+                  {"scope": "user", "target_user_id": "111", "content": "Alice drank tea today", "importance": 0, "keywords": "$oversizedKeywords"},
+                  {"scope": "user", "target_user_id": "111", "content": "Alice lives in Taipei", "importance": 99, "keywords": ["taipei", "residence", "home"]},
+                  {"scope": "guild", "target_user_id": null, "content": "Server uses Kotlin", "importance": "high", "keywords": null},
+                  {"scope": "guild", "target_user_id": null, "content": "Server plays Valorant"}
+                ]
+                """.trimIndent()
 
-        val parsed = MemoryDistillationPrompt.parseExtractionResponse(rawJson, nowMs, ZoneOffset.UTC).getOrThrow()
-        assertEquals(5, parsed.size)
+            val parsed = MemoryDistillationPrompt.parseExtractionResponse(rawJson, nowMs, ZoneOffset.UTC).getOrThrow()
+            assertEquals(5, parsed.size)
 
-        assertEquals(5, parsed[0].importance)
-        assertEquals("peanuts allergy food", parsed[0].keywords)
+            assertEquals(5, parsed[0].importance)
+            assertEquals("peanuts allergy food", parsed[0].keywords)
 
-        assertEquals(ChatterMemoryStore.MIN_IMPORTANCE, parsed[1].importance)
-        assertTrue(
-            parsed[1].keywords.length <= ChatterMemoryStore.MAX_KEYWORDS_CHARS,
-            "Expected sanitized keywords to be capped at ${ChatterMemoryStore.MAX_KEYWORDS_CHARS}",
-        )
-
-        assertEquals(ChatterMemoryStore.MAX_IMPORTANCE, parsed[2].importance)
-        assertEquals("taipei residence home", parsed[2].keywords)
-
-        assertEquals(ChatterMemoryStore.DEFAULT_IMPORTANCE, parsed[3].importance)
-        assertEquals("", parsed[3].keywords)
-
-        assertEquals(ChatterMemoryStore.DEFAULT_IMPORTANCE, parsed[4].importance)
-        assertEquals("", parsed[4].keywords)
-    }
-
-    @Test
-    fun `deduplicateBatchCandidates preserves highest importance and non-blank keywords`() {
-        val candidates =
-            listOf(
-                FactCandidate(
-                    scope = MemoryScope.USER,
-                    targetUserId = "111",
-                    content = "Alice likes coffee",
-                    importance = 2,
-                    keywords = "coffee",
-                ),
-                FactCandidate(
-                    scope = MemoryScope.USER,
-                    targetUserId = "111",
-                    content = "Alice likes coffee every morning",
-                    importance = 4,
-                    keywords = "",
-                ),
+            assertEquals(ChatterMemoryStore.MIN_IMPORTANCE, parsed[1].importance)
+            assertTrue(
+                parsed[1].keywords.length <= ChatterMemoryStore.MAX_KEYWORDS_CHARS,
+                "Expected sanitized keywords to be capped at ${ChatterMemoryStore.MAX_KEYWORDS_CHARS}",
             )
 
-        val deduped = MemoryCandidateProcessor.deduplicateBatchCandidates(candidates)
-        assertEquals(1, deduped.size)
-        assertEquals(4, deduped.single().importance)
-        assertEquals("coffee", deduped.single().keywords)
-    }
+            assertEquals(ChatterMemoryStore.MAX_IMPORTANCE, parsed[2].importance)
+            assertEquals("taipei residence home", parsed[2].keywords)
+
+            assertEquals(ChatterMemoryStore.DEFAULT_IMPORTANCE, parsed[3].importance)
+            assertEquals("", parsed[3].keywords)
+
+            assertEquals(ChatterMemoryStore.DEFAULT_IMPORTANCE, parsed[4].importance)
+            assertEquals("", parsed[4].keywords)
+        }
+
+    @Test
+    fun `deduplicateBatchCandidates preserves highest importance and non-blank keywords`() =
+        runTest {
+            val candidates =
+                listOf(
+                    FactCandidate(
+                        scope = MemoryScope.USER,
+                        targetUserId = "111",
+                        content = "Alice likes coffee",
+                        importance = 2,
+                        keywords = "coffee",
+                    ),
+                    FactCandidate(
+                        scope = MemoryScope.USER,
+                        targetUserId = "111",
+                        content = "Alice likes coffee every morning",
+                        importance = 4,
+                        keywords = "",
+                    ),
+                )
+
+            val deduped = MemoryCandidateProcessor.deduplicateBatchCandidates(candidates)
+            assertEquals(1, deduped.size)
+            assertEquals(4, deduped.single().importance)
+            assertEquals("coffee", deduped.single().keywords)
+        }
 
     @Test
     fun `stage 2 reconciliation prompt and buildMutations preserve and update importance and keywords and embed with keywords`() =

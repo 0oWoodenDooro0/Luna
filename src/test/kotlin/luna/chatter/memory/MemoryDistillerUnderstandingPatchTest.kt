@@ -32,6 +32,8 @@ import luna.core.ai.AiTraceRecord
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.GeminiEmbeddingClient
 import luna.core.ai.GeminiInteractionClient
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
@@ -45,6 +47,14 @@ import kotlin.test.assertTrue
 class MemoryDistillerUnderstandingPatchTest {
     @TempDir
     lateinit var tempDir: Path
+
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
 
     private class MutableClock(
         private var current: Instant,
@@ -87,8 +97,8 @@ class MemoryDistillerUnderstandingPatchTest {
 
     private fun createStore(clock: Clock): SqliteChatterMemoryStore {
         val dbPath = tempDir.resolve("distill-3stage-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
-        return SqliteChatterMemoryStore(database = db, clock = clock)
+        val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
+        return SqliteChatterMemoryStore(sqlite = db, clock = clock)
     }
 
     private fun mockMessage(

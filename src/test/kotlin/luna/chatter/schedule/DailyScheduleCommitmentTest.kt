@@ -11,6 +11,8 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import luna.core.LunaHost
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
@@ -28,6 +30,14 @@ import kotlin.test.assertTrue
 class DailyScheduleCommitmentTest {
     @TempDir
     lateinit var tempDir: Path
+
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
 
     private val taipeiZone = ZoneId.of("Asia/Taipei")
 
@@ -52,8 +62,8 @@ class DailyScheduleCommitmentTest {
     ): Pair<SqliteDailyScheduleStore, DailyScheduleCoordinator> {
         val dbPath = tempDir.resolve("coord-commit-${System.nanoTime()}.db").toString()
         val vecPath = tempDir.resolve("missing-vec0.so").toString()
-        val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = vecPath)
-        val store = SqliteDailyScheduleStore(database = db, clock = clock, timezone = taipeiZone)
+        val sqlite = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = vecPath).also { openedRuntimes += it }
+        val store = SqliteDailyScheduleStore(sqlite = sqlite, clock = clock, timezone = taipeiZone)
         val coordinator =
             DailyScheduleCoordinator(
                 store = store,
@@ -407,9 +417,9 @@ class DailyScheduleCommitmentTest {
             val clock = MutableClock(now, taipeiZone)
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.getSchedule(today) } returns null
-            every { store.getPreviousDaySummary(today) } returns null
-            every { store.listCommitmentsForDate(today) } throws IllegalStateException("SQLite disk busy")
+            coEvery { store.getSchedule(today) } returns null
+            coEvery { store.getPreviousDaySummary(today) } returns null
+            coEvery { store.listCommitmentsForDate(today) } throws IllegalStateException("SQLite disk busy")
 
             val fallbackSchedule =
                 DailySchedule(

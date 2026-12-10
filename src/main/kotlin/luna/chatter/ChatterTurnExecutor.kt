@@ -202,7 +202,7 @@ class ChatterTurnExecutor(
             session.finish()
         }
 
-    private fun resolveThresholdAndRecordTrace(
+    private suspend fun resolveThresholdAndRecordTrace(
         message: Message,
         guildId: Snowflake?,
         authorId: Snowflake?,

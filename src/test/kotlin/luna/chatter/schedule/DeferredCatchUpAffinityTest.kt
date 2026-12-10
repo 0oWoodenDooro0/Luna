@@ -153,14 +153,14 @@ class DeferredCatchUpAffinityTest {
             val msg3 = mockMessage(1003L, "disliked", authorName = "Bob", authorId = 200002L)
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns listOf(watermark())
+            coEvery { store.listPendingCatchUps() } returns listOf(watermark())
 
             val catchUpPort = mockk<CatchUpChannelPort>()
             coEvery { catchUpPort.fetchMissedMessages(channelId, Snowflake(1001UL), 30) } returns listOf(msg1, msg2, msg3)
 
             val memoryStore = mockk<ChatterMemoryStore>()
             var capturedUserIds: Collection<String> = emptyList()
-            every {
+            coEvery {
                 memoryStore.listUserRelationships(
                     guildId = guildId.toString(),
                     userIds = any(),
@@ -214,13 +214,13 @@ class DeferredCatchUpAffinityTest {
                 val msg1 = mockMessage(1001L, "hello", authorName = "Alice", authorId = 200001L)
 
                 val store = mockk<DailyScheduleStore>(relaxed = true)
-                every { store.listPendingCatchUps() } returns listOf(watermark())
+                coEvery { store.listPendingCatchUps() } returns listOf(watermark())
 
                 val catchUpPort = mockk<CatchUpChannelPort>()
                 coEvery { catchUpPort.fetchMissedMessages(channelId, Snowflake(1001UL), 30) } returns listOf(msg1)
 
                 val memoryStore = mockk<ChatterMemoryStore>()
-                every {
+                coEvery {
                     memoryStore.listUserRelationships(guildId.toString(), any(), any())
                 } throws IllegalStateException("sqlite busy")
 

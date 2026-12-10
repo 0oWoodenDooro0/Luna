@@ -112,7 +112,7 @@ class DeferredCatchUpMentionResolutionTest {
                 }
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns
+            coEvery { store.listPendingCatchUps() } returns
                 listOf(
                     CatchUpWatermark(
                         channelId = channelId.toString(),
@@ -271,7 +271,7 @@ class DeferredCatchUpMentionResolutionTest {
                 }
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns
+            coEvery { store.listPendingCatchUps() } returns
                 listOf(
                     CatchUpWatermark(
                         channelId = channelId.toString(),
@@ -402,7 +402,7 @@ class DeferredCatchUpMentionResolutionTest {
                 }
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.listPendingCatchUps() } returns
+            coEvery { store.listPendingCatchUps() } returns
                 listOf(
                     CatchUpWatermark(
                         channelId = channelId.toString(),
