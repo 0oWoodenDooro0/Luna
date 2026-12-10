@@ -25,11 +25,11 @@ import luna.core.ai.JsonlAiTraceRecorder
 import luna.plugin.DefaultPluginContext
 import luna.plugin.PluginContext
 import luna.plugin.PluginLoader
+import luna.sqlite.SqliteConfig
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.slf4j.LoggerFactory
-import java.io.File
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * LunaHost central runtime container and infrastructure orchestrator.
@@ -42,6 +42,7 @@ class LunaHost(
     val pluginLoader: PluginLoader = PluginLoader(),
     private val kordFactory: ((String) -> Kord)? = null,
     private val ownerErrorDmSender: (suspend (Snowflake, String) -> Unit)? = null,
+    customSqliteRuntime: SqliteRuntime? = null,
 ) {
     val env: EnvReader
     val coreConfig: LunaCoreConfig
@@ -49,7 +50,9 @@ class LunaHost(
     val aiTraceRecorder: AiTraceRecorder
     val errorNotifyConfig: ErrorNotifyConfig
     val ownerErrorNotifier: OwnerErrorNotifier
+    val sqliteRuntime: SqliteRuntime
     val database: Database
+    private val ownsSqliteRuntime: Boolean
 
     var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
         private set
@@ -87,7 +90,14 @@ class LunaHost(
 
         val configuredVecPath =
             env.string("SQLITE_VEC_EXTENSION_PATH") ?: DEFAULT_SQLITE_VEC_EXTENSION_PATH
-        database = customDatabase ?: initDatabase(vecExtensionPath = configuredVecPath)
+        sqliteRuntime =
+            when {
+                customSqliteRuntime != null -> customSqliteRuntime
+                customDatabase != null -> SqliteRuntime.fromDatabase(customDatabase)
+                else -> initSqliteRuntime(vecExtensionPath = configuredVecPath)
+            }
+        ownsSqliteRuntime = customSqliteRuntime == null && customDatabase == null
+        database = sqliteRuntime.underlyingDatabase
 
         // Temporarily attach appender during init audit so pre-ReadyEvent [CONFIG_DRIFT] alerts
         // are captured and buffered without leaving a dangling appender if start() is not called.
@@ -100,6 +110,9 @@ class LunaHost(
             ConfigLoader.auditLog(rawConfig)
         } catch (t: Throwable) {
             runBlocking { ownerErrorNotifier.flushAndClose() }
+            if (ownsSqliteRuntime) {
+                sqliteRuntime.shutdown()
+            }
             throw t
         } finally {
             detachOwnerErrorAppender()
@@ -155,6 +168,7 @@ class LunaHost(
                 dataDir =
                     java.nio.file.Path
                         .of(".data"),
+                sqlite = sqliteRuntime,
             )
         this.pluginContext = context
 
@@ -203,6 +217,13 @@ class LunaHost(
         try {
             server?.stop(1000, 2000, TimeUnit.MILLISECONDS)
         } catch (_: Exception) {
+        }
+        if (ownsSqliteRuntime) {
+            try {
+                sqliteRuntime.shutdown()
+            } catch (e: Exception) {
+                System.err.println("Error during SQLite runtime shutdown: ${e.message}")
+            }
         }
     }
 
@@ -290,68 +311,25 @@ class LunaHost(
     }
 
     companion object {
-        const val DEFAULT_SQLITE_VEC_EXTENSION_PATH = "/app/lib/vec0.so"
-        private val logger = LoggerFactory.getLogger(LunaHost::class.java)
+        const val DEFAULT_SQLITE_VEC_EXTENSION_PATH = SqliteConfig.DEFAULT_VEC_EXTENSION_PATH
+
+        fun initSqliteRuntime(
+            dbPath: String = ".data/luna.db",
+            vecExtensionPath: String? = DEFAULT_SQLITE_VEC_EXTENSION_PATH,
+            maxReaders: Int = SqliteConfig.DEFAULT_MAX_READERS,
+        ): SqliteRuntime =
+            SqliteRuntime.open(
+                SqliteConfig(
+                    dbPath = dbPath,
+                    maxReaders = maxReaders,
+                    vecExtensionPath = vecExtensionPath,
+                ),
+            )
 
         fun initDatabase(
             dbPath: String = ".data/luna.db",
             vecExtensionPath: String? = DEFAULT_SQLITE_VEC_EXTENSION_PATH,
-        ): Database {
-            val file = File(dbPath)
-            file.parentFile?.mkdirs()
-            val warnedVecUnavailable = AtomicBoolean(false)
-            return Database.connect(
-                "jdbc:sqlite:$dbPath?enable_load_extension=true",
-                driver = "org.sqlite.JDBC",
-                setupConnection = { connection ->
-                    val meta = connection.metaData
-                    val isSqlite =
-                        meta.databaseProductName.contains("SQLite", ignoreCase = true) ||
-                            (meta.url?.startsWith("jdbc:sqlite") == true)
-                    if (isSqlite) {
-                        connection.createStatement().use { stmt ->
-                            stmt.execute("PRAGMA journal_mode=WAL;")
-                            stmt.execute("PRAGMA busy_timeout=5000;")
-                            stmt.execute("PRAGMA cache_size=-8000;")
-                            stmt.execute("PRAGMA mmap_size=0;")
-                        }
-                        loadSqliteVecExtensionFailOpen(connection, vecExtensionPath, warnedVecUnavailable)
-                    }
-                },
-            )
-        }
-
-        private fun loadSqliteVecExtensionFailOpen(
-            connection: java.sql.Connection,
-            vecExtensionPath: String?,
-            warnedVecUnavailable: AtomicBoolean,
-        ) {
-            val normalizedPath = vecExtensionPath?.trim()?.takeIf { it.isNotEmpty() } ?: return
-            val extFile = File(normalizedPath)
-            if (!extFile.exists()) {
-                if (warnedVecUnavailable.compareAndSet(false, true)) {
-                    logger.warn(
-                        "sqlite-vec extension not found at '{}'; continuing without native vector search (Fail-Open)",
-                        normalizedPath,
-                    )
-                }
-                return
-            }
-            runCatching {
-                connection.prepareStatement("SELECT load_extension(?)").use { ps ->
-                    ps.setString(1, extFile.absolutePath)
-                    ps.execute()
-                }
-            }.onFailure { error ->
-                if (warnedVecUnavailable.compareAndSet(false, true)) {
-                    logger.warn(
-                        "Failed to load sqlite-vec extension from '{}'; continuing without native vector search (Fail-Open): {}",
-                        normalizedPath,
-                        error.message,
-                    )
-                }
-            }
-        }
+        ): Database = initSqliteRuntime(dbPath = dbPath, vecExtensionPath = vecExtensionPath).underlyingDatabase
 
         fun loadConfig(): Map<String, Any?> = ConfigLoader.loadConfig()
     }
