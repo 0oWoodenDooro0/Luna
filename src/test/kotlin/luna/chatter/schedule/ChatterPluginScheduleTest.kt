@@ -22,7 +22,9 @@ import luna.config.EnvReader
 import luna.core.LunaHost
 import luna.plugin.DefaultPluginContext
 import luna.plugin.InteractionRouter
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
@@ -38,18 +40,32 @@ class ChatterPluginScheduleTest {
     @TempDir
     lateinit var tempDir: Path
 
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
+
+    private fun openSqlite(fileName: String): SqliteRuntime =
+        LunaHost
+            .initSqliteRuntime(
+                dbPath = tempDir.resolve(fileName).toString(),
+                vecExtensionPath = tempDir.resolve("missing-vec0.so").toString(),
+            ).also { openedRuntimes += it }
+
     @Test
     fun `ChatterPlugin initializes and starts DailyScheduleCoordinator when schedule is enabled`() =
         runTest {
-            val dbPath = tempDir.resolve("plugin-schedule-enabled.db").toString()
-            val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
+            val sqlite = openSqlite("plugin-schedule-enabled.db")
 
             val plugin = ChatterPlugin()
             val context =
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = sqlite,
                     env =
                         EnvReader.of(
                             mapOf(
@@ -80,12 +96,12 @@ class ChatterPluginScheduleTest {
 
             try {
                 val plugin = ChatterPlugin()
-                val failingDb = mockk<Database>(relaxed = true)
+                val failingSqlite = SqliteRuntime.fromDatabase(mockk(relaxed = true))
                 val context =
                     DefaultPluginContext(
                         kord = mockk(relaxed = true),
                         routing = mockk(relaxed = true),
-                        database = failingDb,
+                        sqlite = failingSqlite,
                         env =
                             EnvReader.of(
                                 mapOf(
@@ -116,15 +132,14 @@ class ChatterPluginScheduleTest {
     @Test
     fun `ChatterPlugin registers ScheduleCommand even when CHATTER_SCHEDULE_ENABLED is false and clears on shutdown`() =
         runTest {
-            val dbPath = tempDir.resolve("plugin-schedule-cmd.db").toString()
-            val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
+            val sqlite = openSqlite("plugin-schedule-cmd.db")
 
             val plugin = ChatterPlugin()
             val context =
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = sqlite,
                     env =
                         EnvReader.of(
                             mapOf(
@@ -148,8 +163,7 @@ class ChatterPluginScheduleTest {
     @Test
     fun `ChatterPlugin wires kordSelfIdProvider into ChatterGenerator`() =
         runTest {
-            val dbPath = tempDir.resolve("plugin-self-id.db").toString()
-            val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
+            val sqlite = openSqlite("plugin-self-id.db")
 
             val kord =
                 mockk<Kord>(relaxed = true).apply {
@@ -160,7 +174,7 @@ class ChatterPluginScheduleTest {
                 DefaultPluginContext(
                     kord = kord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = sqlite,
                     env =
                         EnvReader.of(
                             mapOf(
@@ -182,8 +196,7 @@ class ChatterPluginScheduleTest {
     @Test
     fun `ChatterPlugin routes schedule and memory slash commands through interactionRouter and binds listeners to pluginScope`() =
         runTest {
-            val dbPath = tempDir.resolve("plugin-seams.db").toString()
-            val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
+            val sqlite = openSqlite("plugin-seams.db")
 
             val eventsFlow = MutableSharedFlow<Event>()
             val kordJob = Job()
@@ -200,7 +213,7 @@ class ChatterPluginScheduleTest {
                 DefaultPluginContext(
                     kord = kord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = sqlite,
                     env =
                         EnvReader.of(
                             mapOf(

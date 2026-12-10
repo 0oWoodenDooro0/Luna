@@ -4,73 +4,73 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 interface UrlStorage {
-    fun save(
+    suspend fun save(
         key: String,
         entry: UrlEntry,
     )
 
-    fun save(
+    suspend fun save(
         key: String,
         longUrl: String,
     ) {
         save(key, UrlEntry(longUrl))
     }
 
-    fun get(key: String): UrlEntry?
+    suspend fun get(key: String): UrlEntry?
 
-    fun incrementClick(key: String): Boolean
+    suspend fun incrementClick(key: String): Boolean
 
-    fun getAll(): Map<String, UrlEntry>
+    suspend fun getAll(): Map<String, UrlEntry>
 
-    fun getByOwnerId(ownerId: String): Map<String, UrlEntry> = emptyMap()
+    suspend fun getByOwnerId(ownerId: String): Map<String, UrlEntry> = emptyMap()
 
-    fun countByOwnerId(ownerId: String): Int = getByOwnerId(ownerId).size
+    suspend fun countByOwnerId(ownerId: String): Int = getByOwnerId(ownerId).size
 
-    fun remove(key: String): Boolean
+    suspend fun remove(key: String): Boolean
 
-    fun delete(key: String): Boolean = remove(key)
+    suspend fun delete(key: String): Boolean = remove(key)
 
-    fun removeByOwnerId(ownerId: String): Int = 0
+    suspend fun removeByOwnerId(ownerId: String): Int = 0
 
-    fun recordClickLog(log: ClickLog) {}
+    suspend fun recordClickLog(log: ClickLog) {}
 
-    fun getClickLogs(key: String): List<ClickLog> = emptyList()
+    suspend fun getClickLogs(key: String): List<ClickLog> = emptyList()
 
-    fun getAllClickLogs(): List<ClickLog> = emptyList()
+    suspend fun getAllClickLogs(): List<ClickLog> = emptyList()
 
-    fun clearClickLogs(key: String): Boolean = false
+    suspend fun clearClickLogs(key: String): Boolean = false
 }
 
 class InMemoryUrlStorage : UrlStorage {
     private val map = ConcurrentHashMap<String, UrlEntry>()
     private val clickLogsMap = ConcurrentHashMap<String, MutableList<ClickLog>>()
 
-    override fun save(
+    override suspend fun save(
         key: String,
         entry: UrlEntry,
     ) {
         map[key] = entry
     }
 
-    override fun get(key: String): UrlEntry? = map[key]
+    override suspend fun get(key: String): UrlEntry? = map[key]
 
-    override fun incrementClick(key: String): Boolean =
+    override suspend fun incrementClick(key: String): Boolean =
         map.computeIfPresent(key) { _, current ->
             current.copy(clickCount = current.clickCount + 1)
         } != null
 
-    override fun getAll(): Map<String, UrlEntry> = map.toMap()
+    override suspend fun getAll(): Map<String, UrlEntry> = map.toMap()
 
-    override fun getByOwnerId(ownerId: String): Map<String, UrlEntry> = map.filterValues { it.ownerId == ownerId }
+    override suspend fun getByOwnerId(ownerId: String): Map<String, UrlEntry> = map.filterValues { it.ownerId == ownerId }
 
-    override fun countByOwnerId(ownerId: String): Int = map.values.count { it.ownerId == ownerId }
+    override suspend fun countByOwnerId(ownerId: String): Int = map.values.count { it.ownerId == ownerId }
 
-    override fun remove(key: String): Boolean {
+    override suspend fun remove(key: String): Boolean {
         clickLogsMap.remove(key)
         return map.remove(key) != null
     }
 
-    override fun removeByOwnerId(ownerId: String): Int {
+    override suspend fun removeByOwnerId(ownerId: String): Int {
         val keysToRemove = map.filterValues { it.ownerId == ownerId }.keys
         var count = 0
         for (key in keysToRemove) {
@@ -79,13 +79,13 @@ class InMemoryUrlStorage : UrlStorage {
         return count
     }
 
-    override fun recordClickLog(log: ClickLog) {
+    override suspend fun recordClickLog(log: ClickLog) {
         clickLogsMap.computeIfAbsent(log.key) { CopyOnWriteArrayList() }.add(log)
     }
 
-    override fun getClickLogs(key: String): List<ClickLog> = clickLogsMap[key]?.toList() ?: emptyList()
+    override suspend fun getClickLogs(key: String): List<ClickLog> = clickLogsMap[key]?.toList() ?: emptyList()
 
-    override fun getAllClickLogs(): List<ClickLog> = clickLogsMap.values.flatten()
+    override suspend fun getAllClickLogs(): List<ClickLog> = clickLogsMap.values.flatten()
 
-    override fun clearClickLogs(key: String): Boolean = clickLogsMap.remove(key) != null
+    override suspend fun clearClickLogs(key: String): Boolean = clickLogsMap.remove(key) != null
 }

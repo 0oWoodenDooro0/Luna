@@ -26,10 +26,10 @@ class McpPlugin(
         private set
 
     override suspend fun initialize(context: PluginContext) {
-        val clientRepo = McpClientRepository(context.database)
+        val clientRepo = McpClientRepository(context.sqlite)
         clientRepository = clientRepo
 
-        val webhookRepo = McpWebhookRepository(context.database)
+        val webhookRepo = McpWebhookRepository(context.sqlite)
         webhookRepository = webhookRepo
 
         val baseUrl = context.env.string("MCP_PUBLIC_BASE_URL", McpClientCommand.DEFAULT_PUBLIC_BASE_URL)

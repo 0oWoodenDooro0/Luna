@@ -20,7 +20,7 @@ open class UnderstandingPreInjector(
      *
      * Fails open with a warning log and returns `null` if SQLite lookup fails.
      */
-    open fun buildPreInjectionSection(
+    open suspend fun buildPreInjectionSection(
         guildId: String?,
         authorId: String?,
         transcript: String,
@@ -32,7 +32,7 @@ open class UnderstandingPreInjector(
             selfId = null,
         )
 
-    open fun buildPreInjectionSection(
+    open suspend fun buildPreInjectionSection(
         guildId: String?,
         authorId: String?,
         transcript: String,
@@ -322,7 +322,7 @@ open class UnderstandingPreInjector(
         }
     }
 
-    private fun loadUserLtmFactsFailOpen(
+    private suspend fun loadUserLtmFactsFailOpen(
         guildId: String,
         userId: String,
         limit: Int,
@@ -336,7 +336,7 @@ open class UnderstandingPreInjector(
             emptyList()
         }
 
-    private fun loadGuildLtmFactsFailOpen(
+    private suspend fun loadGuildLtmFactsFailOpen(
         guildId: String,
         limit: Int,
     ): List<LtmFactRecord> =

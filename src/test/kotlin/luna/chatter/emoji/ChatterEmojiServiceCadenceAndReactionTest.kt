@@ -9,7 +9,7 @@ import kotlinx.coroutines.test.runTest
 import luna.chatter.ChatterPlugin
 import luna.chatter.GuildCustomEmoji
 import luna.plugin.DefaultPluginContext
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
@@ -48,7 +48,7 @@ class ChatterEmojiServiceCadenceAndReactionTest {
 
             val service: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = null,
+                    sqlite = null,
                     applicationEmojiFetcher = { listOf(appEmoji) },
                     clock = clock,
                     replyEmojiCooldownTurns = 2,
@@ -122,7 +122,7 @@ class ChatterEmojiServiceCadenceAndReactionTest {
             val guildEmoji = GuildCustomEmoji(Snowflake(222L), "party", isAnimated = true)
             val service: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = null,
+                    sqlite = null,
                     applicationEmojiFetcher = { listOf(appEmoji) },
                 )
 
@@ -163,7 +163,7 @@ class ChatterEmojiServiceCadenceAndReactionTest {
                 DefaultPluginContext(
                     kord = mockk<Kord>(relaxed = true),
                     routing = mockk<Routing>(relaxed = true),
-                    database = mockk<Database>(relaxed = true),
+                    sqlite = mockk<SqliteRuntime>(relaxed = true),
                     env =
                         luna.config.EnvReader.of(
                             "GEMINI_API_KEY" to "plugin-key",

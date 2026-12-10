@@ -17,9 +17,9 @@ import luna.config.EnvReader
 import luna.core.Command
 import luna.plugin.DefaultPluginContext
 import luna.plugin.InteractionRouter
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import kotlin.coroutines.EmptyCoroutineContext
@@ -45,6 +45,7 @@ class SocialPreviewPluginTest {
     fun `initialize creates guild preview settings table in database`() =
         runTest {
             val db = createTestDb()
+            val sqlite = SqliteRuntime.fromDatabase(db)
             val eventsFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventsFlow)
 
@@ -52,7 +53,7 @@ class SocialPreviewPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = sqlite,
                 )
 
             val plugin = SocialPreviewPlugin()
@@ -68,12 +69,40 @@ class SocialPreviewPluginTest {
             plugin.settingsStorage!!.setGuildEnabled(guildId, false)
             assertEquals(false, plugin.settingsStorage!!.isGuildEnabled(guildId))
 
-            transaction(db) {
+            sqlite.read {
                 val rows = GuildPreviewSettingsTable.selectAll().toList()
                 assertEquals(1, rows.size)
                 assertEquals(guildId, rows.first()[GuildPreviewSettingsTable.guildId])
                 assertEquals(false, rows.first()[GuildPreviewSettingsTable.enabled])
             }
+        }
+
+    @Test
+    fun `initialize persists settings via context sqlite runtime`() =
+        runTest {
+            val runtimeDb = createTestDb()
+            val sqlite = SqliteRuntime.fromDatabase(runtimeDb)
+            val eventsFlow = MutableSharedFlow<Event>()
+            val mockKord = createMockKord(eventsFlow)
+
+            val context =
+                DefaultPluginContext(
+                    kord = mockKord,
+                    routing = mockk(relaxed = true),
+                    sqlite = sqlite,
+                )
+
+            val plugin = SocialPreviewPlugin()
+            plugin.initialize(context)
+
+            val guildId = "guild_sqlite_boundary"
+            plugin.settingsStorage!!.setGuildEnabled(guildId, false)
+
+            val persistedCount =
+                sqlite.read {
+                    GuildPreviewSettingsTable.selectAll().toList().size
+                }
+            assertEquals(1, persistedCount)
         }
 
     @Test
@@ -94,7 +123,7 @@ class SocialPreviewPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     interactionRouter = router,
                     pluginScope = pluginScope,
                 )
@@ -141,7 +170,7 @@ class SocialPreviewPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     interactionRouter = router,
                     pluginScope = pluginScope,
                 )
@@ -189,7 +218,7 @@ class SocialPreviewPluginTest {
                     DefaultPluginContext(
                         kord = mockKord,
                         routing = mockk(relaxed = true),
-                        database = db,
+                        sqlite = SqliteRuntime.fromDatabase(db),
                         env = env,
                     )
 

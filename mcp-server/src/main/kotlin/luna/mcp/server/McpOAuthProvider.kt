@@ -8,7 +8,6 @@ import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -62,11 +61,7 @@ class McpOAuthProvider(
 
     private fun initTokenTable(repo: McpClientRepository?) {
         repo?.let {
-            transaction(it.database) {
-                if (db.vendor.contains("sqlite", ignoreCase = true)) {
-                    exec("PRAGMA journal_mode=WAL;")
-                    exec("PRAGMA busy_timeout=5000;")
-                }
+            it.sqlite.writeBlocking {
                 @Suppress("DEPRECATION")
                 SchemaUtils.createMissingTablesAndColumns(McpOAuthTokensTable)
             }
@@ -166,7 +161,7 @@ class McpOAuthProvider(
             }
         }
 
-    fun issueAccessToken(clientId: String): AccessToken {
+    suspend fun issueAccessToken(clientId: String): AccessToken {
         val randomBytes = ByteArray(32)
         secureRandom.nextBytes(randomBytes)
         val token = "luna_at_" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
@@ -189,7 +184,7 @@ class McpOAuthProvider(
         }
 
         clientRepository?.let { repo ->
-            transaction(repo.database) {
+            repo.sqlite.write {
                 McpOAuthTokensTable.insert {
                     it[McpOAuthTokensTable.token] = token
                     it[McpOAuthTokensTable.refreshToken] = refreshToken
@@ -203,7 +198,7 @@ class McpOAuthProvider(
         return accessToken
     }
 
-    fun refreshAccessToken(
+    suspend fun refreshAccessToken(
         refreshToken: String,
         clientId: String?,
     ): AccessToken? {
@@ -212,23 +207,25 @@ class McpOAuthProvider(
 
         if (oldAccessToken == null) {
             clientRepository?.let { repo ->
-                transaction(repo.database) {
-                    val row =
+                val stored =
+                    repo.sqlite.read {
                         McpOAuthTokensTable
                             .selectAll()
                             .where { McpOAuthTokensTable.refreshToken eq refreshToken }
                             .singleOrNull()
-                    if (row != null) {
-                        oldToken = row[McpOAuthTokensTable.token]
-                        oldAccessToken =
-                            AccessToken(
-                                token = row[McpOAuthTokensTable.token],
-                                refreshToken = row[McpOAuthTokensTable.refreshToken],
-                                clientId = row[McpOAuthTokensTable.clientId],
-                                expiresAt = row[McpOAuthTokensTable.expiresAt],
-                                issuedAt = row[McpOAuthTokensTable.issuedAt],
-                            )
+                            ?.let { row ->
+                                AccessToken(
+                                    token = row[McpOAuthTokensTable.token],
+                                    refreshToken = row[McpOAuthTokensTable.refreshToken],
+                                    clientId = row[McpOAuthTokensTable.clientId],
+                                    expiresAt = row[McpOAuthTokensTable.expiresAt],
+                                    issuedAt = row[McpOAuthTokensTable.issuedAt],
+                                )
+                            }
                     }
+                if (stored != null) {
+                    oldToken = stored.token
+                    oldAccessToken = stored
                 }
             }
         }
@@ -249,7 +246,7 @@ class McpOAuthProvider(
                         accessTokens.remove(tok)
                         refreshTokens.remove(refreshToken)
                     }
-                    transaction(repo.database) {
+                    repo.sqlite.write {
                         McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.token eq tok }
                     }
                 }
@@ -277,16 +274,16 @@ class McpOAuthProvider(
         }
 
         repo?.let {
-            transaction(it.database) {
+            it.sqlite.write {
                 oldToken?.let { tok ->
                     McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.token eq tok }
                 }
-                McpOAuthTokensTable.insert {
-                    it[McpOAuthTokensTable.token] = newToken
-                    it[McpOAuthTokensTable.refreshToken] = refreshToken
-                    it[McpOAuthTokensTable.clientId] = effectiveClientId
-                    it[McpOAuthTokensTable.expiresAt] = expiresAt
-                    it[McpOAuthTokensTable.issuedAt] = newAccessToken.issuedAt
+                McpOAuthTokensTable.insert { row ->
+                    row[McpOAuthTokensTable.token] = newToken
+                    row[McpOAuthTokensTable.refreshToken] = refreshToken
+                    row[McpOAuthTokensTable.clientId] = effectiveClientId
+                    row[McpOAuthTokensTable.expiresAt] = expiresAt
+                    row[McpOAuthTokensTable.issuedAt] = newAccessToken.issuedAt
                 }
             }
         }
@@ -294,14 +291,14 @@ class McpOAuthProvider(
         return newAccessToken
     }
 
-    fun findClient(clientId: String?): McpClientRecord? = if (clientId.isNullOrBlank()) null else clientRepository?.findByClientId(clientId)
+    suspend fun findClient(clientId: String?): McpClientRecord? = if (clientId.isNullOrBlank()) null else clientRepository?.findByClientId(clientId)
 
-    fun isValidClientId(clientId: String?): Boolean {
+    suspend fun isValidClientId(clientId: String?): Boolean {
         if (clientId.isNullOrBlank()) return false
         return clientRepository?.findByClientId(clientId) != null
     }
 
-    fun verifyClientSecret(
+    suspend fun verifyClientSecret(
         clientId: String,
         clientSecret: String?,
     ): Boolean {
@@ -310,29 +307,28 @@ class McpOAuthProvider(
         return McpOAuthSecurity.verifySecret(clientSecret, dynamicClient.secretSalt, dynamicClient.secretHash)
     }
 
-    fun getClientIdFromToken(token: String?): String? {
+    suspend fun getClientIdFromToken(token: String?): String? {
         if (token.isNullOrBlank()) return null
 
         var accessToken = synchronized(lock) { accessTokens[token] }
         if (accessToken == null) {
             clientRepository?.let { repo ->
-                transaction(repo.database) {
-                    val row =
+                accessToken =
+                    repo.sqlite.read {
                         McpOAuthTokensTable
                             .selectAll()
                             .where { McpOAuthTokensTable.token eq token }
                             .singleOrNull()
-                    if (row != null) {
-                        accessToken =
-                            AccessToken(
-                                token = row[McpOAuthTokensTable.token],
-                                refreshToken = row[McpOAuthTokensTable.refreshToken],
-                                clientId = row[McpOAuthTokensTable.clientId],
-                                expiresAt = row[McpOAuthTokensTable.expiresAt],
-                                issuedAt = row[McpOAuthTokensTable.issuedAt],
-                            )
+                            ?.let { row ->
+                                AccessToken(
+                                    token = row[McpOAuthTokensTable.token],
+                                    refreshToken = row[McpOAuthTokensTable.refreshToken],
+                                    clientId = row[McpOAuthTokensTable.clientId],
+                                    expiresAt = row[McpOAuthTokensTable.expiresAt],
+                                    issuedAt = row[McpOAuthTokensTable.issuedAt],
+                                )
+                            }
                     }
-                }
             }
         }
 
@@ -344,7 +340,7 @@ class McpOAuthProvider(
                 refreshTokens.remove(currentToken.refreshToken)
             }
             clientRepository?.let { repo ->
-                transaction(repo.database) {
+                repo.sqlite.write {
                     McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.token eq token }
                 }
             }
@@ -359,7 +355,7 @@ class McpOAuthProvider(
                     accessTokens.remove(token)
                     refreshTokens.remove(currentToken.refreshToken)
                 }
-                transaction(repo.database) {
+                repo.sqlite.write {
                     McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.token eq token }
                 }
                 return null
@@ -374,9 +370,9 @@ class McpOAuthProvider(
         return currentToken.clientId
     }
 
-    fun isValidAccessToken(token: String?): Boolean = getClientIdFromToken(token) != null
+    suspend fun isValidAccessToken(token: String?): Boolean = getClientIdFromToken(token) != null
 
-    fun revokeClientTokens(clientId: String) {
+    suspend fun revokeClientTokens(clientId: String) {
         synchronized(lock) {
             val tokensToRemove = accessTokens.values.filter { it.clientId == clientId }
             for (at in tokensToRemove) {
@@ -386,7 +382,7 @@ class McpOAuthProvider(
             authCodes.entries.removeIf { it.value.clientId == clientId }
         }
         clientRepository?.let { repo ->
-            transaction(repo.database) {
+            repo.sqlite.write {
                 McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.clientId eq clientId }
             }
         }

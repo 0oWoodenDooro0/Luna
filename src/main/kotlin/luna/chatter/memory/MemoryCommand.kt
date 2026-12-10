@@ -8,6 +8,7 @@ import dev.kord.rest.builder.interaction.boolean
 import dev.kord.rest.builder.interaction.integer
 import dev.kord.rest.builder.interaction.string
 import dev.kord.rest.builder.interaction.subCommand
+import kotlinx.coroutines.CancellationException
 import luna.core.Command
 import org.slf4j.LoggerFactory
 import java.time.Instant
@@ -96,7 +97,7 @@ class MemoryCommand(
         }
     }
 
-    private fun handleList(
+    private suspend fun handleList(
         guildId: String,
         userId: String,
         requestedPage: Long?,
@@ -135,6 +136,7 @@ class MemoryCommand(
                     compareByDescending<ListEntry> { it.updatedAt }.thenByDescending { it.id },
                 )
             }.onFailure { e ->
+                if (e is CancellationException) throw e
                 logger.warn("Failed to list user memories for guild={} user={}: {}", guildId, userId, e.message)
             }.getOrElse {
                 return "❌ 讀取長期記憶時發生錯誤，請稍後再試。"
@@ -169,7 +171,7 @@ class MemoryCommand(
 
     private fun formatUtcDate(epochMs: Long): String = DATE_FORMATTER.format(Instant.ofEpochMilli(epochMs).atZone(ZoneOffset.UTC))
 
-    private fun handleDelete(
+    private suspend fun handleDelete(
         guildId: String,
         userId: String,
         memoryId: Long?,
@@ -212,6 +214,7 @@ class MemoryCommand(
                     }
                 }
             }.onFailure { e ->
+                if (e is CancellationException) throw e
                 logger.warn(
                     "Failed to delete {} id={} for guild={} user={}: {}",
                     resolvedKind,
@@ -237,7 +240,7 @@ class MemoryCommand(
         }
     }
 
-    private fun handleClear(
+    private suspend fun handleClear(
         guildId: String,
         userId: String,
         confirm: Boolean?,
@@ -254,6 +257,7 @@ class MemoryCommand(
                 val relationshipDeleted = if (memoryStore.deleteUserRelationship(guildId = guildId, userId = userId)) 1 else 0
                 factsDeleted + coreFactsDeleted + understandingsDeleted + relationshipDeleted
             }.onFailure { e ->
+                if (e is CancellationException) throw e
                 logger.warn("Failed to clear user memories for guild={} user={}: {}", guildId, userId, e.message)
             }.getOrElse {
                 return "❌ 清除長期記憶時發生錯誤，請稍後再試。"

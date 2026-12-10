@@ -66,9 +66,9 @@ fun Application.mcpServerModule(
     val handler = McpProtocolHandler(broadcaster, webhookRepository, plugins)
     val baseUrl = authConfig.normalizedBaseUrl
 
-    fun isValidClient(clientId: String?): Boolean = oAuthProvider.isValidClientId(clientId)
+    suspend fun isValidClient(clientId: String?): Boolean = oAuthProvider.isValidClientId(clientId)
 
-    fun verifyClientCredentials(
+    suspend fun verifyClientCredentials(
         clientId: String?,
         clientSecret: String?,
     ): Boolean {
@@ -438,7 +438,7 @@ fun Application.mcpServerModule(
             return call.request.queryParameters["token"]
         }
 
-        fun resolveClientId(call: ApplicationCall): String? {
+        suspend fun resolveClientId(call: ApplicationCall): String? {
             val token = extractBearerToken(call)
             if (token != null) {
                 val tokenClientId = oAuthProvider.getClientIdFromToken(token)
@@ -458,7 +458,7 @@ fun Application.mcpServerModule(
             return null
         }
 
-        fun isRequestAuthorized(call: ApplicationCall): Boolean = resolveClientId(call) != null
+        suspend fun isRequestAuthorized(call: ApplicationCall): Boolean = resolveClientId(call) != null
 
         route("/mcp") {
             intercept(ApplicationCallPipeline.Plugins) {

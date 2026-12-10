@@ -28,7 +28,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import luna.chatter.GuildCustomEmoji
 import luna.core.ai.GeminiInteractionClient
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteConfig
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -40,11 +42,20 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class ChatterEmojiServiceRankingAndCacheTest {
     @TempDir
     lateinit var tempDir: Path
+
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
 
     private val json =
         Json {
@@ -53,11 +64,14 @@ class ChatterEmojiServiceRankingAndCacheTest {
             encodeDefaults = false
         }
 
-    private fun openDatabase(name: String): Database =
-        Database.connect(
-            url = "jdbc:sqlite:${tempDir.resolve(name).toFile().absolutePath}",
-            driver = "org.sqlite.JDBC",
-        )
+    private fun openSqlite(name: String): SqliteRuntime =
+        SqliteRuntime
+            .open(
+                SqliteConfig(
+                    dbPath = tempDir.resolve(name).toFile().absolutePath,
+                    vecExtensionPath = null,
+                ),
+            ).also { openedRuntimes += it }
 
     private fun createInteractionClient(engine: MockEngine): GeminiInteractionClient =
         GeminiInteractionClient(
@@ -88,7 +102,7 @@ class ChatterEmojiServiceRankingAndCacheTest {
     @Test
     fun `enforces partitioned reply and reaction prompt quotas with thirty day rolling usage ranking and backfill`() =
         runTest {
-            val db = openDatabase("ranking-quotas.db")
+            val sqlite = openSqlite("ranking-quotas.db")
             val dayMs = 86_400_000L
             val clock = MutableClock(1_700_000_000_000L)
             val guildId = Snowflake(500L)
@@ -104,7 +118,7 @@ class ChatterEmojiServiceRankingAndCacheTest {
 
             val service: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     applicationEmojiFetcher = { appEmojis },
                     clock = clock,
                 )
@@ -151,7 +165,7 @@ class ChatterEmojiServiceRankingAndCacheTest {
     @Test
     fun `application emoji cache honors ten minute TTL serves stale on failure and pre scans newly discovered emojis`() =
         runTest {
-            val db = openDatabase("app-cache-ttl.db")
+            val sqlite = openSqlite("app-cache-ttl.db")
             val clock = MutableClock(1_700_000_000_000L)
             val fetchCount = AtomicInteger(0)
             var nextFetchResult: Result<List<GuildCustomEmoji>> =
@@ -177,7 +191,7 @@ class ChatterEmojiServiceRankingAndCacheTest {
 
             val service: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     visionModel = "gemini-2.5-flash-lite",
                     interactionClient = createInteractionClient(engine),
                     apiKey = "test-key",
@@ -226,7 +240,7 @@ class ChatterEmojiServiceRankingAndCacheTest {
     @Test
     fun `preScanStartup and preScanGuild populate cached meanings and serialize concurrent SQLite access`() =
         runTest {
-            val db = openDatabase("prescan-concurrency.db")
+            val sqlite = openSqlite("prescan-concurrency.db")
             val engine =
                 MockEngine {
                     respond(
@@ -263,7 +277,7 @@ class ChatterEmojiServiceRankingAndCacheTest {
 
             val service: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     visionModel = "gemini-2.5-flash-lite",
                     interactionClient = createInteractionClient(engine),
                     apiKey = "test-key",
@@ -299,6 +313,23 @@ class ChatterEmojiServiceRankingAndCacheTest {
                         annotated,
                     )
                 }
+            }
+        }
+
+    @Test
+    fun `ChatterEmojiSqliteStore rejects read and write operations after SqliteRuntime shutdown`() =
+        runTest {
+            val sqlite = openSqlite("closed-emoji.db")
+            val store = ChatterEmojiSqliteStore(sqlite)
+            store.upsertResolvedMeaning("90001", "wave", isAnimated = false, meaning = "打招呼")
+            assertEquals("打招呼", store.findMeaningById("90001")?.meaning)
+
+            sqlite.shutdown()
+            assertFailsWith<IllegalStateException> {
+                store.findMeaningById("90001")
+            }
+            assertFailsWith<IllegalStateException> {
+                store.recordUsage("guild-1", listOf("90001"))
             }
         }
 }

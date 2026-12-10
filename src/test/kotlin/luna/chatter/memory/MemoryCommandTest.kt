@@ -20,6 +20,8 @@ import kotlinx.coroutines.test.runTest
 import luna.chatter.ChatterPlugin
 import luna.core.LunaHost
 import luna.plugin.DefaultPluginContext
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -35,10 +37,18 @@ class MemoryCommandTest {
     @TempDir
     lateinit var tempDir: Path
 
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
+
     private fun createStore(clock: Clock = Clock.fixed(Instant.parse("2026-11-20T00:00:00Z"), ZoneOffset.UTC)): SqliteChatterMemoryStore {
         val dbPath = tempDir.resolve("memory-cmd-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
-        return SqliteChatterMemoryStore(database = db, clock = clock)
+        val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
+        return SqliteChatterMemoryStore(sqlite = db, clock = clock)
     }
 
     private fun setupInteraction(
@@ -432,14 +442,14 @@ class MemoryCommandTest {
     fun `ChatterPlugin initializes ChatterMemoryService and registers MemoryCommand`() =
         runTest {
             val dbPath = tempDir.resolve("plugin-mem-${System.nanoTime()}.db").toString()
-            val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
+            val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
 
             val plugin = ChatterPlugin()
             val context =
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = db,
                 )
             plugin.initialize(context)
             assertNotNull(plugin.memoryService)
@@ -460,12 +470,12 @@ class MemoryCommandTest {
 
             try {
                 val plugin = ChatterPlugin()
-                val failingDb = mockk<org.jetbrains.exposed.v1.jdbc.Database>(relaxed = true)
+                val failingSqlite = luna.sqlite.SqliteRuntime.fromDatabase(mockk(relaxed = true))
                 val context =
                     DefaultPluginContext(
                         kord = mockk(relaxed = true),
                         routing = mockk(relaxed = true),
-                        database = failingDb,
+                        sqlite = failingSqlite,
                     )
                 plugin.initialize(context)
 

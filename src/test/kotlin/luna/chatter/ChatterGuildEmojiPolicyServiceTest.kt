@@ -48,7 +48,7 @@ class ChatterGuildEmojiPolicyServiceTest {
 
     private fun fixedPersonaProvider(): PersonaStateProvider =
         object : PersonaStateProvider {
-            override fun currentState(baseThreshold: Double): PersonaState =
+            override suspend fun currentState(baseThreshold: Double): PersonaState =
                 PersonaState(
                     driftEnabled = false,
                     timezone = "Asia/Taipei",

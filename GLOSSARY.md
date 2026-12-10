@@ -69,7 +69,7 @@ An isolated, self-contained business module implementing the plugin lifecycle, e
 _Avoid_: Bot addon, extension script, sub-feature
 
 **Plugin Context**:
-The unified runtime boundary injected by Luna Host into each plugin during initialization, providing managed access to Kord, Ktor Routing, the shared database, a plugin-scoped coroutine lifecycle, an `Interaction Router`, a persistent data directory, and type-safe plugin configurations.
+The unified runtime boundary injected by Luna Host into each plugin during initialization, providing managed access to Kord, Ktor Routing, the shared `SQLite Runtime`, a plugin-scoped coroutine lifecycle, an `Interaction Router`, a persistent data directory, and type-safe plugin configurations.
 _Avoid_: Global state, service locator, environment container
 
 **Shared Library**:
@@ -323,5 +323,9 @@ _Avoid_: Bot ping, forced trigger, direct chat, mention-only trigger
 **Interaction Router**:
 The centralized Discord interaction dispatcher provided via `Plugin Context` that routes Slash Commands by root command name and Button, Select Menu, and Modal Submit interactions by custom-ID prefix to their owning `Luna Plugin`.
 _Avoid_: Event bus, command registry, Discord handler map
+
+**SQLite Runtime**:
+The shared persistence execution boundary in `:libs:sqlite` that owns bounded SQLite WAL connection pooling (one serialized writer plus lazily created read-only readers), one-time PRAGMA and native extension initialization, `Dispatchers.IO` offloading, and graceful shutdown across `Luna Host`, `Shared MCP Data Store`, and `Ledger Store`.
+_Avoid_: DB helper, Exposed wrapper, JDBC factory, connection utility
 
 

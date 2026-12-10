@@ -1,8 +1,8 @@
 package luna.chatter.memory
 
-import org.jetbrains.exposed.v1.jdbc.Database
-import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import kotlinx.coroutines.CancellationException
+import luna.sqlite.SqliteRuntime
+import luna.sqlite.jdbcConnection
 import org.slf4j.Logger
 import java.sql.Connection
 import java.sql.ResultSet
@@ -12,23 +12,24 @@ import java.sql.ResultSet
  * with guild isolation, score/delta/tone clamping, and asymmetric `Negative Affinity Decay`.
  */
 internal object SqliteUserRelationshipHelper {
-    fun getFailOpen(
-        database: Database,
+    suspend fun getFailOpen(
+        sqlite: SqliteRuntime,
         guildId: String,
         userId: String,
         now: Long,
         logger: Logger,
     ): UserRelationship =
         runCatching {
-            transaction(database) {
+            sqlite.read {
                 get(
-                    conn = TransactionManager.current().connection.connection as Connection,
+                    conn = jdbcConnection(),
                     guildId = guildId,
                     userId = userId,
                     now = now,
                 )
             }
         }.onFailure { error ->
+            if (error is CancellationException) throw error
             logger.warn(
                 "Failed to read UserRelationship for guild={} user={}; failing open to NEUTRAL: {}",
                 guildId,
@@ -39,8 +40,8 @@ internal object SqliteUserRelationshipHelper {
             UserRelationship.neutral(guildId = guildId, userId = userId, now = now)
         }
 
-    fun listFailOpen(
-        database: Database,
+    suspend fun listFailOpen(
+        sqlite: SqliteRuntime,
         guildId: String,
         userIds: Collection<String>,
         now: Long,
@@ -48,15 +49,16 @@ internal object SqliteUserRelationshipHelper {
     ): Map<String, UserRelationship> {
         if (userIds.isEmpty()) return emptyMap()
         return runCatching {
-            transaction(database) {
+            sqlite.read {
                 list(
-                    conn = TransactionManager.current().connection.connection as Connection,
+                    conn = jdbcConnection(),
                     guildId = guildId,
                     userIds = userIds,
                     now = now,
                 )
             }
         }.onFailure { error ->
+            if (error is CancellationException) throw error
             logger.warn(
                 "Failed to batch-read UserRelationships for guild={} userCount={}; failing open to empty map: {}",
                 guildId,
@@ -68,17 +70,17 @@ internal object SqliteUserRelationshipHelper {
         }
     }
 
-    fun applyUpdateTx(
-        database: Database,
+    suspend fun applyUpdateTx(
+        sqlite: SqliteRuntime,
         guildId: String,
         userId: String,
         affinityDelta: Int,
         toneStyle: String?,
         now: Long,
     ): UserRelationship =
-        transaction(database) {
+        sqlite.write {
             applyUpdate(
-                conn = TransactionManager.current().connection.connection as Connection,
+                conn = jdbcConnection(),
                 guildId = guildId,
                 userId = userId,
                 affinityDelta = affinityDelta,
@@ -87,14 +89,14 @@ internal object SqliteUserRelationshipHelper {
             )
         }
 
-    fun deleteTx(
-        database: Database,
+    suspend fun deleteTx(
+        sqlite: SqliteRuntime,
         guildId: String,
         userId: String,
     ): Boolean =
-        transaction(database) {
+        sqlite.write {
             delete(
-                conn = TransactionManager.current().connection.connection as Connection,
+                conn = jdbcConnection(),
                 guildId = guildId,
                 userId = userId,
             )

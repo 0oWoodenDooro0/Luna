@@ -60,7 +60,7 @@ class ChatterServicePluginAndUrlTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = env,
                 )
 
@@ -112,7 +112,7 @@ class ChatterServicePluginAndUrlTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env =
                         luna.config.EnvReader.of(
                             mapOf(
@@ -155,7 +155,7 @@ class ChatterServicePluginAndUrlTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = luna.config.EnvReader.of(mapOf("GEMINI_API_KEY" to "gemini-secret-key-456")),
                 )
 
@@ -200,7 +200,7 @@ class ChatterServicePluginAndUrlTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env =
                         luna.config.EnvReader.of(
                             mapOf(
@@ -258,7 +258,7 @@ class ChatterServicePluginAndUrlTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = luna.config.EnvReader.of(mapOf("CHATTER_ENABLED" to "true")),
                 )
 
@@ -288,7 +288,7 @@ class ChatterServicePluginAndUrlTest {
                     DefaultPluginContext(
                         kord = mockk<Kord>(relaxed = true),
                         routing = mockk(relaxed = true),
-                        database = mockk(relaxed = true),
+                        sqlite = mockk(relaxed = true),
                         env =
                             luna.config.EnvReader.of(
                                 "GEMINI_API_KEY" to "gemini-secret-key-456",
@@ -427,7 +427,7 @@ class ChatterServicePluginAndUrlTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env =
                         luna.config.EnvReader.of(
                             mapOf(
@@ -463,7 +463,7 @@ class ChatterServicePluginAndUrlTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = luna.config.EnvReader.of(mapOf("GEMINI_API_KEY" to "gemini-secret")),
                 )
 

@@ -1,16 +1,15 @@
 package luna.curtly.engine
 
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.plus
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
 
@@ -37,22 +36,22 @@ object ClickLogsEntries : Table("curtly_click_logs") {
 }
 
 class ExposedUrlStorage(
-    private val database: Database? = null,
+    private val sqlite: SqliteRuntime,
     autoCreateTable: Boolean = true,
 ) : UrlStorage {
     init {
         if (autoCreateTable) {
-            transaction(db = database) {
+            sqlite.writeBlocking {
                 SchemaUtils.create(UrlEntries, ClickLogsEntries)
             }
         }
     }
 
-    override fun save(
+    override suspend fun save(
         key: String,
         entry: UrlEntry,
     ) {
-        transaction(db = database) {
+        sqlite.write {
             UrlEntries.upsert {
                 it[UrlEntries.key] = key
                 it[longUrl] = entry.longUrl
@@ -64,8 +63,8 @@ class ExposedUrlStorage(
         }
     }
 
-    override fun get(key: String): UrlEntry? =
-        transaction(db = database) {
+    override suspend fun get(key: String): UrlEntry? =
+        sqlite.read {
             UrlEntries
                 .selectAll()
                 .where { UrlEntries.key.eq(key) }
@@ -73,8 +72,8 @@ class ExposedUrlStorage(
                 .singleOrNull()
         }
 
-    override fun incrementClick(key: String): Boolean =
-        transaction(db = database) {
+    override suspend fun incrementClick(key: String): Boolean =
+        sqlite.write {
             val updatedRows =
                 UrlEntries.update({ UrlEntries.key.eq(key) }) {
                     it.update(UrlEntries.clickCount, UrlEntries.clickCount.plus(1))
@@ -82,15 +81,15 @@ class ExposedUrlStorage(
             updatedRows > 0
         }
 
-    override fun getAll(): Map<String, UrlEntry> =
-        transaction(db = database) {
+    override suspend fun getAll(): Map<String, UrlEntry> =
+        sqlite.read {
             UrlEntries.selectAll().associate { row ->
                 row[UrlEntries.key] to rowToUrlEntry(row)
             }
         }
 
-    override fun getByOwnerId(ownerId: String): Map<String, UrlEntry> =
-        transaction(db = database) {
+    override suspend fun getByOwnerId(ownerId: String): Map<String, UrlEntry> =
+        sqlite.read {
             UrlEntries
                 .selectAll()
                 .where { UrlEntries.ownerId.eq(ownerId) }
@@ -99,8 +98,8 @@ class ExposedUrlStorage(
                 }
         }
 
-    override fun countByOwnerId(ownerId: String): Int =
-        transaction(db = database) {
+    override suspend fun countByOwnerId(ownerId: String): Int =
+        sqlite.read {
             UrlEntries
                 .selectAll()
                 .where { UrlEntries.ownerId.eq(ownerId) }
@@ -108,14 +107,14 @@ class ExposedUrlStorage(
                 .toInt()
         }
 
-    override fun remove(key: String): Boolean =
-        transaction(db = database) {
+    override suspend fun remove(key: String): Boolean =
+        sqlite.write {
             ClickLogsEntries.deleteWhere { ClickLogsEntries.key.eq(key) }
             UrlEntries.deleteWhere { UrlEntries.key.eq(key) } > 0
         }
 
-    override fun removeByOwnerId(ownerId: String): Int =
-        transaction(db = database) {
+    override suspend fun removeByOwnerId(ownerId: String): Int =
+        sqlite.write {
             val keys =
                 UrlEntries
                     .selectAll()
@@ -127,8 +126,8 @@ class ExposedUrlStorage(
             UrlEntries.deleteWhere { UrlEntries.ownerId.eq(ownerId) }
         }
 
-    override fun recordClickLog(log: ClickLog) {
-        transaction(db = database) {
+    override suspend fun recordClickLog(log: ClickLog) {
+        sqlite.write {
             ClickLogsEntries.insert {
                 it[id] = log.id
                 it[key] = log.key
@@ -140,23 +139,23 @@ class ExposedUrlStorage(
         }
     }
 
-    override fun getClickLogs(key: String): List<ClickLog> =
-        transaction(db = database) {
+    override suspend fun getClickLogs(key: String): List<ClickLog> =
+        sqlite.read {
             ClickLogsEntries
                 .selectAll()
                 .where { ClickLogsEntries.key.eq(key) }
                 .map { rowToClickLog(it) }
         }
 
-    override fun getAllClickLogs(): List<ClickLog> =
-        transaction(db = database) {
+    override suspend fun getAllClickLogs(): List<ClickLog> =
+        sqlite.read {
             ClickLogsEntries
                 .selectAll()
                 .map { rowToClickLog(it) }
         }
 
-    override fun clearClickLogs(key: String): Boolean =
-        transaction(db = database) {
+    override suspend fun clearClickLogs(key: String): Boolean =
+        sqlite.write {
             ClickLogsEntries.deleteWhere { ClickLogsEntries.key.eq(key) } > 0
         }
 

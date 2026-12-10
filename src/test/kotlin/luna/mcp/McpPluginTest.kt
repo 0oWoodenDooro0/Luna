@@ -14,6 +14,7 @@ import luna.core.Command
 import luna.mcp.data.McpWebhookRecord
 import luna.plugin.DefaultPluginContext
 import luna.plugin.InteractionRouter
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -40,6 +41,7 @@ class McpPluginTest {
     fun `initialize creates mcp tables in database`() =
         runTest {
             val db = createTestDb()
+            val sqlite = SqliteRuntime.fromDatabase(db)
             val eventsFlow = MutableSharedFlow<Event>()
             val mockKord = createMockKord(eventsFlow)
 
@@ -47,7 +49,7 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = sqlite,
                 )
 
             val plugin = McpPlugin()
@@ -55,6 +57,8 @@ class McpPluginTest {
 
             assertNotNull(plugin.clientRepository)
             assertNotNull(plugin.webhookRepository)
+            assertEquals(sqlite, plugin.clientRepository!!.sqlite)
+            assertEquals(sqlite, plugin.webhookRepository!!.sqlite)
             assertNotNull(plugin.clientCommand)
             assertEquals("mcp", plugin.clientCommand?.name)
 
@@ -95,7 +99,7 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     interactionRouter = router,
                 )
 
@@ -139,7 +143,7 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     interactionRouter = router,
                 )
 
@@ -177,7 +181,7 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     env = EnvReader.of("MCP_PUBLIC_BASE_URL" to "  https://mcp.example.com  "),
                 ),
             )
@@ -194,7 +198,7 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     env = EnvReader.of("MCP_PUBLIC_BASE_URL" to "   "),
                 ),
             )

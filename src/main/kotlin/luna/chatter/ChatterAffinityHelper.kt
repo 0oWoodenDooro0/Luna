@@ -15,7 +15,7 @@ internal object ChatterAffinityHelper {
     const val MIN_EFFECTIVE_THRESHOLD = 0.15
     const val MAX_EFFECTIVE_THRESHOLD = 0.95
 
-    fun resolveAuthorRelationship(
+    suspend fun resolveAuthorRelationship(
         memoryStore: ChatterMemoryStore?,
         guildId: Snowflake?,
         authorId: Snowflake?,
@@ -88,7 +88,7 @@ internal object ChatterAffinityHelper {
         val effectiveReactionThreshold: Double,
     )
 
-    fun resolveThresholdAndRecordTrace(
+    suspend fun resolveThresholdAndRecordTrace(
         memoryStore: ChatterMemoryStore?,
         context: ThresholdTraceContext,
         session: luna.core.ai.AiTraceSession,

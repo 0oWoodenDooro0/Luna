@@ -22,7 +22,8 @@ import luna.chatter.PersonaMood
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTraceTrigger
 import luna.core.ai.JsonlAiTraceRecorder
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteConfig
+import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -95,86 +96,106 @@ class DailyScheduleChatterGatingTest {
                 error("LLM should not be called during BUSY or SLEEPING")
             }
 
-        val db = Database.connect("jdbc:sqlite:${tempDir.resolve("schedule.db")}", driver = "org.sqlite.JDBC")
-        val scheduleStore = SqliteDailyScheduleStore(db)
-        val scheduleProvider =
-            MutableScheduleProvider(
-                schedule = scheduleWithBlock("專心剪片", AvailabilityState.BUSY),
+        val sqlite =
+            SqliteRuntime.open(
+                SqliteConfig(
+                    dbPath = tempDir.resolve("schedule.db").toString(),
+                    vecExtensionPath = null,
+                ),
             )
-        val recorder = JsonlAiTraceRecorder(traceDir = tempDir, clock = ChatterAiTraceTestSupport.fixedClock)
-        val httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine)
-        val channelPort = FakeChatterChannelPort()
-        val service =
-            ChatterService(
-                turnExecutor =
-                    luna.chatter.ChatterTurnExecutor(
-                        decisionClient = GeminiDecisionClient(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
-                        chatterGenerator = ChatterGenerator(config = ChatterConfig(apiKey = "secret-key"), httpClient = httpClient, traceRecorder = recorder),
-                        filter = ChatterNoiseFilter(),
-                        channelPort = channelPort,
-                        traceRecorder = recorder,
-                        personaStateProvider = CircadianPersonaDrift(scheduleProvider = scheduleProvider),
-                        randomProvider = { _, _ -> 0L },
-                        config = ChatterConfig(apiKey = "secret-key"),
-                    ),
-                scheduleProvider = scheduleProvider,
-                scheduleStore = scheduleStore,
-            )
+        try {
+            val scheduleStore = SqliteDailyScheduleStore(sqlite)
+            val scheduleProvider =
+                MutableScheduleProvider(
+                    schedule = scheduleWithBlock("專心剪片", AvailabilityState.BUSY),
+                )
+            val recorder = JsonlAiTraceRecorder(traceDir = tempDir, clock = ChatterAiTraceTestSupport.fixedClock)
+            val httpClient = ChatterAiTraceTestSupport.createHttpClient(mockEngine)
+            val channelPort = FakeChatterChannelPort()
+            val service =
+                ChatterService(
+                    turnExecutor =
+                        luna.chatter.ChatterTurnExecutor(
+                            decisionClient =
+                                GeminiDecisionClient(
+                                    config = ChatterConfig(apiKey = "secret-key"),
+                                    httpClient = httpClient,
+                                    traceRecorder = recorder,
+                                ),
+                            chatterGenerator =
+                                ChatterGenerator(
+                                    config = ChatterConfig(apiKey = "secret-key"),
+                                    httpClient = httpClient,
+                                    traceRecorder = recorder,
+                                ),
+                            filter = ChatterNoiseFilter(),
+                            channelPort = channelPort,
+                            traceRecorder = recorder,
+                            personaStateProvider = CircadianPersonaDrift(scheduleProvider = scheduleProvider),
+                            randomProvider = { _, _ -> 0L },
+                            config = ChatterConfig(apiKey = "secret-key"),
+                        ),
+                    scheduleProvider = scheduleProvider,
+                    scheduleStore = scheduleStore,
+                )
 
-        val channelId = 1001L
-        val guildId = 2001L
-        val ambientMsg =
-            ChatterAiTraceTestSupport.createMockMessage(
-                id = 3001L,
-                channelId = channelId,
-                guildId = guildId,
-                authorId = 4001L,
-                username = "Alice",
-                content = "大家今天過得怎樣",
-            )
-        assertFalse(service.processMessage(ambientMsg), "Expected ambient message to be skipped during BUSY")
-        assertEquals(0, llmCallCount)
+            val channelId = 1001L
+            val guildId = 2001L
+            val ambientMsg =
+                ChatterAiTraceTestSupport.createMockMessage(
+                    id = 3001L,
+                    channelId = channelId,
+                    guildId = guildId,
+                    authorId = 4001L,
+                    username = "Alice",
+                    content = "大家今天過得怎樣",
+                )
+            assertFalse(service.processMessage(ambientMsg), "Expected ambient message to be skipped during BUSY")
+            assertEquals(0, llmCallCount)
 
-        // Switch to SLEEPING and send a direct @Luna mention
-        scheduleProvider.schedule = scheduleWithBlock("睡覺補眠", AvailabilityState.SLEEPING)
-        val selfId = Snowflake(9999UL)
-        val mentionMsg =
-            ChatterAiTraceTestSupport.createMockMessage(
-                id = 3002L,
-                channelId = channelId,
-                guildId = guildId,
-                authorId = 4002L,
-                username = "Bob",
-                content = "<@9999> Luna 在嗎？",
-                mentionedUserIds = setOf(selfId),
-                selfId = selfId,
-            )
-        assertFalse(service.processMessage(mentionMsg), "Expected direct mention to be skipped during SLEEPING")
-        assertEquals(0, llmCallCount)
-        assertTrue(channelPort.allDeliveredTexts.isEmpty(), "Expected no messages delivered during BUSY/SLEEPING")
-        recorder.flushAndClose()
+            // Switch to SLEEPING and send a direct @Luna mention
+            scheduleProvider.schedule = scheduleWithBlock("睡覺補眠", AvailabilityState.SLEEPING)
+            val selfId = Snowflake(9999UL)
+            val mentionMsg =
+                ChatterAiTraceTestSupport.createMockMessage(
+                    id = 3002L,
+                    channelId = channelId,
+                    guildId = guildId,
+                    authorId = 4002L,
+                    username = "Bob",
+                    content = "<@9999> Luna 在嗎？",
+                    mentionedUserIds = setOf(selfId),
+                    selfId = selfId,
+                )
+            assertFalse(service.processMessage(mentionMsg), "Expected direct mention to be skipped during SLEEPING")
+            assertEquals(0, llmCallCount)
+            assertTrue(channelPort.allDeliveredTexts.isEmpty(), "Expected no messages delivered during BUSY/SLEEPING")
+            recorder.flushAndClose()
 
-        // Verify CatchUpWatermark persisted with first=3001, last=3002
-        val watermark = scheduleStore.getCatchUpWatermark(channelId.toString())
-        assertNotNull(watermark)
-        assertEquals("3001", watermark.firstPendingMessageId)
-        assertEquals("3002", watermark.lastPendingMessageId)
-        assertEquals(guildId.toString(), watermark.guildId)
+            // Verify CatchUpWatermark persisted with first=3001, last=3002
+            val watermark = scheduleStore.getCatchUpWatermark(channelId.toString())
+            assertNotNull(watermark)
+            assertEquals("3001", watermark.firstPendingMessageId)
+            assertEquals("3002", watermark.lastPendingMessageId)
+            assertEquals(guildId.toString(), watermark.guildId)
 
-        // Verify AI Trace recorded both skips with schedule metadata
-        val traces = ChatterAiTraceTestSupport.readTraceLines(tempDir)
-        assertEquals(2, traces.size)
-        assertEquals(AiTraceOutcome.SKIPPED, traces[0].outcome)
-        assertEquals(AiTraceTrigger.AMBIENT, traces[0].trigger)
-        assertEquals("專心剪片", traces[0].scheduleBlockTitle)
-        assertEquals("BUSY", traces[0].scheduleAvailability)
-        assertEquals(0, traces[0].attemptCount)
+            // Verify AI Trace recorded both skips with schedule metadata
+            val traces = ChatterAiTraceTestSupport.readTraceLines(tempDir)
+            assertEquals(2, traces.size)
+            assertEquals(AiTraceOutcome.SKIPPED, traces[0].outcome)
+            assertEquals(AiTraceTrigger.AMBIENT, traces[0].trigger)
+            assertEquals("專心剪片", traces[0].scheduleBlockTitle)
+            assertEquals("BUSY", traces[0].scheduleAvailability)
+            assertEquals(0, traces[0].attemptCount)
 
-        assertEquals(AiTraceOutcome.SKIPPED, traces[1].outcome)
-        assertEquals(AiTraceTrigger.MENTION, traces[1].trigger)
-        assertEquals("睡覺補眠", traces[1].scheduleBlockTitle)
-        assertEquals("SLEEPING", traces[1].scheduleAvailability)
-        assertEquals(0, traces[1].attemptCount)
+            assertEquals(AiTraceOutcome.SKIPPED, traces[1].outcome)
+            assertEquals(AiTraceTrigger.MENTION, traces[1].trigger)
+            assertEquals("睡覺補眠", traces[1].scheduleBlockTitle)
+            assertEquals("SLEEPING", traces[1].scheduleAvailability)
+            assertEquals(0, traces[1].attemptCount)
+        } finally {
+            sqlite.close()
+        }
     }
 
     @Test

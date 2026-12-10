@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import luna.mcp.data.McpWebhookRecord
 import luna.mcp.data.McpWebhookRepository
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import java.util.UUID
 import kotlin.test.BeforeTest
@@ -23,17 +24,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DiscordWebhookBroadcasterTest {
-    private lateinit var database: Database
+    private lateinit var sqlite: SqliteRuntime
     private lateinit var repository: McpWebhookRepository
 
     @BeforeTest
     fun setUp() {
         val dbName = "test_broadcaster_${UUID.randomUUID()}"
-        database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-        repository = McpWebhookRepository(database)
+        val database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
+        sqlite = SqliteRuntime.fromDatabase(database)
+        repository = McpWebhookRepository(sqlite)
     }
 
-    private fun addWebhook(
+    private suspend fun addWebhook(
         id: String,
         channelId: String,
         url: String,

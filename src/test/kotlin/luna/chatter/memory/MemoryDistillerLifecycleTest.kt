@@ -28,8 +28,9 @@ import luna.chatter.ChatterNoiseFilter
 import luna.core.LunaHost
 import luna.core.ai.GeminiEmbeddingClient
 import luna.core.ai.GeminiInteractionClient
-import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import luna.sqlite.SqliteRuntime
+import luna.sqlite.jdbcConnection
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
@@ -49,6 +50,14 @@ class MemoryDistillerLifecycleTest {
     @TempDir
     lateinit var tempDir: Path
 
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
+
     private class MutableClock(
         private var current: Instant,
     ) : Clock() {
@@ -63,10 +72,10 @@ class MemoryDistillerLifecycleTest {
         }
     }
 
-    private fun createStore(clock: Clock): Pair<SqliteChatterMemoryStore, org.jetbrains.exposed.v1.jdbc.Database> {
+    private fun createStore(clock: Clock): Pair<SqliteChatterMemoryStore, SqliteRuntime> {
         val dbPath = tempDir.resolve("distiller-lifecycle-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
-        return SqliteChatterMemoryStore(database = db, clock = clock) to db
+        val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
+        return SqliteChatterMemoryStore(sqlite = db, clock = clock) to db
     }
 
     private fun mockMessage(
@@ -381,7 +390,7 @@ class MemoryDistillerLifecycleTest {
             var failCursorRead = false
             val storeWrapper =
                 object : ChatterMemoryStore by realStore {
-                    override fun getCursor(channelId: String): ChatterMemoryCursor? {
+                    override suspend fun getCursor(channelId: String): ChatterMemoryCursor? {
                         if (failCursorRead) {
                             throw IllegalStateException("SQLite busy")
                         }
@@ -505,8 +514,8 @@ class MemoryDistillerLifecycleTest {
             distiller.tick()
 
             val remainingIds =
-                transaction(db) {
-                    val conn = TransactionManager.current().connection.connection as Connection
+                db.writeBlocking {
+                    val conn = jdbcConnection()
                     conn.createStatement().use { stmt ->
                         stmt.executeQuery("SELECT id FROM chatter_memories").use { rs ->
                             buildList {

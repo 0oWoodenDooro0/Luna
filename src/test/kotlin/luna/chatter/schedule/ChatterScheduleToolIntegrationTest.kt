@@ -62,21 +62,21 @@ class ChatterScheduleToolIntegrationTest {
         var schedule: DailySchedule = initialSchedule
         val commitments = linkedMapOf<String, ScheduleCommitment>()
 
-        override fun getSchedule(date: LocalDate): DailySchedule? = schedule.takeIf { it.date == date }
+        override suspend fun getSchedule(date: LocalDate): DailySchedule? = schedule.takeIf { it.date == date }
 
-        override fun saveSchedule(schedule: DailySchedule) {
+        override suspend fun saveSchedule(schedule: DailySchedule) {
             this.schedule = schedule
         }
 
-        override fun getPreviousDaySummary(date: LocalDate): String? = null
+        override suspend fun getPreviousDaySummary(date: LocalDate): String? = null
 
-        override fun upsertCommitment(commitment: ScheduleCommitment) {
+        override suspend fun upsertCommitment(commitment: ScheduleCommitment) {
             commitments[commitment.id] = commitment
         }
 
-        override fun cancelCommitment(id: String): Boolean = commitments.remove(id) != null
+        override suspend fun cancelCommitment(id: String): Boolean = commitments.remove(id) != null
 
-        override fun listUpcomingCommitments(
+        override suspend fun listUpcomingCommitments(
             fromDate: LocalDate,
             toDateInclusive: LocalDate,
         ): List<ScheduleCommitment> =
@@ -84,21 +84,21 @@ class ChatterScheduleToolIntegrationTest {
                 .filter { !it.targetDate.isBefore(fromDate) && !it.targetDate.isAfter(toDateInclusive) }
                 .sortedWith(compareBy({ it.targetDate }, { it.startMinute }))
 
-        override fun listCommitmentsForDate(date: LocalDate): List<ScheduleCommitment> =
+        override suspend fun listCommitmentsForDate(date: LocalDate): List<ScheduleCommitment> =
             commitments.values.filter { it.targetDate == date }.sortedBy { it.startMinute }
 
-        override fun recordPendingCatchUp(
+        override suspend fun recordPendingCatchUp(
             channelId: String,
             guildId: String,
             messageId: String,
             messageAtMillis: Long,
         ): CatchUpWatermark = error("unused")
 
-        override fun getCatchUpWatermark(channelId: String): CatchUpWatermark? = null
+        override suspend fun getCatchUpWatermark(channelId: String): CatchUpWatermark? = null
 
-        override fun listPendingCatchUps(): List<CatchUpWatermark> = emptyList()
+        override suspend fun listPendingCatchUps(): List<CatchUpWatermark> = emptyList()
 
-        override fun clearCatchUpWatermark(channelId: String) {}
+        override suspend fun clearCatchUpWatermark(channelId: String) {}
     }
 
     private fun createCoordinator(): Pair<InMemoryScheduleStore, DailyScheduleCoordinator> {

@@ -28,7 +28,7 @@ class ChatterHttpClientSharingTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env =
                         EnvReader.of(
                             mapOf(

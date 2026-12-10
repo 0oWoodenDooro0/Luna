@@ -8,18 +8,18 @@ import kotlinx.coroutines.SupervisorJob
 import luna.config.EnvReader
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.NoOpAiTraceRecorder
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import java.nio.file.Path
 
 /**
  * The unified runtime boundary injected by Luna Host into each plugin during initialization,
- * providing managed access to Kord, Ktor Routing, the database, an [InteractionRouter],
+ * providing managed access to Kord, Ktor Routing, the shared [SqliteRuntime], an [InteractionRouter],
  * a plugin-scoped [CoroutineScope], a persistent [dataDir], and typed [EnvReader] configuration.
  */
 interface PluginContext {
     val kord: Kord
     val routing: Routing
-    val database: Database
+    val sqlite: SqliteRuntime
     val aiTraceRecorder: AiTraceRecorder
         get() = NoOpAiTraceRecorder
     val env: EnvReader
@@ -38,7 +38,7 @@ interface PluginContext {
 class DefaultPluginContext(
     override val kord: Kord,
     override val routing: Routing,
-    override val database: Database,
+    override val sqlite: SqliteRuntime,
     override val aiTraceRecorder: AiTraceRecorder = NoOpAiTraceRecorder,
     override val env: EnvReader = EnvReader.of(),
     override val interactionRouter: InteractionRouter = InteractionRouter(),
@@ -49,7 +49,7 @@ class DefaultPluginContext(
         DefaultPluginContext(
             kord = kord,
             routing = routing,
-            database = database,
+            sqlite = sqlite,
             aiTraceRecorder = aiTraceRecorder,
             env = env,
             interactionRouter = interactionRouter,

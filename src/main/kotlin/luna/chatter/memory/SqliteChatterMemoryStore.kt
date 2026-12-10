@@ -1,8 +1,8 @@
 package luna.chatter.memory
 
-import org.jetbrains.exposed.v1.jdbc.Database
-import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import luna.sqlite.SqliteRuntime
+import luna.sqlite.jdbcConnection
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.Statement
@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
  * of [ChatterMemoryStore] with guild isolation, recency exclusion, and per-guild LRU eviction.
  */
 class SqliteChatterMemoryStore(
-    private val database: Database,
+    private val sqlite: SqliteRuntime,
     private val clock: Clock = Clock.systemUTC(),
     private val defaultRecencyExcludeMinutes: Int = DEFAULT_RECENCY_EXCLUDE_MINUTES,
     private val defaultScoreCutoff: Double = DEFAULT_SCORE_CUTOFF,
@@ -39,8 +39,8 @@ class SqliteChatterMemoryStore(
         require(maxUnderstandingsPerGuild >= 1) { "maxUnderstandingsPerGuild must be >= 1" }
 
         isVectorSearchEnabled =
-            transaction(database) {
-                val conn = currentJdbcConnection()
+            sqlite.writeBlocking {
+                val conn = jdbcConnection()
                 val migrated = ChatterMemorySchemaMigrator.initializeAndMigrateBaseSchema(conn)
                 val vecEnabled = ChatterMemorySchemaMigrator.initializeVectorSchemaFailOpen(conn, embeddingDimension, logger)
                 if (migrated) {
@@ -50,9 +50,9 @@ class SqliteChatterMemoryStore(
             }
     }
 
-    override fun getCursor(channelId: String): ChatterMemoryCursor? =
-        transaction(database) {
-            val conn = currentJdbcConnection()
+    override suspend fun getCursor(channelId: String): ChatterMemoryCursor? =
+        sqlite.read {
+            val conn = jdbcConnection()
             conn
                 .prepareStatement(
                     """
@@ -77,12 +77,12 @@ class SqliteChatterMemoryStore(
                 }
         }
 
-    override fun upsertCursor(
+    override suspend fun upsertCursor(
         channelId: String,
         guildId: String,
         lastSummarizedMessageId: String,
     ): ChatterMemoryCursor =
-        transaction(database) {
+        sqlite.write {
             val now = clock.millis()
             val cursor =
                 ChatterMemoryCursor(
@@ -91,11 +91,11 @@ class SqliteChatterMemoryStore(
                     lastSummarizedMessageId = lastSummarizedMessageId,
                     updatedAt = now,
                 )
-            upsertCursorInternal(currentJdbcConnection(), cursor)
+            upsertCursorInternal(jdbcConnection(), cursor)
             cursor
         }
 
-    override fun insertMemory(
+    override suspend fun insertMemory(
         guildId: String,
         scope: MemoryScope,
         targetUserId: String?,
@@ -105,9 +105,9 @@ class SqliteChatterMemoryStore(
         importance: Int,
         keywords: String,
     ): ChatterMemoryRecord =
-        transaction(database) {
+        sqlite.write {
             insertMemoryInternal(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 guildId = guildId,
                 scope = scope,
                 targetUserId = targetUserId,
@@ -120,7 +120,7 @@ class SqliteChatterMemoryStore(
             )
         }
 
-    override fun updateMemory(
+    override suspend fun updateMemory(
         id: Long,
         guildId: String,
         content: String,
@@ -129,9 +129,9 @@ class SqliteChatterMemoryStore(
         importance: Int,
         keywords: String,
     ): Boolean =
-        transaction(database) {
+        sqlite.write {
             updateMemoryInternal(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 id = id,
                 guildId = guildId,
                 content = content,
@@ -143,20 +143,20 @@ class SqliteChatterMemoryStore(
             )
         }
 
-    override fun deleteMemory(
+    override suspend fun deleteMemory(
         id: Long,
         guildId: String,
     ): Boolean =
-        transaction(database) {
-            deleteMemoryInternal(currentJdbcConnection(), id = id, guildId = guildId)
+        sqlite.write {
+            deleteMemoryInternal(jdbcConnection(), id = id, guildId = guildId)
         }
 
-    override fun applyReconciliation(
+    override suspend fun applyReconciliation(
         mutations: List<MemoryMutation>,
         cursorUpdate: ChatterMemoryCursor?,
     ) {
-        transaction(database) {
-            val conn = currentJdbcConnection()
+        sqlite.write {
+            val conn = jdbcConnection()
             val now = clock.millis()
             for (mutation in mutations) {
                 when (mutation) {
@@ -204,12 +204,12 @@ class SqliteChatterMemoryStore(
         }
     }
 
-    override fun listUserMemories(
+    override suspend fun listUserMemories(
         guildId: String,
         userId: String,
     ): List<ChatterMemoryRecord> =
-        transaction(database) {
-            val conn = currentJdbcConnection()
+        sqlite.read {
+            val conn = jdbcConnection()
             val now = clock.millis()
             conn
                 .prepareStatement(
@@ -234,13 +234,13 @@ class SqliteChatterMemoryStore(
                 }
         }
 
-    override fun deleteOwnedUserMemory(
+    override suspend fun deleteOwnedUserMemory(
         id: Long,
         guildId: String,
         userId: String,
     ): Boolean =
-        transaction(database) {
-            val conn = currentJdbcConnection()
+        sqlite.write {
+            val conn = jdbcConnection()
             val deleted =
                 conn
                     .prepareStatement(
@@ -260,7 +260,7 @@ class SqliteChatterMemoryStore(
             deleted
         }
 
-    override fun deleteAllOwnedUserMemories(
+    override suspend fun deleteAllOwnedUserMemories(
         guildId: String,
         userId: String,
     ): Int =
@@ -269,17 +269,17 @@ class SqliteChatterMemoryStore(
             ps.setString(2, userId)
         }
 
-    override fun purgeExpiredMemories(nowMs: Long): Int =
+    override suspend fun purgeExpiredMemories(nowMs: Long): Int =
         deleteMemoriesWhere("expires_at IS NOT NULL AND expires_at <= ?") { ps ->
             ps.setLong(1, nowMs)
         }
 
-    private fun deleteMemoriesWhere(
+    private suspend fun deleteMemoriesWhere(
         whereClause: String,
         bindParams: (java.sql.PreparedStatement) -> Unit,
     ): Int =
-        transaction(database) {
-            val conn = currentJdbcConnection()
+        sqlite.write {
+            val conn = jdbcConnection()
             val targetIds =
                 conn.prepareStatement("SELECT id FROM chatter_memories WHERE $whereClause").use { ps ->
                     bindParams(ps)
@@ -287,7 +287,7 @@ class SqliteChatterMemoryStore(
                         buildList { while (rs.next()) add(rs.getLong(1)) }
                     }
                 }
-            if (targetIds.isEmpty()) return@transaction 0
+            if (targetIds.isEmpty()) return@write 0
 
             val deletedCount =
                 conn.prepareStatement("DELETE FROM chatter_memories WHERE $whereClause").use { ps ->
@@ -300,7 +300,7 @@ class SqliteChatterMemoryStore(
             deletedCount
         }
 
-    override fun search(
+    override suspend fun search(
         guildId: String,
         queryText: String,
         queryEmbedding: FloatArray?,
@@ -323,8 +323,8 @@ class SqliteChatterMemoryStore(
         val effectiveRecencyMinutes = (recencyExcludeMinutes ?: defaultRecencyExcludeMinutes).coerceAtLeast(0)
         val effectiveCutoff = (scoreCutoff ?: defaultScoreCutoff).coerceIn(0.0, 1.0)
 
-        return transaction(database) {
-            val conn = currentJdbcConnection()
+        val executeSearch: JdbcTransaction.() -> List<ChatterMemorySearchHit> = {
+            val conn = jdbcConnection()
             val now = clock.millis()
             val maxUpdatedAt =
                 when {
@@ -380,18 +380,19 @@ class SqliteChatterMemoryStore(
             }
             fused
         }
+        return if (updateLastAccessed) sqlite.write(executeSearch) else sqlite.read(executeSearch)
     }
 
-    override fun insertUnderstanding(
+    override suspend fun insertUnderstanding(
         guildId: String,
         scope: MemoryScope,
         targetUserId: String?,
         subject: String,
         content: String,
     ): SocialUnderstandingRecord =
-        transaction(database) {
+        sqlite.write {
             SqliteSocialUnderstandingHelper.insert(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 guildId = guildId,
                 scope = scope,
                 targetUserId = targetUserId,
@@ -403,15 +404,15 @@ class SqliteChatterMemoryStore(
             )
         }
 
-    override fun updateUnderstanding(
+    override suspend fun updateUnderstanding(
         id: Long,
         guildId: String,
         subject: String,
         content: String,
     ): Boolean =
-        transaction(database) {
+        sqlite.write {
             SqliteSocialUnderstandingHelper.update(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 id = id,
                 guildId = guildId,
                 subject = subject,
@@ -420,87 +421,87 @@ class SqliteChatterMemoryStore(
             )
         }
 
-    override fun reaffirmUnderstanding(
+    override suspend fun reaffirmUnderstanding(
         id: Long,
         guildId: String,
     ): Boolean =
-        transaction(database) {
+        sqlite.write {
             SqliteSocialUnderstandingHelper.reaffirm(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 id = id,
                 guildId = guildId,
                 now = clock.millis(),
             )
         }
 
-    override fun deleteUnderstanding(
+    override suspend fun deleteUnderstanding(
         id: Long,
         guildId: String,
     ): Boolean =
-        transaction(database) {
-            SqliteSocialUnderstandingHelper.delete(currentJdbcConnection(), id = id, guildId = guildId)
+        sqlite.write {
+            SqliteSocialUnderstandingHelper.delete(jdbcConnection(), id = id, guildId = guildId)
         }
 
-    override fun deleteOwnedUserUnderstanding(
+    override suspend fun deleteOwnedUserUnderstanding(
         id: Long,
         guildId: String,
         userId: String,
     ): Boolean =
-        transaction(database) {
+        sqlite.write {
             SqliteSocialUnderstandingHelper.deleteOwnedUser(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 id = id,
                 guildId = guildId,
                 userId = userId,
             )
         }
 
-    override fun deleteAllOwnedUserUnderstandings(
+    override suspend fun deleteAllOwnedUserUnderstandings(
         guildId: String,
         userId: String,
     ): Int =
-        transaction(database) {
+        sqlite.write {
             SqliteSocialUnderstandingHelper.deleteAllOwnedUser(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 guildId = guildId,
                 userId = userId,
             )
         }
 
-    override fun listUserUnderstandings(
+    override suspend fun listUserUnderstandings(
         guildId: String,
         userId: String,
         limit: Int,
     ): List<SocialUnderstandingRecord> =
-        transaction(database) {
+        sqlite.read {
             SqliteSocialUnderstandingHelper.listUser(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 guildId = guildId,
                 userId = userId,
                 limit = limit,
             )
         }
 
-    override fun listGuildUnderstandings(
+    override suspend fun listGuildUnderstandings(
         guildId: String,
         limit: Int,
     ): List<SocialUnderstandingRecord> =
-        transaction(database) {
+        sqlite.read {
             SqliteSocialUnderstandingHelper.listGuild(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 guildId = guildId,
                 limit = limit,
             )
         }
 
-    override fun touchUnderstandings(
+    override suspend fun touchUnderstandings(
         guildId: String,
         ids: List<Long>,
     ) {
         if (ids.isEmpty()) return
-        transaction(database) {
+        sqlite.write {
             SqliteSocialUnderstandingHelper.touch(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 guildId = guildId,
                 ids = ids,
                 now = clock.millis(),
@@ -508,11 +509,11 @@ class SqliteChatterMemoryStore(
         }
     }
 
-    override fun applyUnderstandingMutations(mutations: List<UnderstandingMutation>) {
+    override suspend fun applyUnderstandingMutations(mutations: List<UnderstandingMutation>) {
         if (mutations.isEmpty()) return
-        transaction(database) {
+        sqlite.write {
             SqliteSocialUnderstandingHelper.applyMutations(
-                conn = currentJdbcConnection(),
+                conn = jdbcConnection(),
                 mutations = mutations,
                 now = clock.millis(),
                 maxPerUser = maxUnderstandingsPerUser,
@@ -521,88 +522,88 @@ class SqliteChatterMemoryStore(
         }
     }
 
-    override fun getUserRelationship(
+    override suspend fun getUserRelationship(
         guildId: String,
         userId: String,
         now: Long?,
-    ): UserRelationship = SqliteUserRelationshipHelper.getFailOpen(database, guildId, userId, now ?: clock.millis(), logger)
+    ): UserRelationship = SqliteUserRelationshipHelper.getFailOpen(sqlite, guildId, userId, now ?: clock.millis(), logger)
 
-    override fun listUserRelationships(
+    override suspend fun listUserRelationships(
         guildId: String,
         userIds: Collection<String>,
         now: Long?,
-    ): Map<String, UserRelationship> = SqliteUserRelationshipHelper.listFailOpen(database, guildId, userIds, now ?: clock.millis(), logger)
+    ): Map<String, UserRelationship> = SqliteUserRelationshipHelper.listFailOpen(sqlite, guildId, userIds, now ?: clock.millis(), logger)
 
-    override fun applyRelationshipUpdate(
+    override suspend fun applyRelationshipUpdate(
         guildId: String,
         userId: String,
         affinityDelta: Int,
         toneStyle: String?,
         now: Long?,
-    ): UserRelationship = SqliteUserRelationshipHelper.applyUpdateTx(database, guildId, userId, affinityDelta, toneStyle, now ?: clock.millis())
+    ): UserRelationship = SqliteUserRelationshipHelper.applyUpdateTx(sqlite, guildId, userId, affinityDelta, toneStyle, now ?: clock.millis())
 
-    override fun deleteUserRelationship(
+    override suspend fun deleteUserRelationship(
         guildId: String,
         userId: String,
-    ): Boolean = SqliteUserRelationshipHelper.deleteTx(database, guildId, userId)
+    ): Boolean = SqliteUserRelationshipHelper.deleteTx(sqlite, guildId, userId)
 
-    override fun findHotMemories(
+    override suspend fun findHotMemories(
         nowMs: Long,
         limit: Int,
     ): List<ChatterMemoryRecord> =
-        transaction(database) {
-            SqliteMemorySearchHelper.findHotMemories(currentJdbcConnection(), nowMs, heatPromotionConfig, limit)
+        sqlite.read {
+            SqliteMemorySearchHelper.findHotMemories(jdbcConnection(), nowMs, heatPromotionConfig, limit)
         }
 
-    override fun insertLtmFact(
+    override suspend fun insertLtmFact(
         guildId: String,
         scope: MemoryScope,
         targetUserId: String?,
         content: String,
     ): LtmFactRecord =
-        transaction(database) {
+        sqlite.write {
             val maxCap = if (scope == MemoryScope.USER) heatPromotionConfig.maxLtmFactsPerUser else heatPromotionConfig.maxLtmFactsPerGuild
-            SqliteLtmFactHelper.insert(currentJdbcConnection(), guildId, scope, targetUserId, content, clock.millis(), maxCap)
+            SqliteLtmFactHelper.insert(jdbcConnection(), guildId, scope, targetUserId, content, clock.millis(), maxCap)
         }
 
-    override fun listUserLtmFacts(
+    override suspend fun listUserLtmFacts(
         guildId: String,
         userId: String,
         limit: Int,
-    ): List<LtmFactRecord> = transaction(database) { SqliteLtmFactHelper.listUser(currentJdbcConnection(), guildId, userId, limit) }
+    ): List<LtmFactRecord> = sqlite.read { SqliteLtmFactHelper.listUser(jdbcConnection(), guildId, userId, limit) }
 
-    override fun listGuildLtmFacts(
+    override suspend fun listGuildLtmFacts(
         guildId: String,
         limit: Int,
-    ): List<LtmFactRecord> = transaction(database) { SqliteLtmFactHelper.listGuild(currentJdbcConnection(), guildId, limit) }
+    ): List<LtmFactRecord> = sqlite.read { SqliteLtmFactHelper.listGuild(jdbcConnection(), guildId, limit) }
 
-    override fun touchLtmFacts(
+    override suspend fun touchLtmFacts(
         guildId: String,
         ids: List<Long>,
     ) {
         if (ids.isEmpty()) return
-        transaction(database) { SqliteLtmFactHelper.touch(currentJdbcConnection(), guildId, ids, clock.millis()) }
+        sqlite.write { SqliteLtmFactHelper.touch(jdbcConnection(), guildId, ids, clock.millis()) }
     }
 
-    override fun deleteOwnedUserLtmFact(
+    override suspend fun deleteOwnedUserLtmFact(
         id: Long,
         guildId: String,
         userId: String,
-    ): Boolean = transaction(database) { SqliteLtmFactHelper.deleteOwnedUser(currentJdbcConnection(), id, guildId, userId) }
+    ): Boolean = sqlite.write { SqliteLtmFactHelper.deleteOwnedUser(jdbcConnection(), id, guildId, userId) }
 
-    override fun deleteAllOwnedUserLtmFacts(
+    override suspend fun deleteAllOwnedUserLtmFacts(
         guildId: String,
         userId: String,
-    ): Int = transaction(database) { SqliteLtmFactHelper.deleteAllOwnedUser(currentJdbcConnection(), guildId, userId) }
+    ): Int = sqlite.write { SqliteLtmFactHelper.deleteAllOwnedUser(jdbcConnection(), guildId, userId) }
 
-    override fun applyHeatPromotion(
+    override suspend fun applyHeatPromotion(
         mutations: List<LtmFactMutation>,
         promotedMemoryIds: List<Long>,
         guildId: String,
     ) {
         if (mutations.isEmpty() && promotedMemoryIds.isEmpty()) return
-        transaction(database) {
-            val conn = currentJdbcConnection()
+        sqlite.write {
+            val conn = jdbcConnection()
             val now = clock.millis()
             if (mutations.isNotEmpty()) {
                 SqliteLtmFactHelper.applyMutations(conn, mutations, now, heatPromotionConfig)
@@ -612,8 +613,6 @@ class SqliteChatterMemoryStore(
             }
         }
     }
-
-    private fun currentJdbcConnection(): Connection = TransactionManager.current().connection.connection as Connection
 
     private fun evictAllGuildOverflowAfterMigration(
         conn: Connection,

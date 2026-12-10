@@ -1,5 +1,6 @@
 package luna.chatter.schedule
 
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -68,7 +69,7 @@ class DailyScheduleCoordinatorMutationTest {
                 )
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.getSchedule(today) } returns initial
+            coEvery { store.getSchedule(today) } returns initial
             val generator = mockk<DailyScheduleGenerator>(relaxed = true)
             val presencePort = mockk<SchedulePresencePort>(relaxed = true)
 
@@ -133,7 +134,7 @@ class DailyScheduleCoordinatorMutationTest {
 
             // New wait should be 90 minutes (10:00 -> 11:30)
             assertEquals(90L * 60 * 1000L, recordedWaits[1])
-            verify(exactly = 1) { store.saveSchedule(success.schedule) }
+            coVerify(exactly = 1) { store.saveSchedule(success.schedule) }
 
             val activeBlock = coordinator.currentBlock()
             assertNotNull(activeBlock)
@@ -165,7 +166,7 @@ class DailyScheduleCoordinatorMutationTest {
                 )
 
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.getSchedule(today) } returns initial
+            coEvery { store.getSchedule(today) } returns initial
             val generator = mockk<DailyScheduleGenerator>(relaxed = true)
             val presencePort = mockk<SchedulePresencePort>(relaxed = true)
 
@@ -237,7 +238,7 @@ class DailyScheduleCoordinatorMutationTest {
                     createdAtMillis = now.toEpochMilli(),
                 )
             val store = mockk<DailyScheduleStore>(relaxed = true)
-            every { store.getSchedule(today) } returns initial
+            coEvery { store.getSchedule(today) } returns initial
 
             val coordinator =
                 DailyScheduleCoordinator(
@@ -257,7 +258,7 @@ class DailyScheduleCoordinatorMutationTest {
                     )
                 assertIs<DailyScheduleSplicer.SpliceResult.Rejected>(rejected)
             }
-            verify(exactly = 0) { store.saveSchedule(any()) }
+            coVerify(exactly = 0) { store.saveSchedule(any()) }
 
             // 3 valid mutations should still succeed
             repeat(3) { idx ->
@@ -283,6 +284,6 @@ class DailyScheduleCoordinatorMutationTest {
                     listOf(SchedulePatch(900, 930, "第四次", "超過頻率", "✨", AvailabilityState.AVAILABLE)),
                 )
             assertIs<DailyScheduleSplicer.SpliceResult.Rejected>(rateLimited)
-            verify(exactly = 3) { store.saveSchedule(any()) }
+            coVerify(exactly = 3) { store.saveSchedule(any()) }
         }
 }

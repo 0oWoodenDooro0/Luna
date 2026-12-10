@@ -139,6 +139,7 @@ dependencies {
     // SocialPeek Social Post Resolver Library
     implementation(project(":libs:socialpeek"))
     implementation(project(":libs:config"))
+    implementation(project(":libs:sqlite"))
     implementation(project(":libs:mcp-data"))
 }
 
@@ -159,6 +160,8 @@ tasks.processResources {
 }
 
 tasks.jar {
+    dependsOn(configurations.runtimeClasspath)
+
     manifest {
         attributes["Main-Class"] = "luna.core.MainKt"
     }

@@ -20,6 +20,7 @@ import luna.mcp.data.McpClientRecord
 import luna.mcp.data.McpClientRepository
 import luna.mcp.data.McpWebhookRecord
 import luna.mcp.data.McpWebhookRepository
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -32,7 +33,7 @@ import kotlin.test.assertTrue
 class McpClientCommandTest {
     private val testUserIdSnowflake = Snowflake(987654321012345678L)
     private val testBaseUrl = "https://test.luna.mcp"
-    private lateinit var database: Database
+    private lateinit var sqlite: SqliteRuntime
     private lateinit var clientRepo: McpClientRepository
     private lateinit var webhookRepo: McpWebhookRepository
     private lateinit var command: McpClientCommand
@@ -41,9 +42,10 @@ class McpClientCommandTest {
     @BeforeEach
     fun setUp() {
         val dbName = "mcp_client_cmd_test_${UUID.randomUUID()}"
-        database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-        clientRepo = McpClientRepository(database)
-        webhookRepo = McpWebhookRepository(database)
+        val database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
+        sqlite = SqliteRuntime.fromDatabase(database)
+        clientRepo = McpClientRepository(sqlite)
+        webhookRepo = McpWebhookRepository(sqlite)
         command = McpClientCommand(clientRepo, webhookRepo, publicBaseUrl = testBaseUrl)
         mockRequestHandler = mockk(relaxed = true)
     }

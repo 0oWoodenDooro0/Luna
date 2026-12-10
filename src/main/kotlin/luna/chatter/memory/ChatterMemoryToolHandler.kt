@@ -150,7 +150,7 @@ open class ChatterMemoryToolHandler(
         }
     }
 
-    private fun fetchAndTouchUserUnderstandingsFailOpen(
+    private suspend fun fetchAndTouchUserUnderstandingsFailOpen(
         guildId: String,
         targetUserId: String,
     ): List<SocialUnderstandingRecord> =
@@ -177,7 +177,7 @@ open class ChatterMemoryToolHandler(
             emptyList()
         }
 
-    private fun fetchAndTouchUserLtmFactsFailOpen(
+    private suspend fun fetchAndTouchUserLtmFactsFailOpen(
         guildId: String,
         targetUserId: String,
     ): List<LtmFactRecord> =

@@ -9,6 +9,7 @@ import io.ktor.server.testing.testApplication
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import luna.config.EnvReader
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -55,7 +56,7 @@ class PluginIntegrationTest {
                         DefaultPluginContext(
                             kord = mockKord,
                             routing = this,
-                            database = testDb,
+                            sqlite = SqliteRuntime.fromDatabase(testDb),
                             env =
                                 EnvReader.of(
                                     mapOf(

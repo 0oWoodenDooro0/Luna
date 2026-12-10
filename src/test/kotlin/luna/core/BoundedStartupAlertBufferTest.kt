@@ -304,7 +304,7 @@ class BoundedStartupAlertBufferTest {
             io.mockk.every { mockKord.coroutineContext } returns
                 (Dispatchers.Default + SupervisorJob())
 
-            val testDb = io.mockk.mockk<Database>(relaxed = true)
+            val testSqlite = io.mockk.mockk<luna.sqlite.SqliteRuntime>(relaxed = true)
             val failingInitLogger = LoggerFactory.getLogger("luna.core.TestStartupPlugin")
             val testPlugin =
                 object : LunaPlugin {
@@ -334,7 +334,7 @@ class BoundedStartupAlertBufferTest {
                             "UNKNOWN_DRIFT_STARTUP_KEY" to "drift-value",
                             "PLUGINS_STARTUP_TEST_PLUGIN_ENABLED" to "true",
                         ),
-                    customDatabase = testDb,
+                    customSqliteRuntime = testSqlite,
                     pluginLoader = PluginLoader(plugins = listOf(testPlugin)),
                     kordFactory = { mockKord },
                     ownerErrorDmSender = { _, content ->
@@ -383,7 +383,7 @@ class BoundedStartupAlertBufferTest {
         runTest {
             val dmAttempts = AtomicInteger(0)
             val mockKord = io.mockk.mockk<dev.kord.core.Kord>(relaxed = true)
-            val testDb = io.mockk.mockk<Database>(relaxed = true)
+            val testSqlite = io.mockk.mockk<luna.sqlite.SqliteRuntime>(relaxed = true)
             val brokenPlugin =
                 object : LunaPlugin {
                     override val name: String = "broken-startup-plugin"
@@ -409,7 +409,7 @@ class BoundedStartupAlertBufferTest {
                             "ERROR_NOTIFY_DISCORD_USER_IDS" to "999888777666555444",
                             "PLUGINS_BROKEN_STARTUP_PLUGIN_ENABLED" to "true",
                         ),
-                    customDatabase = testDb,
+                    customSqliteRuntime = testSqlite,
                     pluginLoader = PluginLoader(plugins = listOf(brokenPlugin)),
                     kordFactory = { mockKord },
                     ownerErrorDmSender = { _, _ -> dmAttempts.incrementAndGet() },

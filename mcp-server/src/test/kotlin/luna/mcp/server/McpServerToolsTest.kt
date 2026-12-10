@@ -14,6 +14,7 @@ import io.ktor.http.contentType
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
@@ -23,6 +24,7 @@ import luna.mcp.data.McpClientRecord
 import luna.mcp.data.McpClientRepository
 import luna.mcp.data.McpWebhookRecord
 import luna.mcp.data.McpWebhookRepository
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import java.util.UUID
 import kotlin.test.BeforeTest
@@ -32,7 +34,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class McpServerToolsTest {
-    private lateinit var database: Database
+    private lateinit var sqlite: SqliteRuntime
     private lateinit var repository: McpWebhookRepository
     private lateinit var clientRepository: McpClientRepository
     private lateinit var oAuthProvider: McpOAuthProvider
@@ -41,27 +43,30 @@ class McpServerToolsTest {
     @BeforeTest
     fun setUp() {
         val dbName = "test_server_tools_${UUID.randomUUID()}"
-        database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
-        repository = McpWebhookRepository(database)
-        clientRepository = McpClientRepository(database)
+        val database = Database.connect("jdbc:h2:mem:$dbName;DB_CLOSE_DELAY=-1;", driver = "org.h2.Driver")
+        sqlite = SqliteRuntime.fromDatabase(database)
+        repository = McpWebhookRepository(sqlite)
+        clientRepository = McpClientRepository(sqlite)
         oAuthProvider = McpOAuthProvider(clientRepository = clientRepository)
 
         val now = System.currentTimeMillis()
-        clientRepository.createClient(
-            McpClientRecord(
-                clientId = "test-client",
-                userId = "test-user",
-                clientName = "Test Client",
-                secretHash = "",
-                secretSalt = "",
-                createdAt = now,
-                updatedAt = now,
-            ),
-        )
-        defaultToken = oAuthProvider.issueAccessToken("test-client").token
+        runBlocking {
+            clientRepository.createClient(
+                McpClientRecord(
+                    clientId = "test-client",
+                    userId = "test-user",
+                    clientName = "Test Client",
+                    secretHash = "",
+                    secretSalt = "",
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+            defaultToken = oAuthProvider.issueAccessToken("test-client").token
+        }
     }
 
-    private fun issueClientToken(clientId: String): String {
+    private suspend fun issueClientToken(clientId: String): String {
         val now = System.currentTimeMillis()
         clientRepository.createClient(
             McpClientRecord(
@@ -77,7 +82,7 @@ class McpServerToolsTest {
         return oAuthProvider.issueAccessToken(clientId).token
     }
 
-    private fun addWebhook(
+    private suspend fun addWebhook(
         id: String,
         channelId: String,
         url: String,

@@ -6,7 +6,6 @@ import io.ktor.server.routing.get
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insert
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 
 object TestPluginItemsTable : Table("test_plugin_items") {
     val id = varchar("id", 64)
@@ -23,7 +22,7 @@ class TestLunaPlugin : LunaPlugin {
         recordedConfigValue = context.env.string("TEST_GREETING")
 
         // Exercise database capability
-        transaction(context.database) {
+        context.sqlite.write {
             SchemaUtils.create(TestPluginItemsTable)
             TestPluginItemsTable.insert {
                 it[id] = "item-1"

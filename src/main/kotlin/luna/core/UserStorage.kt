@@ -1,12 +1,11 @@
 package luna.core
 
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -27,15 +26,15 @@ data class User(
 )
 
 class UserStorage(
-    private val database: Database,
+    private val sqlite: SqliteRuntime,
 ) {
     init {
-        transaction(database) {
+        sqlite.writeBlocking {
             SchemaUtils.create(UsersTable)
         }
     }
 
-    fun register(
+    suspend fun register(
         username: String,
         passwordRaw: String,
     ): User {
@@ -47,7 +46,7 @@ class UserStorage(
         val newId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
 
-        return transaction(database) {
+        return sqlite.write {
             val existing = UsersTable.selectAll().where(UsersTable.username eq cleanUsername).singleOrNull()
             if (existing != null) {
                 throw IllegalArgumentException("使用者名稱已被註冊")
@@ -64,12 +63,12 @@ class UserStorage(
         }
     }
 
-    fun upsertDiscordUser(
+    suspend fun upsertDiscordUser(
         discordUserId: String,
         username: String,
     ): User {
         val now = System.currentTimeMillis()
-        return transaction(database) {
+        return sqlite.write {
             val existing = UsersTable.selectAll().where(UsersTable.id eq discordUserId).singleOrNull()
             if (existing != null) {
                 User(
@@ -90,15 +89,15 @@ class UserStorage(
         }
     }
 
-    fun authenticate(
+    suspend fun authenticate(
         username: String,
         passwordRaw: String,
     ): User? {
         val cleanUsername = username.trim()
         val hash = hashPassword(passwordRaw)
 
-        return transaction(database) {
-            val row = UsersTable.selectAll().where(UsersTable.username eq cleanUsername).singleOrNull() ?: return@transaction null
+        return sqlite.read {
+            val row = UsersTable.selectAll().where(UsersTable.username eq cleanUsername).singleOrNull() ?: return@read null
             if (row[UsersTable.passwordHash] == hash) {
                 User(
                     id = row[UsersTable.id],
@@ -112,9 +111,9 @@ class UserStorage(
         }
     }
 
-    fun findById(id: String): User? {
-        return transaction(database) {
-            val row = UsersTable.selectAll().where(UsersTable.id eq id).singleOrNull() ?: return@transaction null
+    suspend fun findById(id: String): User? =
+        sqlite.read {
+            val row = UsersTable.selectAll().where(UsersTable.id eq id).singleOrNull() ?: return@read null
             User(
                 id = row[UsersTable.id],
                 username = row[UsersTable.username],
@@ -122,7 +121,6 @@ class UserStorage(
                 createdAt = row[UsersTable.createdAt],
             )
         }
-    }
 
     private fun hashPassword(password: String): String {
         val md = MessageDigest.getInstance("SHA-256")

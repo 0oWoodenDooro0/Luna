@@ -32,6 +32,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import luna.core.LunaHost
 import luna.core.ai.GeminiEmbeddingClient
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Clock
@@ -46,6 +48,14 @@ import kotlin.test.assertTrue
 class LtmFactConsumptionAndCommandTest {
     @TempDir
     lateinit var tempDir: Path
+
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
 
     private class MutableClock(
         private var current: Instant,
@@ -63,8 +73,8 @@ class LtmFactConsumptionAndCommandTest {
 
     private fun createStore(clock: Clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))): SqliteChatterMemoryStore {
         val dbPath = tempDir.resolve("ltm-consume-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
-        return SqliteChatterMemoryStore(database = db, clock = clock)
+        val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
+        return SqliteChatterMemoryStore(sqlite = db, clock = clock)
     }
 
     private fun setupInteraction(
@@ -112,32 +122,33 @@ class LtmFactConsumptionAndCommandTest {
     }
 
     @Test
-    fun `UnderstandingPreInjector pre-injects ltm_facts alongside understandings within budget and touches accessed rows`() {
-        val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
-        val store = createStore(clock)
+    fun `UnderstandingPreInjector pre-injects ltm_facts alongside understandings within budget and touches accessed rows`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val store = createStore(clock)
 
-        val authorFact = store.insertLtmFact("g1", MemoryScope.USER, "101", "Alice is allergic to peanuts.")
-        val otherFact = store.insertLtmFact("g1", MemoryScope.USER, "202", "Bob builds mechanical keyboards.")
-        val guildFact = store.insertLtmFact("g1", MemoryScope.GUILD, null, "Server movie night is every Saturday.")
-        store.insertUnderstanding("g1", MemoryScope.USER, "101", "vibe", "Warm and cheerful")
+            val authorFact = store.insertLtmFact("g1", MemoryScope.USER, "101", "Alice is allergic to peanuts.")
+            val otherFact = store.insertLtmFact("g1", MemoryScope.USER, "202", "Bob builds mechanical keyboards.")
+            val guildFact = store.insertLtmFact("g1", MemoryScope.GUILD, null, "Server movie night is every Saturday.")
+            store.insertUnderstanding("g1", MemoryScope.USER, "101", "vibe", "Warm and cheerful")
 
-        clock.advanceHours(24)
-        val transcript = "Bob (uid:202): 週末要看電影嗎\nAlice (uid:101): 好耶"
-        val injector = UnderstandingPreInjector(memoryStore = store, maxChars = 2000)
-        val section = injector.buildPreInjectionSection(guildId = "g1", authorId = "101", transcript = transcript)
+            clock.advanceHours(24)
+            val transcript = "Bob (uid:202): 週末要看電影嗎\nAlice (uid:101): 好耶"
+            val injector = UnderstandingPreInjector(memoryStore = store, maxChars = 2000)
+            val section = injector.buildPreInjectionSection(guildId = "g1", authorId = "101", transcript = transcript)
 
-        assertNotNull(section)
-        assertTrue(section.contains("Alice is allergic to peanuts."), "Expected author Core Fact in pre-injection")
-        assertTrue(section.contains("Bob builds mechanical keyboards."), "Expected recent speaker Core Fact in pre-injection")
-        assertTrue(section.contains("Server movie night is every Saturday."), "Expected guild Core Fact in pre-injection")
-        assertTrue(section.contains("Warm and cheerful"), "Expected Social Understanding alongside Core Facts")
+            assertNotNull(section)
+            assertTrue(section.contains("Alice is allergic to peanuts."), "Expected author Core Fact in pre-injection")
+            assertTrue(section.contains("Bob builds mechanical keyboards."), "Expected recent speaker Core Fact in pre-injection")
+            assertTrue(section.contains("Server movie night is every Saturday."), "Expected guild Core Fact in pre-injection")
+            assertTrue(section.contains("Warm and cheerful"), "Expected Social Understanding alongside Core Facts")
 
-        val expectedTouchedAt = clock.millis()
-        assertEquals(expectedTouchedAt, store.listUserLtmFacts("g1", "101").single().lastAccessedAt)
-        assertEquals(expectedTouchedAt, store.listUserLtmFacts("g1", "202").single().lastAccessedAt)
-        assertEquals(expectedTouchedAt, store.listGuildLtmFacts("g1").single().lastAccessedAt)
-        assertTrue(authorFact.id > 0 && otherFact.id > 0 && guildFact.id > 0, "Inserted ids should be positive")
-    }
+            val expectedTouchedAt = clock.millis()
+            assertEquals(expectedTouchedAt, store.listUserLtmFacts("g1", "101").single().lastAccessedAt)
+            assertEquals(expectedTouchedAt, store.listUserLtmFacts("g1", "202").single().lastAccessedAt)
+            assertEquals(expectedTouchedAt, store.listGuildLtmFacts("g1").single().lastAccessedAt)
+            assertTrue(authorFact.id > 0 && otherFact.id > 0 && guildFact.id > 0, "Inserted ids should be positive")
+        }
 
     @Test
     fun `ChatterMemoryToolHandler attaches user_ltm_facts when explicit target_user_id is queried`() =

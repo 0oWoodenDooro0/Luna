@@ -1,13 +1,12 @@
 package luna.preview
 
 import dev.socialpeek.model.Platform
+import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 
 object GuildPreviewSettingsTable : Table("guild_preview_settings") {
@@ -21,17 +20,17 @@ object GuildPreviewSettingsTable : Table("guild_preview_settings") {
 }
 
 class PreviewSettingsStorage(
-    private val database: Database,
+    private val sqlite: SqliteRuntime,
 ) {
     init {
-        transaction(database) {
+        sqlite.writeBlocking {
             @Suppress("DEPRECATION")
             SchemaUtils.createMissingTablesAndColumns(GuildPreviewSettingsTable)
         }
     }
 
-    fun isGuildEnabled(guildId: String): Boolean =
-        transaction(database) {
+    suspend fun isGuildEnabled(guildId: String): Boolean =
+        sqlite.read {
             val row =
                 GuildPreviewSettingsTable
                     .selectAll()
@@ -40,8 +39,8 @@ class PreviewSettingsStorage(
             row?.get(GuildPreviewSettingsTable.enabled) ?: true
         }
 
-    fun isCleanUrlEnabled(guildId: String): Boolean =
-        transaction(database) {
+    suspend fun isCleanUrlEnabled(guildId: String): Boolean =
+        sqlite.read {
             val row =
                 GuildPreviewSettingsTable
                     .selectAll()
@@ -50,11 +49,11 @@ class PreviewSettingsStorage(
             row?.get(GuildPreviewSettingsTable.cleanUrlEnabled) ?: true
         }
 
-    fun setCleanUrlEnabled(
+    suspend fun setCleanUrlEnabled(
         guildId: String,
         enabled: Boolean,
     ) {
-        transaction(database) {
+        sqlite.write {
             val existing =
                 GuildPreviewSettingsTable
                     .selectAll()
@@ -77,8 +76,8 @@ class PreviewSettingsStorage(
         }
     }
 
-    fun isWebhookReplaceEnabled(guildId: String): Boolean =
-        transaction(database) {
+    suspend fun isWebhookReplaceEnabled(guildId: String): Boolean =
+        sqlite.read {
             val row =
                 GuildPreviewSettingsTable
                     .selectAll()
@@ -87,11 +86,11 @@ class PreviewSettingsStorage(
             row?.get(GuildPreviewSettingsTable.webhookReplaceEnabled) ?: true
         }
 
-    fun setWebhookReplaceEnabled(
+    suspend fun setWebhookReplaceEnabled(
         guildId: String,
         enabled: Boolean,
     ) {
-        transaction(database) {
+        sqlite.write {
             val existing =
                 GuildPreviewSettingsTable
                     .selectAll()
@@ -114,13 +113,13 @@ class PreviewSettingsStorage(
         }
     }
 
-    fun getDisabledPlatforms(guildId: String): Set<Platform> {
-        return transaction(database) {
+    suspend fun getDisabledPlatforms(guildId: String): Set<Platform> =
+        sqlite.read {
             val row =
                 GuildPreviewSettingsTable
                     .selectAll()
                     .where(GuildPreviewSettingsTable.guildId eq guildId)
-                    .singleOrNull() ?: return@transaction emptySet()
+                    .singleOrNull() ?: return@read emptySet()
 
             val raw = row[GuildPreviewSettingsTable.disabledPlatforms]
             if (raw.isBlank()) {
@@ -133,21 +132,20 @@ class PreviewSettingsStorage(
                     }.toSet()
             }
         }
-    }
 
-    fun isPlatformEnabled(
+    suspend fun isPlatformEnabled(
         guildId: String,
         platform: Platform,
-    ): Boolean {
-        return transaction(database) {
+    ): Boolean =
+        sqlite.read {
             val row =
                 GuildPreviewSettingsTable
                     .selectAll()
                     .where(GuildPreviewSettingsTable.guildId eq guildId)
-                    .singleOrNull() ?: return@transaction true
+                    .singleOrNull() ?: return@read true
 
             val guildEnabled = row[GuildPreviewSettingsTable.enabled]
-            if (!guildEnabled) return@transaction false
+            if (!guildEnabled) return@read false
 
             val disabled =
                 row[GuildPreviewSettingsTable.disabledPlatforms]
@@ -157,14 +155,13 @@ class PreviewSettingsStorage(
 
             !disabled.contains(platform.name)
         }
-    }
 
-    fun setPlatformEnabled(
+    suspend fun setPlatformEnabled(
         guildId: String,
         platform: Platform,
         enabled: Boolean,
     ) {
-        transaction(database) {
+        sqlite.write {
             val existing =
                 GuildPreviewSettingsTable
                     .selectAll()
@@ -203,11 +200,11 @@ class PreviewSettingsStorage(
         }
     }
 
-    fun setGuildEnabled(
+    suspend fun setGuildEnabled(
         guildId: String,
         enabled: Boolean,
     ) {
-        transaction(database) {
+        sqlite.write {
             val existing =
                 GuildPreviewSettingsTable
                     .selectAll()

@@ -387,7 +387,7 @@ class ScheduleCommandTest {
 
                     override fun currentBlock(): ScheduleBlock = schedule.blocks.single()
 
-                    override fun upcomingCommitments(): List<ScheduleCommitment> = commitments
+                    override suspend fun upcomingCommitments(): List<ScheduleCommitment> = commitments
                 }
             val clock = Clock.fixed(Instant.parse("2026-11-24T04:30:00Z"), ZoneOffset.UTC)
             val command = ScheduleCommand(scheduleProvider = provider, clock = clock)

@@ -29,6 +29,8 @@ import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTraceRecord
 import luna.core.ai.GeminiEmbeddingClient
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -44,6 +46,14 @@ import kotlin.test.assertTrue
 class ChatterMemoryToolIntegrationTest {
     @TempDir
     lateinit var tempDir: Path
+
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
 
     private val json =
         Json {
@@ -70,7 +80,7 @@ class ChatterMemoryToolIntegrationTest {
         return """{"embedding":{"values":[$values]}}"""
     }
 
-    private fun createStoreWithOldMemory(): SqliteChatterMemoryStore {
+    private suspend fun createStoreWithOldMemory(): SqliteChatterMemoryStore {
         val mutableClock =
             object : Clock() {
                 var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
@@ -82,8 +92,8 @@ class ChatterMemoryToolIntegrationTest {
                 override fun instant(): Instant = now
             }
         val dbPath = tempDir.resolve("integration-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initDatabase(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString())
-        val store = SqliteChatterMemoryStore(database = db, clock = mutableClock)
+        val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
+        val store = SqliteChatterMemoryStore(sqlite = db, clock = mutableClock)
         store.insertMemory(
             guildId = "1001",
             scope = MemoryScope.USER,

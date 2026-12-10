@@ -27,7 +27,9 @@ import luna.chatter.emoji.ChatterEmojiService
 import luna.chatter.emoji.DefaultChatterEmojiService
 import luna.chatter.emoji.ReactionResolution
 import luna.core.ai.GeminiInteractionClient
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteConfig
+import luna.sqlite.SqliteRuntime
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -47,6 +49,14 @@ class ChatterApplicationEmojiPoolAndValidationTest {
     @TempDir
     lateinit var tempDir: Path
 
+    private val openedRuntimes = mutableListOf<SqliteRuntime>()
+
+    @AfterEach
+    fun tearDown() {
+        openedRuntimes.forEach { it.close() }
+        openedRuntimes.clear()
+    }
+
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -61,17 +71,20 @@ class ChatterApplicationEmojiPoolAndValidationTest {
             }
         }
 
-    private fun openDatabase(name: String): Database =
-        Database.connect(
-            url = "jdbc:sqlite:${tempDir.resolve(name).toFile().absolutePath}",
-            driver = "org.sqlite.JDBC",
-        )
+    private fun openSqlite(name: String): SqliteRuntime =
+        SqliteRuntime
+            .open(
+                SqliteConfig(
+                    dbPath = tempDir.resolve(name).toFile().absolutePath,
+                    vecExtensionPath = null,
+                ),
+            ).also { openedRuntimes += it }
 
     private fun fixedClock(isoInstant: String = "2026-11-21T10:00:00Z"): Clock = Clock.fixed(Instant.parse(isoInstant), ZoneOffset.UTC)
 
     private fun fixedPersonaProvider(): PersonaStateProvider =
         object : PersonaStateProvider {
-            override fun currentState(baseThreshold: Double): PersonaState =
+            override suspend fun currentState(baseThreshold: Double): PersonaState =
                 PersonaState(
                     driftEnabled = false,
                     timezone = "Asia/Taipei",
@@ -200,7 +213,7 @@ class ChatterApplicationEmojiPoolAndValidationTest {
     @Test
     fun `ChatterEmojiService ranks Application Emojis under __app__ scope across guilds and DMs with deterministic name-then-id backfill`() =
         runTest {
-            val db = openDatabase("app-emoji-ranking.db")
+            val sqlite = openSqlite("app-emoji-ranking.db")
             val clock = fixedClock()
             val appEmojis =
                 listOf(
@@ -218,7 +231,7 @@ class ChatterApplicationEmojiPoolAndValidationTest {
 
             val emojiService: ChatterEmojiService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     applicationEmojiFetcher = { appEmojis },
                     clock = clock,
                 )
@@ -254,7 +267,7 @@ class ChatterApplicationEmojiPoolAndValidationTest {
     @Test
     fun `ChatterService wires Application Emojis for DM fallback, cadence cooldown omission, silent reaction, and __app__ usage recording`() =
         runTest {
-            val db = openDatabase("service-app-emoji-e2e.db")
+            val sqlite = openSqlite("service-app-emoji-e2e.db")
             val clock = fixedClock()
             val now = AtomicLong(100_000L)
             val appEmoji = GuildCustomEmoji(Snowflake(7001L), "luna_smug", isAnimated = false)
@@ -272,7 +285,7 @@ class ChatterApplicationEmojiPoolAndValidationTest {
                 }
             val emojiService =
                 DefaultChatterEmojiService(
-                    database = db,
+                    sqlite = sqlite,
                     visionModel = "gemini-2.5-flash-lite",
                     interactionClient = GeminiInteractionClient(httpClient = createClient(visionEngine)),
                     apiKey = "vision-key",

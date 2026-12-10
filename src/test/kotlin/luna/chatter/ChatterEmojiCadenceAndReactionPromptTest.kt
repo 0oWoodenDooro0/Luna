@@ -29,7 +29,8 @@ import luna.core.ai.AiTraceOutcome
 import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.JsonlAiTraceRecorder
 import luna.plugin.DefaultPluginContext
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteConfig
+import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
@@ -57,7 +58,7 @@ class ChatterEmojiCadenceAndReactionPromptTest {
 
     private fun fixedPersonaProvider(): PersonaStateProvider =
         object : PersonaStateProvider {
-            override fun currentState(baseThreshold: Double): PersonaState =
+            override suspend fun currentState(baseThreshold: Double): PersonaState =
                 PersonaState(
                     driftEnabled = false,
                     timezone = "Asia/Taipei",
@@ -70,12 +71,6 @@ class ChatterEmojiCadenceAndReactionPromptTest {
                     effectiveThreshold = baseThreshold,
                 )
         }
-
-    private fun openDatabase(name: String): Database =
-        Database.connect(
-            url = "jdbc:sqlite:${tempDir.resolve(name).toFile().absolutePath}",
-            driver = "org.sqlite.JDBC",
-        )
 
     private fun extractInteractionPromptText(body: String): String =
         json
@@ -233,101 +228,105 @@ class ChatterEmojiCadenceAndReactionPromptTest {
     @Test
     fun `ChatterService reply emoji cooldown omits guild pool for two turns while preserving transcript meaning annotation`() =
         runTest {
-            val db = openDatabase("reply-cadence.db")
-            val now = AtomicLong(100_000L)
-            val visionEngine =
-                MockEngine {
-                    respond(
-                        content = """{"id":"v-1","status":"completed","finish_reason":"STOP","output_text":"開心慶祝"}""",
-                        status = HttpStatusCode.OK,
-                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                    )
-                }
-            val emojiService =
-                DefaultChatterEmojiService(
-                    database = db,
-                    visionModel = "gemini-2.5-flash-lite",
-                    interactionClient = GeminiInteractionClient(httpClient = createClient(visionEngine)),
-                    apiKey = "vision-key",
-                    clock = Clock.fixed(Instant.ofEpochMilli(10_000L), ZoneOffset.UTC),
-                    timeSource = { now.get() },
-                    replyEmojiCooldownTurns = 2,
-                )
-            emojiService.preScanGuild(Snowflake(777L), listOf(GuildCustomEmoji(Snowflake(1001L), "guild_happy")))
-
-            val replyBodies = mutableListOf<String>()
-            var llmOutput = "太神了吧 <:guild_happy:1001>"
-
-            val mockEngine =
-                MockEngine { request ->
-                    val url = request.url.toString()
-                    val body = request.body.toByteArray().decodeToString()
-                    if (url.contains("/v1beta/interactions")) {
-                        replyBodies += body
-                        respond(
-                            content = """{"id":"int-reply","status":"completed","finish_reason":"STOP","output_text":"$llmOutput"}""",
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            SqliteRuntime
+                .open(SqliteConfig(dbPath = tempDir.resolve("reply-cadence.db").toFile().absolutePath, vecExtensionPath = null))
+                .use { sqlite ->
+                    val now = AtomicLong(100_000L)
+                    val visionEngine =
+                        MockEngine {
+                            respond(
+                                content = """{"id":"v-1","status":"completed","finish_reason":"STOP","output_text":"開心慶祝"}""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        }
+                    val emojiService =
+                        DefaultChatterEmojiService(
+                            sqlite = sqlite,
+                            visionModel = "gemini-2.5-flash-lite",
+                            interactionClient = GeminiInteractionClient(httpClient = createClient(visionEngine)),
+                            apiKey = "vision-key",
+                            clock = Clock.fixed(Instant.ofEpochMilli(10_000L), ZoneOffset.UTC),
+                            timeSource = { now.get() },
+                            replyEmojiCooldownTurns = 2,
                         )
-                    } else {
-                        respond(
-                            content = """{"model":"gemini-decision-1","answers":{"should_participate":{"type":"noul","noul":0.95,"confidence":0.95}}}""",
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
-                        )
+                    emojiService.preScanGuild(Snowflake(777L), listOf(GuildCustomEmoji(Snowflake(1001L), "guild_happy")))
+
+                    val replyBodies = mutableListOf<String>()
+                    var llmOutput = "太神了吧 <:guild_happy:1001>"
+
+                    val mockEngine =
+                        MockEngine { request ->
+                            val url = request.url.toString()
+                            val body = request.body.toByteArray().decodeToString()
+                            if (url.contains("/v1beta/interactions")) {
+                                replyBodies += body
+                                respond(
+                                    content = """{"id":"int-reply","status":"completed","finish_reason":"STOP","output_text":"$llmOutput"}""",
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                                )
+                            } else {
+                                respond(
+                                    content =
+                                        """{"model":"gemini-decision-1","answers":{"should_participate":{"type":"noul","noul":0.95,"confidence":0.95}}}""",
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                                )
+                            }
+                        }
+
+                    val cooldownCache = BoundedChannelCooldownCache(defaultCooldownDurationMs = 5_000L, timeSource = { now.get() })
+                    val filter = ChatterNoiseFilter(cooldownCache = cooldownCache, cooldownDurationMs = 5_000L)
+                    val guildEmoji =
+                        mockk<GuildEmoji>(relaxed = true).apply {
+                            every { id } returns Snowflake(1001L)
+                            every { name } returns "guild_happy"
+                            every { isAvailable } returns true
+                            every { isAnimated } returns false
+                        }
+                    val channelPort =
+                        FakeChatterChannelPort().apply {
+                            guildEmojis = listOf(guildEmoji)
+                        }
+                    val service = createFailingService(filter, mockEngine, channelPort, emojiService)
+
+                    fun guildMsg(
+                        id: Long,
+                        content: String,
+                    ) = ChatterAiTraceTestSupport.createMockMessage(id = id, channelId = 301L, content = content).apply {
+                        every { data.guildId } returns OptionalSnowflake.Value(Snowflake(777L))
                     }
+
+                    // Turn 1: guild pool injected and custom emoji allowed
+                    assertTrue(service.processMessage(guildMsg(1L, "終於過關 <:guild_happy:1001>")), "Turn 1 must succeed")
+                    assertEquals("太神了吧 <:guild_happy:1001>", channelPort.allDeliveredTexts[0])
+                    assertContains(extractInteractionPromptText(replyBodies[0]), "<:guild_happy:1001>：開心慶祝")
+
+                    // Turn 2 (cooldown turn 1): pool omitted, imitated emoji stripped, transcript meaning still annotated
+                    now.addAndGet(10_000L)
+                    llmOutput = "笑死 <:guild_happy:1001>"
+                    assertTrue(service.processMessage(guildMsg(2L, "再來一局 <:guild_happy:1001>")), "Turn 2 must succeed")
+                    assertEquals("笑死", channelPort.allDeliveredTexts[1])
+                    val prompt2 = extractInteractionPromptText(replyBodies[1])
+                    assertFalse(prompt2.contains("伺服器表情（"), "Turn 2 must omit guild emoji pool during cooldown")
+                    assertFalse(prompt2.contains("Luna 專屬表情（"), "Turn 2 must omit application emoji pool during cooldown")
+                    assertContains(prompt2, "<:guild_happy:1001>(開心慶祝)")
+
+                    // Turn 3 (cooldown turn 2): pool still omitted, pure text reply decrements remaining cooldown to 0
+                    now.addAndGet(10_000L)
+                    llmOutput = "穩了啦"
+                    assertTrue(service.processMessage(guildMsg(3L, "衝啊")), "Turn 3 must succeed")
+                    assertEquals("穩了啦", channelPort.allDeliveredTexts[2])
+                    assertFalse(extractInteractionPromptText(replyBodies[2]).contains("伺服器表情（"), "Turn 3 must still omit guild emoji pool")
+
+                    // Turn 4: cooldown cleared -> guild pool re-enabled
+                    now.addAndGet(10_000L)
+                    llmOutput = "讚啦 <:guild_happy:1001>"
+                    assertTrue(service.processMessage(guildMsg(4L, "真的過了")), "Turn 4 must succeed")
+                    assertEquals("讚啦 <:guild_happy:1001>", channelPort.allDeliveredTexts[3])
+                    assertContains(extractInteractionPromptText(replyBodies[3]), "<:guild_happy:1001>：開心慶祝")
                 }
-
-            val cooldownCache = BoundedChannelCooldownCache(defaultCooldownDurationMs = 5_000L, timeSource = { now.get() })
-            val filter = ChatterNoiseFilter(cooldownCache = cooldownCache, cooldownDurationMs = 5_000L)
-            val guildEmoji =
-                mockk<GuildEmoji>(relaxed = true).apply {
-                    every { id } returns Snowflake(1001L)
-                    every { name } returns "guild_happy"
-                    every { isAvailable } returns true
-                    every { isAnimated } returns false
-                }
-            val channelPort =
-                FakeChatterChannelPort().apply {
-                    guildEmojis = listOf(guildEmoji)
-                }
-            val service = createFailingService(filter, mockEngine, channelPort, emojiService)
-
-            fun guildMsg(
-                id: Long,
-                content: String,
-            ) = ChatterAiTraceTestSupport.createMockMessage(id = id, channelId = 301L, content = content).apply {
-                every { data.guildId } returns OptionalSnowflake.Value(Snowflake(777L))
-            }
-
-            // Turn 1: guild pool injected and custom emoji allowed
-            assertTrue(service.processMessage(guildMsg(1L, "終於過關 <:guild_happy:1001>")), "Turn 1 must succeed")
-            assertEquals("太神了吧 <:guild_happy:1001>", channelPort.allDeliveredTexts[0])
-            assertContains(extractInteractionPromptText(replyBodies[0]), "<:guild_happy:1001>：開心慶祝")
-
-            // Turn 2 (cooldown turn 1): pool omitted, imitated emoji stripped, transcript meaning still annotated
-            now.addAndGet(10_000L)
-            llmOutput = "笑死 <:guild_happy:1001>"
-            assertTrue(service.processMessage(guildMsg(2L, "再來一局 <:guild_happy:1001>")), "Turn 2 must succeed")
-            assertEquals("笑死", channelPort.allDeliveredTexts[1])
-            val prompt2 = extractInteractionPromptText(replyBodies[1])
-            assertFalse(prompt2.contains("伺服器表情（"), "Turn 2 must omit guild emoji pool during cooldown")
-            assertFalse(prompt2.contains("Luna 專屬表情（"), "Turn 2 must omit application emoji pool during cooldown")
-            assertContains(prompt2, "<:guild_happy:1001>(開心慶祝)")
-
-            // Turn 3 (cooldown turn 2): pool still omitted, pure text reply decrements remaining cooldown to 0
-            now.addAndGet(10_000L)
-            llmOutput = "穩了啦"
-            assertTrue(service.processMessage(guildMsg(3L, "衝啊")), "Turn 3 must succeed")
-            assertEquals("穩了啦", channelPort.allDeliveredTexts[2])
-            assertFalse(extractInteractionPromptText(replyBodies[2]).contains("伺服器表情（"), "Turn 3 must still omit guild emoji pool")
-
-            // Turn 4: cooldown cleared -> guild pool re-enabled
-            now.addAndGet(10_000L)
-            llmOutput = "讚啦 <:guild_happy:1001>"
-            assertTrue(service.processMessage(guildMsg(4L, "真的過了")), "Turn 4 must succeed")
-            assertEquals("讚啦 <:guild_happy:1001>", channelPort.allDeliveredTexts[3])
-            assertContains(extractInteractionPromptText(replyBodies[3]), "<:guild_happy:1001>：開心慶祝")
         }
 
     @Test
