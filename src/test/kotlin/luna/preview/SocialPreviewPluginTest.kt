@@ -53,7 +53,6 @@ class SocialPreviewPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
                     sqlite = sqlite,
                 )
 
@@ -79,9 +78,8 @@ class SocialPreviewPluginTest {
         }
 
     @Test
-    fun `initialize uses context sqlite runtime rather than legacy database field`() =
+    fun `initialize persists settings via context sqlite runtime`() =
         runTest {
-            val legacyDb = createTestDb()
             val runtimeDb = createTestDb()
             val sqlite = SqliteRuntime.fromDatabase(runtimeDb)
             val eventsFlow = MutableSharedFlow<Event>()
@@ -91,7 +89,6 @@ class SocialPreviewPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = legacyDb,
                     sqlite = sqlite,
                 )
 
@@ -126,7 +123,7 @@ class SocialPreviewPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     interactionRouter = router,
                     pluginScope = pluginScope,
                 )
@@ -173,7 +170,7 @@ class SocialPreviewPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     interactionRouter = router,
                     pluginScope = pluginScope,
                 )
@@ -221,7 +218,7 @@ class SocialPreviewPluginTest {
                     DefaultPluginContext(
                         kord = mockKord,
                         routing = mockk(relaxed = true),
-                        database = db,
+                        sqlite = SqliteRuntime.fromDatabase(db),
                         env = env,
                     )
 

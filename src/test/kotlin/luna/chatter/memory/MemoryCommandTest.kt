@@ -449,7 +449,6 @@ class MemoryCommandTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = db.underlyingDatabase,
                     sqlite = db,
                 )
             plugin.initialize(context)
@@ -471,12 +470,12 @@ class MemoryCommandTest {
 
             try {
                 val plugin = ChatterPlugin()
-                val failingDb = mockk<org.jetbrains.exposed.v1.jdbc.Database>(relaxed = true)
+                val failingSqlite = luna.sqlite.SqliteRuntime.fromDatabase(mockk(relaxed = true))
                 val context =
                     DefaultPluginContext(
                         kord = mockk(relaxed = true),
                         routing = mockk(relaxed = true),
-                        database = failingDb,
+                        sqlite = failingSqlite,
                     )
                 plugin.initialize(context)
 

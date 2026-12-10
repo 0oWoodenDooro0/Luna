@@ -52,7 +52,7 @@ class ChatterAiTraceServiceTest {
             DefaultPluginContext(
                 kord = mockKord,
                 routing = mockk(relaxed = true),
-                database = mockk(relaxed = true),
+                sqlite = mockk(relaxed = true),
                 env = luna.config.EnvReader.of(mapOf("GEMINI_API_KEY" to "plugin-gemini-key")),
                 aiTraceRecorder = recorder,
             )
@@ -98,7 +98,7 @@ class ChatterAiTraceServiceTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = luna.config.EnvReader.of(mapOf("GEMINI_API_KEY" to "k")),
                 )
 

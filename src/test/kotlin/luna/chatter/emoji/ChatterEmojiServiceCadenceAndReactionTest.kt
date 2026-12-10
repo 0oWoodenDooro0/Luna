@@ -9,7 +9,7 @@ import kotlinx.coroutines.test.runTest
 import luna.chatter.ChatterPlugin
 import luna.chatter.GuildCustomEmoji
 import luna.plugin.DefaultPluginContext
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
@@ -163,7 +163,7 @@ class ChatterEmojiServiceCadenceAndReactionTest {
                 DefaultPluginContext(
                     kord = mockk<Kord>(relaxed = true),
                     routing = mockk<Routing>(relaxed = true),
-                    database = mockk<Database>(relaxed = true),
+                    sqlite = mockk<SqliteRuntime>(relaxed = true),
                     env =
                         luna.config.EnvReader.of(
                             "GEMINI_API_KEY" to "plugin-key",

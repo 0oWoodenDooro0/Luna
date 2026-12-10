@@ -62,7 +62,7 @@ class PluginLoaderTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env =
                         EnvReader.of(
                             mapOf(
@@ -182,7 +182,7 @@ class PluginLoaderTest {
                     DefaultPluginContext(
                         kord = mockk(relaxed = true),
                         routing = mockk(relaxed = true),
-                        database = mockk(relaxed = true),
+                        sqlite = mockk(relaxed = true),
                         env =
                             EnvReader.of(
                                 mapOf(
@@ -216,7 +216,7 @@ class PluginLoaderTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = EnvReader.of("PLUGINS_SOCIAL_PREVIEW_ENABLED" to "false"),
                 )
 
@@ -242,7 +242,7 @@ class PluginLoaderTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = EnvReader.of(),
                 )
             val unsetLoader = PluginLoader(plugins = listOf(plugin))
@@ -254,7 +254,7 @@ class PluginLoaderTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = EnvReader.of("PLUGINS_SOCIAL_PREVIEW_ENABLED" to "   "),
                 )
             val blankLoader = PluginLoader(plugins = listOf(plugin))
@@ -278,7 +278,7 @@ class PluginLoaderTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = EnvReader.of("PLUGINS_SOCIAL_PREVIEW_ENABLED" to "yes"),
                 )
 
@@ -307,7 +307,7 @@ class PluginLoaderTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = EnvReader.of(),
                 )
 
@@ -368,7 +368,7 @@ class PluginLoaderTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env = EnvReader.of("PLUGINS_PLUGIN_ALPHA_ENABLED" to "true"),
                 )
 

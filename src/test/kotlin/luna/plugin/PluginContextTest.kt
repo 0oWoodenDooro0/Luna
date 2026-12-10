@@ -4,18 +4,18 @@ import dev.kord.core.Kord
 import io.ktor.server.routing.Routing
 import io.mockk.mockk
 import luna.config.EnvReader
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
 class PluginContextTest {
-    private fun createTestDb(): Database = mockk(relaxed = true)
+    private fun createTestSqlite(): SqliteRuntime = mockk(relaxed = true)
 
     private fun createContext(env: EnvReader = EnvReader.of()): DefaultPluginContext =
         DefaultPluginContext(
             kord = mockk<Kord>(relaxed = true),
             routing = mockk<Routing>(relaxed = true),
-            database = createTestDb(),
+            sqlite = createTestSqlite(),
             env = env,
         )
 

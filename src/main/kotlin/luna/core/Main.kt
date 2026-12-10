@@ -27,7 +27,6 @@ import luna.plugin.PluginContext
 import luna.plugin.PluginLoader
 import luna.sqlite.SqliteConfig
 import luna.sqlite.SqliteRuntime
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
 
@@ -38,7 +37,6 @@ import java.util.concurrent.TimeUnit
  */
 class LunaHost(
     customConfig: Map<String, Any?>? = null,
-    customDatabase: Database? = null,
     val pluginLoader: PluginLoader = PluginLoader(),
     private val kordFactory: ((String) -> Kord)? = null,
     private val ownerErrorDmSender: (suspend (Snowflake, String) -> Unit)? = null,
@@ -51,7 +49,6 @@ class LunaHost(
     val errorNotifyConfig: ErrorNotifyConfig
     val ownerErrorNotifier: OwnerErrorNotifier
     val sqliteRuntime: SqliteRuntime
-    val database: Database
     private val ownsSqliteRuntime: Boolean
 
     var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
@@ -90,14 +87,8 @@ class LunaHost(
 
         val configuredVecPath =
             env.string("SQLITE_VEC_EXTENSION_PATH") ?: DEFAULT_SQLITE_VEC_EXTENSION_PATH
-        sqliteRuntime =
-            when {
-                customSqliteRuntime != null -> customSqliteRuntime
-                customDatabase != null -> SqliteRuntime.fromDatabase(customDatabase)
-                else -> initSqliteRuntime(vecExtensionPath = configuredVecPath)
-            }
-        ownsSqliteRuntime = customSqliteRuntime == null && customDatabase == null
-        database = sqliteRuntime.underlyingDatabase
+        sqliteRuntime = customSqliteRuntime ?: initSqliteRuntime(vecExtensionPath = configuredVecPath)
+        ownsSqliteRuntime = customSqliteRuntime == null
 
         // Temporarily attach appender during init audit so pre-ReadyEvent [CONFIG_DRIFT] alerts
         // are captured and buffered without leaving a dangling appender if start() is not called.
@@ -154,21 +145,20 @@ class LunaHost(
         ownerErrorNotifier.bindKord(kordClient)
         registerReadyListener(kordClient)
 
-        // 3. Build DefaultPluginContext providing kord, routing, database, interaction router, data dir, and EnvReader
+        // 3. Build DefaultPluginContext providing kord, routing, sqlite, interaction router, data dir, and EnvReader
         val interactionRouter = luna.plugin.InteractionRouter()
         interactionRouter.attachTo(kordClient)
         val context =
             DefaultPluginContext(
                 kord = kordClient,
                 routing = routing,
-                database = database,
+                sqlite = sqliteRuntime,
                 aiTraceRecorder = aiTraceRecorder,
                 env = env,
                 interactionRouter = interactionRouter,
                 dataDir =
                     java.nio.file.Path
                         .of(".data"),
-                sqlite = sqliteRuntime,
             )
         this.pluginContext = context
 
@@ -325,11 +315,6 @@ class LunaHost(
                     vecExtensionPath = vecExtensionPath,
                 ),
             )
-
-        fun initDatabase(
-            dbPath: String = ".data/luna.db",
-            vecExtensionPath: String? = DEFAULT_SQLITE_VEC_EXTENSION_PATH,
-        ): Database = initSqliteRuntime(dbPath = dbPath, vecExtensionPath = vecExtensionPath).underlyingDatabase
 
         fun loadConfig(): Map<String, Any?> = ConfigLoader.loadConfig()
     }

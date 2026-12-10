@@ -49,7 +49,6 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
                     sqlite = sqlite,
                 )
 
@@ -100,7 +99,7 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     interactionRouter = router,
                 )
 
@@ -144,7 +143,7 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     interactionRouter = router,
                 )
 
@@ -182,7 +181,7 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     env = EnvReader.of("MCP_PUBLIC_BASE_URL" to "  https://mcp.example.com  "),
                 ),
             )
@@ -199,7 +198,7 @@ class McpPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = db,
+                    sqlite = SqliteRuntime.fromDatabase(db),
                     env = EnvReader.of("MCP_PUBLIC_BASE_URL" to "   "),
                 ),
             )

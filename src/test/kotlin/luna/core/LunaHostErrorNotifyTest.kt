@@ -6,7 +6,7 @@ import dev.kord.core.Kord
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import luna.plugin.PluginLoader
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CopyOnWriteArrayList
@@ -27,7 +27,7 @@ class LunaHostErrorNotifyTest {
 
             val delivered = CopyOnWriteArrayList<Pair<Snowflake, String>>()
             val deliveredLatch = CountDownLatch(1)
-            val testDb = mockk<Database>(relaxed = true)
+            val testSqlite = mockk<SqliteRuntime>(relaxed = true)
             val mockKord = mockk<Kord>(relaxed = true)
 
             val host =
@@ -41,7 +41,7 @@ class LunaHostErrorNotifyTest {
                             "ERROR_NOTIFY_DISCORD_USER_IDS" to "999888777666555444",
                             "ERROR_NOTIFY_ENV" to "ci-test",
                         ),
-                    customDatabase = testDb,
+                    customSqliteRuntime = testSqlite,
                     pluginLoader = PluginLoader(plugins = emptyList()),
                     kordFactory = { mockKord },
                     ownerErrorDmSender = { userId, content ->
@@ -105,7 +105,7 @@ class LunaHostErrorNotifyTest {
     fun `LunaHost with disabled error notification still attaches and detaches cleanly without sending DMs`() =
         runTest {
             val delivered = CopyOnWriteArrayList<Pair<Snowflake, String>>()
-            val testDb = mockk<Database>(relaxed = true)
+            val testSqlite = mockk<SqliteRuntime>(relaxed = true)
             val mockKord = mockk<Kord>(relaxed = true)
 
             val host =
@@ -117,7 +117,7 @@ class LunaHostErrorNotifyTest {
                             "DISCORD_CLIENT_ID" to "dummy_client_id",
                             "DISCORD_CLIENT_SECRET" to "dummy_client_secret",
                         ),
-                    customDatabase = testDb,
+                    customSqliteRuntime = testSqlite,
                     pluginLoader = PluginLoader(plugins = emptyList()),
                     kordFactory = { mockKord },
                     ownerErrorDmSender = { userId, content -> delivered.add(userId to content) },

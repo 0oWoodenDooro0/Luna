@@ -12,7 +12,7 @@ import luna.core.ai.NoOpAiTraceRecorder
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
 import luna.plugin.PluginLoader
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -26,7 +26,7 @@ class LunaHostTest {
     @Test
     fun testLunaHostBootstrap() =
         runTest {
-            val testDb = mockk<Database>(relaxed = true)
+            val testSqlite = mockk<SqliteRuntime>(relaxed = true)
             val mockKord = mockk<Kord>(relaxed = true)
             val events = mutableListOf<String>()
 
@@ -38,7 +38,7 @@ class LunaHostTest {
                         events.add("init")
                         assertNotNull(context.kord)
                         assertNotNull(context.routing)
-                        assertNotNull(context.database)
+                        assertNotNull(context.sqlite)
                     }
 
                     override suspend fun start() {
@@ -61,7 +61,7 @@ class LunaHostTest {
                             "DISCORD_CLIENT_SECRET" to "dummy_client_secret",
                             "PLUGINS_TEST_PLUGIN_ENABLED" to "true",
                         ),
-                    customDatabase = testDb,
+                    customSqliteRuntime = testSqlite,
                     pluginLoader = loader,
                     kordFactory = { mockKord },
                 )
@@ -88,7 +88,7 @@ class LunaHostTest {
     fun `LunaHost wires JsonlAiTraceRecorder into PluginContext and drains on shutdown`(
         @TempDir tempDir: Path,
     ) = runTest {
-        val testDb = mockk<Database>(relaxed = true)
+        val testSqlite = mockk<SqliteRuntime>(relaxed = true)
         val mockKord = mockk<Kord>(relaxed = true)
         val traceDir = tempDir.resolve("ai-traces")
 
@@ -103,7 +103,7 @@ class LunaHostTest {
                         "AI_TRACE_ENABLED" to "true",
                         "AI_TRACE_DIR" to traceDir.toString(),
                     ),
-                customDatabase = testDb,
+                customSqliteRuntime = testSqlite,
                 pluginLoader = PluginLoader(plugins = emptyList()),
                 kordFactory = { mockKord },
             )
@@ -133,7 +133,7 @@ class LunaHostTest {
     @Test
     fun `LunaHost uses NoOpAiTraceRecorder when AI_TRACE_ENABLED is false`() =
         runTest {
-            val testDb = mockk<Database>(relaxed = true)
+            val testSqlite = mockk<SqliteRuntime>(relaxed = true)
             val mockKord = mockk<Kord>(relaxed = true)
 
             val host =
@@ -146,7 +146,7 @@ class LunaHostTest {
                             "DISCORD_CLIENT_SECRET" to "dummy_client_secret",
                             "AI_TRACE_ENABLED" to "false",
                         ),
-                    customDatabase = testDb,
+                    customSqliteRuntime = testSqlite,
                     pluginLoader = PluginLoader(plugins = emptyList()),
                     kordFactory = { mockKord },
                 )

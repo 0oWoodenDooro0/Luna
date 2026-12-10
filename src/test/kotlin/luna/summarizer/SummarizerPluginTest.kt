@@ -17,7 +17,7 @@ import kotlinx.coroutines.test.runTest
 import luna.config.ConfigValidationException
 import luna.config.EnvReader
 import luna.plugin.DefaultPluginContext
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 class SummarizerPluginTest {
-    private fun createTestDb(): Database = mockk(relaxed = true)
+    private fun createTestSqlite(): SqliteRuntime = mockk(relaxed = true)
 
     @Test
     fun `initializes with default configurations when optional configs are absent`() =
@@ -39,13 +39,13 @@ class SummarizerPluginTest {
             every { mockKord.coroutineContext } returns testScope.coroutineContext
 
             val mockRouting = mockk<Routing>(relaxed = true)
-            val testDb = createTestDb()
+            val testSqlite = createTestSqlite()
 
             val context =
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockRouting,
-                    database = testDb,
+                    sqlite = testSqlite,
                     env = EnvReader.of(),
                 )
 
@@ -74,7 +74,7 @@ class SummarizerPluginTest {
             every { mockKord.coroutineContext } returns testScope.coroutineContext
 
             val mockRouting = mockk<Routing>(relaxed = true)
-            val testDb = createTestDb()
+            val testSqlite = createTestSqlite()
 
             val env =
                 EnvReader.of(
@@ -93,7 +93,7 @@ class SummarizerPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockRouting,
-                    database = testDb,
+                    sqlite = testSqlite,
                     env = env,
                 )
 
@@ -121,7 +121,7 @@ class SummarizerPluginTest {
             every { mockKord.events } returns MutableSharedFlow()
             every { mockKord.coroutineContext } returns testScope.coroutineContext
             val mockRouting = mockk<Routing>(relaxed = true)
-            val testDb = createTestDb()
+            val testSqlite = createTestSqlite()
 
             val invalidCases =
                 listOf(
@@ -145,7 +145,7 @@ class SummarizerPluginTest {
                     DefaultPluginContext(
                         kord = mockKord,
                         routing = mockRouting,
-                        database = testDb,
+                        sqlite = testSqlite,
                         env = EnvReader.of(key to value),
                     )
                 val plugin = SummarizerPlugin()
@@ -169,7 +169,7 @@ class SummarizerPluginTest {
             every { mockKord.coroutineContext } returns kordScope.coroutineContext
 
             val mockRouting = mockk<Routing>(relaxed = true)
-            val testDb = createTestDb()
+            val testSqlite = createTestSqlite()
 
             val mockSummarizer = mockk<GeminiSummarizer>(relaxed = true)
             var capturedInput: SummaryInput? = null
@@ -196,7 +196,7 @@ class SummarizerPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockRouting,
-                    database = testDb,
+                    sqlite = testSqlite,
                     env = EnvReader.of("SUMMARY_EMOJI" to "📝"),
                     pluginScope = pluginScope,
                 )
@@ -240,7 +240,7 @@ class SummarizerPluginTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = createTestDb(),
+                    sqlite = createTestSqlite(),
                 )
 
             plugin.initialize(context)
@@ -265,7 +265,7 @@ class SummarizerPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = createTestDb(),
+                    sqlite = createTestSqlite(),
                     env = EnvReader.of("GEMINI_API_KEY" to "test-key"),
                     aiTraceRecorder = recorder,
                 )
@@ -290,7 +290,7 @@ class SummarizerPluginTest {
             every { mockKord.events } returns MutableSharedFlow()
             every { mockKord.coroutineContext } returns testScope.coroutineContext
             val mockRouting = mockk<Routing>(relaxed = true)
-            val testDb = createTestDb()
+            val testSqlite = createTestSqlite()
 
             suspend fun captureConfig(env: EnvReader): GeminiConfig {
                 var captured: GeminiConfig? = null
@@ -305,7 +305,7 @@ class SummarizerPluginTest {
                     DefaultPluginContext(
                         kord = mockKord,
                         routing = mockRouting,
-                        database = testDb,
+                        sqlite = testSqlite,
                         env = env,
                     )
                 plugin.initialize(context)
@@ -342,7 +342,7 @@ class SummarizerPluginTest {
             every { mockKord.events } returns MutableSharedFlow()
             every { mockKord.coroutineContext } returns testScope.coroutineContext
             val mockRouting = mockk<Routing>(relaxed = true)
-            val testDb = createTestDb()
+            val testSqlite = createTestSqlite()
 
             var captured: GeminiConfig? = null
             val plugin =
@@ -356,7 +356,7 @@ class SummarizerPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockRouting,
-                    database = testDb,
+                    sqlite = testSqlite,
                     env =
                         EnvReader.of(
                             "GEMINI_MODEL" to "  models/gemini-2.5-pro  ",

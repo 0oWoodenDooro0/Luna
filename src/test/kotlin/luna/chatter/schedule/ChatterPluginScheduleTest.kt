@@ -65,7 +65,6 @@ class ChatterPluginScheduleTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = sqlite.underlyingDatabase,
                     sqlite = sqlite,
                     env =
                         EnvReader.of(
@@ -97,12 +96,12 @@ class ChatterPluginScheduleTest {
 
             try {
                 val plugin = ChatterPlugin()
-                val failingDb = mockk<Database>(relaxed = true)
+                val failingSqlite = SqliteRuntime.fromDatabase(mockk(relaxed = true))
                 val context =
                     DefaultPluginContext(
                         kord = mockk(relaxed = true),
                         routing = mockk(relaxed = true),
-                        database = failingDb,
+                        sqlite = failingSqlite,
                         env =
                             EnvReader.of(
                                 mapOf(
@@ -140,7 +139,6 @@ class ChatterPluginScheduleTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = sqlite.underlyingDatabase,
                     sqlite = sqlite,
                     env =
                         EnvReader.of(
@@ -176,7 +174,6 @@ class ChatterPluginScheduleTest {
                 DefaultPluginContext(
                     kord = kord,
                     routing = mockk(relaxed = true),
-                    database = sqlite.underlyingDatabase,
                     sqlite = sqlite,
                     env =
                         EnvReader.of(
@@ -216,7 +213,6 @@ class ChatterPluginScheduleTest {
                 DefaultPluginContext(
                     kord = kord,
                     routing = mockk(relaxed = true),
-                    database = sqlite.underlyingDatabase,
                     sqlite = sqlite,
                     env =
                         EnvReader.of(

@@ -43,12 +43,6 @@ class SqliteRuntime private constructor(
         get() = closed.get()
 
     /**
-     * Transitional writer [Database] accessor used during expand-contract migration (#341).
-     */
-    val underlyingDatabase: Database
-        get() = writerDatabase
-
-    /**
      * Executes a read-only transaction off the caller dispatcher on [ioDispatcher].
      * Uses the bounded WAL reader pool when backed by a file-based SQLite database.
      */

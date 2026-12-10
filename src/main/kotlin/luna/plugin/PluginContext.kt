@@ -9,7 +9,6 @@ import luna.config.EnvReader
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.NoOpAiTraceRecorder
 import luna.sqlite.SqliteRuntime
-import org.jetbrains.exposed.v1.jdbc.Database
 import java.nio.file.Path
 
 /**
@@ -20,9 +19,7 @@ import java.nio.file.Path
 interface PluginContext {
     val kord: Kord
     val routing: Routing
-    val database: Database
     val sqlite: SqliteRuntime
-        get() = SqliteRuntime.fromDatabase(database)
     val aiTraceRecorder: AiTraceRecorder
         get() = NoOpAiTraceRecorder
     val env: EnvReader
@@ -41,24 +38,22 @@ interface PluginContext {
 class DefaultPluginContext(
     override val kord: Kord,
     override val routing: Routing,
-    override val database: Database,
+    override val sqlite: SqliteRuntime,
     override val aiTraceRecorder: AiTraceRecorder = NoOpAiTraceRecorder,
     override val env: EnvReader = EnvReader.of(),
     override val interactionRouter: InteractionRouter = InteractionRouter(),
     override val pluginScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     override val dataDir: Path = Path.of(".data"),
-    override val sqlite: SqliteRuntime = SqliteRuntime.fromDatabase(database),
 ) : PluginContext {
     internal fun withPluginScope(scope: CoroutineScope): DefaultPluginContext =
         DefaultPluginContext(
             kord = kord,
             routing = routing,
-            database = database,
+            sqlite = sqlite,
             aiTraceRecorder = aiTraceRecorder,
             env = env,
             interactionRouter = interactionRouter,
             pluginScope = scope,
             dataDir = dataDir,
-            sqlite = sqlite,
         )
 }

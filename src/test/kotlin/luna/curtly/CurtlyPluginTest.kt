@@ -52,7 +52,6 @@ class CurtlyPluginTest {
                         DefaultPluginContext(
                             kord = mockKord,
                             routing = this,
-                            database = testDb,
                             sqlite = testSqlite,
                             env = EnvReader.of("BASE_URL" to "https://short.test/s/"),
                         )
@@ -101,7 +100,7 @@ class CurtlyPluginTest {
     fun `curtly plugin configures oauth client and redirectUri from PluginContext`() =
         testApplication {
             val mockKord = mockk<Kord>(relaxed = true)
-            val testDb = createTestDb()
+            val testSqlite = SqliteRuntime.fromDatabase(createTestDb())
             val plugin = CurtlyPlugin()
 
             application {
@@ -110,7 +109,7 @@ class CurtlyPluginTest {
                         DefaultPluginContext(
                             kord = mockKord,
                             routing = this,
-                            database = testDb,
+                            sqlite = testSqlite,
                             env =
                                 EnvReader.of(
                                     "BASE_URL" to "https://short.test/s/",
@@ -141,7 +140,7 @@ class CurtlyPluginTest {
     fun `curtly plugin ignores legacy alias keys`() =
         testApplication {
             val mockKord = mockk<Kord>(relaxed = true)
-            val testDb = createTestDb()
+            val testSqlite = SqliteRuntime.fromDatabase(createTestDb())
             val plugin = CurtlyPlugin()
 
             application {
@@ -150,7 +149,7 @@ class CurtlyPluginTest {
                         DefaultPluginContext(
                             kord = mockKord,
                             routing = this,
-                            database = testDb,
+                            sqlite = testSqlite,
                             env =
                                 EnvReader.of(
                                     "curtly.baseUrl" to "https://legacy.test/s/",
@@ -194,7 +193,7 @@ class CurtlyPluginTest {
                     every { events } returns eventsFlow
                 }
             val router = InteractionRouter()
-            val testDb = createTestDb()
+            val testSqlite = SqliteRuntime.fromDatabase(createTestDb())
             val plugin = CurtlyPlugin()
 
             application {
@@ -203,7 +202,7 @@ class CurtlyPluginTest {
                         DefaultPluginContext(
                             kord = mockKord,
                             routing = this,
-                            database = testDb,
+                            sqlite = testSqlite,
                             env = EnvReader.of("BASE_URL" to "https://short.test/s/"),
                             interactionRouter = router,
                         )
@@ -248,10 +247,9 @@ class CurtlyPluginTest {
         }
 
     @Test
-    fun `curtly plugin uses context sqlite runtime rather than legacy database field`() =
+    fun `curtly plugin persists shortened urls via context sqlite runtime`() =
         testApplication {
             val mockKord = mockk<Kord>(relaxed = true)
-            val legacyDb = createTestDb()
             val runtimeDb = createTestDb()
             val runtimeSqlite = SqliteRuntime.fromDatabase(runtimeDb)
             val plugin = CurtlyPlugin()
@@ -262,7 +260,6 @@ class CurtlyPluginTest {
                         DefaultPluginContext(
                             kord = mockKord,
                             routing = this,
-                            database = legacyDb,
                             sqlite = runtimeSqlite,
                             env = EnvReader.of("BASE_URL" to "https://short.test/s/"),
                         )

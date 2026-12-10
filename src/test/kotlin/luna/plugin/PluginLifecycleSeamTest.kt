@@ -44,7 +44,7 @@ class PluginLifecycleSeamTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    database = mockk(relaxed = true),
+                    sqlite = mockk(relaxed = true),
                     env =
                         EnvReader.of(
                             mapOf(

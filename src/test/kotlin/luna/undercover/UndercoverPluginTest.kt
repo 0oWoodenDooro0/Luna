@@ -23,7 +23,7 @@ import kotlinx.coroutines.test.runTest
 import luna.core.Command
 import luna.plugin.DefaultPluginContext
 import luna.plugin.InteractionRouter
-import org.jetbrains.exposed.v1.jdbc.Database
+import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -40,7 +40,7 @@ class UndercoverPluginTest {
 
     private var testJob = Job()
 
-    private fun createTestDb(): Database = mockk(relaxed = true)
+    private fun createTestSqlite(): SqliteRuntime = mockk(relaxed = true)
 
     @BeforeEach
     fun setUp() {
@@ -86,7 +86,7 @@ class UndercoverPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = createTestDb(),
+                    sqlite = createTestSqlite(),
                     interactionRouter = router,
                 )
 
@@ -129,7 +129,7 @@ class UndercoverPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = createTestDb(),
+                    sqlite = createTestSqlite(),
                     interactionRouter = router,
                 )
             plugin.initialize(context)
@@ -194,7 +194,7 @@ class UndercoverPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = createTestDb(),
+                    sqlite = createTestSqlite(),
                     interactionRouter = router,
                 )
             plugin.initialize(context)
@@ -248,7 +248,7 @@ class UndercoverPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = createTestDb(),
+                    sqlite = createTestSqlite(),
                     interactionRouter = router,
                 )
             plugin.initialize(context)
@@ -290,7 +290,7 @@ class UndercoverPluginTest {
                 DefaultPluginContext(
                     kord = mockKord,
                     routing = mockk(relaxed = true),
-                    database = createTestDb(),
+                    sqlite = createTestSqlite(),
                     interactionRouter = router,
                 )
             plugin.initialize(context)
