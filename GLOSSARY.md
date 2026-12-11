@@ -116,6 +116,18 @@ _Avoid_: Transaction, accounting line, journal entry, expense row
 The isolated SQLite database dedicated to persisting `Ledger Entry` records independently of `Shared MCP Data Store`, keyed by durable user identity rather than ephemeral MCP client credentials.
 _Avoid_: Ledger table in luna.db, finance cache, bookkeeping DB
 
+**Stock Trade**:
+A user-owned equity buy or sell event in a supported market (`US` or `TW`), carrying a normalized ticker symbol, exact share quantity (supporting US fractional shares and TW odd lots), unit execution price, ISO-4217 currency code, optional commission fee, transaction tax, display name, and note, trade timestamp, and a soft-delete lifecycle.
+_Avoid_: Stock order, brokerage fill, ledger entry, portfolio row
+
+**Stock Position**:
+A derived long-only equity holding for a user, market, and ticker symbol calculated by chronologically replaying active `Stock Trade` records under the moving weighted average cost method, exposing current share quantity, average unit cost, remaining cost basis, cumulative realized profit or loss, and lifetime buy/sell totals.
+_Avoid_: Cached balance, snapshot row, portfolio entry
+
+**Portfolio Store**:
+The isolated SQLite database dedicated to persisting `Stock Trade` records independently of `Shared MCP Data Store` and `Ledger Store`, keyed by durable user identity rather than ephemeral MCP client credentials.
+_Avoid_: Stock table in ledger.db, equity cache, trading DB
+
 **Bidirectional Dialogue Slicing**:
 The conversation history traversal strategy that walks both backward and forward from the target message, prioritizing backward context to establish discussion origin and extending forward until an inactivity gap, a bot summary, or the message capacity budget is encountered.
 _Avoid_: Forward-backward scraper, chat window expansion

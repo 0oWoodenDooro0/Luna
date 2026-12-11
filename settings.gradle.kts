@@ -13,6 +13,8 @@ include(":libs:mcp-data")
 project(":libs:mcp-data").projectDir = file("libs/mcp-data")
 include(":libs:ledger")
 project(":libs:ledger").projectDir = file("libs/ledger")
+include(":libs:portfolio")
+project(":libs:portfolio").projectDir = file("libs/portfolio")
 include("mcp-server")
 
 dependencyResolutionManagement {

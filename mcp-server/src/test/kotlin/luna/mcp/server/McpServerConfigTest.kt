@@ -372,4 +372,48 @@ class McpServerConfigTest {
             McpServerConfig.from(EnvReader.of("MCP_LEDGER_TIMEZONE" to "Invalid/Timezone"))
         }
     }
+
+    @Test
+    fun `portfolio settings default and parse from EnvReader with fail-fast validation`() {
+        val defaults = McpServerConfig.from(EnvReader.of())
+        assertFalse(defaults.portfolioEnabled, "MCP_PORTFOLIO_ENABLED must default to false")
+        assertEquals("./.data/portfolio.db", defaults.portfolioDbPath)
+        assertEquals("Asia/Taipei", defaults.portfolioTimezone)
+        assertTrue(defaults.portfolioAllowedUserIds.isEmpty(), "MCP_PORTFOLIO_ALLOWED_USER_IDS must default to empty")
+
+        val custom =
+            McpServerConfig.from(
+                EnvReader.of(
+                    "MCP_PORTFOLIO_ENABLED" to "true",
+                    "MCP_PORTFOLIO_DB_PATH" to "/tmp/custom-portfolio.db",
+                    "MCP_PORTFOLIO_TIMEZONE" to "America/New_York",
+                    "MCP_PORTFOLIO_ALLOWED_USER_IDS" to "user-a, user-b , ,user-c",
+                ),
+            )
+        assertTrue(custom.portfolioEnabled, "MCP_PORTFOLIO_ENABLED should parse true")
+        assertEquals("/tmp/custom-portfolio.db", custom.portfolioDbPath)
+        assertEquals("America/New_York", custom.portfolioTimezone)
+        assertEquals(setOf("user-a", "user-b", "user-c"), custom.portfolioAllowedUserIds)
+
+        val drift =
+            McpServerConfig.auditDrift(
+                mapOf(
+                    "MCP_PORTFOLIO_ENABLED" to "true",
+                    "MCP_PORTFOLIO_DB_PATH" to "./.data/portfolio.db",
+                    "MCP_PORTFOLIO_TIMEZONE" to "Asia/Taipei",
+                    "MCP_PORTFOLIO_ALLOWED_USER_IDS" to "user-a",
+                ),
+            )
+        assertTrue(
+            drift.unknownKeys.isEmpty(),
+            "Portfolio keys must be recognized in .env.example schema, got: ${drift.unknownKeys}",
+        )
+
+        assertThrows<ConfigValidationException> {
+            McpServerConfig.from(EnvReader.of("MCP_PORTFOLIO_ENABLED" to "yes"))
+        }
+        assertThrows<ConfigValidationException> {
+            McpServerConfig.from(EnvReader.of("MCP_PORTFOLIO_TIMEZONE" to "Invalid/Timezone"))
+        }
+    }
 }

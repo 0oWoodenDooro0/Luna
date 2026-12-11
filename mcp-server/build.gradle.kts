@@ -38,6 +38,7 @@ dependencies {
     implementation(project(":libs:sqlite"))
     implementation(project(":libs:mcp-data"))
     implementation(project(":libs:ledger"))
+    implementation(project(":libs:portfolio"))
 
     // Logging
     implementation(libs.logback.classic)
