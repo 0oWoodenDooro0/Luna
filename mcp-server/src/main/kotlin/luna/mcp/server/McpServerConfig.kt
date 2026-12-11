@@ -34,6 +34,10 @@ data class McpServerConfig(
     val ledgerDefaultCurrency: String = DEFAULT_LEDGER_DEFAULT_CURRENCY,
     val ledgerTimezone: String = DEFAULT_LEDGER_TIMEZONE,
     val ledgerAllowedUserIds: Set<String> = emptySet(),
+    val portfolioEnabled: Boolean = DEFAULT_PORTFOLIO_ENABLED,
+    val portfolioDbPath: String = DEFAULT_PORTFOLIO_DB_PATH,
+    val portfolioTimezone: String = DEFAULT_PORTFOLIO_TIMEZONE,
+    val portfolioAllowedUserIds: Set<String> = emptySet(),
 ) {
     val normalizedBaseUrl: String = publicBaseUrl.trimEnd('/')
 
@@ -51,6 +55,13 @@ data class McpServerConfig(
         } catch (e: DateTimeException) {
             throw ConfigValidationException(
                 "Invalid configuration for MCP_LEDGER_TIMEZONE: '$ledgerTimezone' is not a valid IANA time zone",
+            )
+        }
+        try {
+            ZoneId.of(portfolioTimezone)
+        } catch (e: DateTimeException) {
+            throw ConfigValidationException(
+                "Invalid configuration for MCP_PORTFOLIO_TIMEZONE: '$portfolioTimezone' is not a valid IANA time zone",
             )
         }
     }
@@ -76,6 +87,10 @@ data class McpServerConfig(
             "MCP_LEDGER_DEFAULT_CURRENCY" to ledgerDefaultCurrency,
             "MCP_LEDGER_TIMEZONE" to ledgerTimezone,
             "MCP_LEDGER_ALLOWED_USER_IDS" to ledgerAllowedUserIds.joinToString(","),
+            "MCP_PORTFOLIO_ENABLED" to portfolioEnabled,
+            "MCP_PORTFOLIO_DB_PATH" to portfolioDbPath,
+            "MCP_PORTFOLIO_TIMEZONE" to portfolioTimezone,
+            "MCP_PORTFOLIO_ALLOWED_USER_IDS" to portfolioAllowedUserIds.joinToString(","),
         )
 
     /**
@@ -95,6 +110,9 @@ data class McpServerConfig(
         const val DEFAULT_LEDGER_DB_PATH = "./.data/ledger.db"
         const val DEFAULT_LEDGER_DEFAULT_CURRENCY = "TWD"
         const val DEFAULT_LEDGER_TIMEZONE = "Asia/Taipei"
+        const val DEFAULT_PORTFOLIO_ENABLED = false
+        const val DEFAULT_PORTFOLIO_DB_PATH = "./.data/portfolio.db"
+        const val DEFAULT_PORTFOLIO_TIMEZONE = "Asia/Taipei"
 
         val SENSITIVE_EXPLICIT_KEYS: Set<String> get() = SecretMasker.SENSITIVE_EXPLICIT_KEYS
 
@@ -169,6 +187,10 @@ data class McpServerConfig(
                 ledgerDefaultCurrency = normalizedCurrency,
                 ledgerTimezone = env.string("MCP_LEDGER_TIMEZONE", DEFAULT_LEDGER_TIMEZONE),
                 ledgerAllowedUserIds = env.csv("MCP_LEDGER_ALLOWED_USER_IDS").toSet(),
+                portfolioEnabled = env.boolean("MCP_PORTFOLIO_ENABLED", DEFAULT_PORTFOLIO_ENABLED),
+                portfolioDbPath = env.string("MCP_PORTFOLIO_DB_PATH", DEFAULT_PORTFOLIO_DB_PATH),
+                portfolioTimezone = env.string("MCP_PORTFOLIO_TIMEZONE", DEFAULT_PORTFOLIO_TIMEZONE),
+                portfolioAllowedUserIds = env.csv("MCP_PORTFOLIO_ALLOWED_USER_IDS").toSet(),
             )
         }
 
@@ -288,6 +310,10 @@ data class McpServerConfig(
                     "MCP_LEDGER_DEFAULT_CURRENCY" to DEFAULT_LEDGER_DEFAULT_CURRENCY,
                     "MCP_LEDGER_TIMEZONE" to DEFAULT_LEDGER_TIMEZONE,
                     "MCP_LEDGER_ALLOWED_USER_IDS" to "",
+                    "MCP_PORTFOLIO_ENABLED" to DEFAULT_PORTFOLIO_ENABLED,
+                    "MCP_PORTFOLIO_DB_PATH" to DEFAULT_PORTFOLIO_DB_PATH,
+                    "MCP_PORTFOLIO_TIMEZONE" to DEFAULT_PORTFOLIO_TIMEZONE,
+                    "MCP_PORTFOLIO_ALLOWED_USER_IDS" to "",
                 )
 
             val auditResult =

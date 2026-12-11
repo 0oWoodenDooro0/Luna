@@ -8,6 +8,9 @@ import luna.ledger.LedgerService
 import luna.mcp.data.McpClientRepository
 import luna.mcp.data.McpDatabase
 import luna.mcp.data.McpWebhookRepository
+import luna.portfolio.PortfolioDatabase
+import luna.portfolio.PortfolioRepository
+import luna.portfolio.PortfolioService
 import luna.sqlite.SqliteRuntime
 import org.slf4j.LoggerFactory
 import java.io.Closeable
@@ -19,9 +22,11 @@ object McpServerMain {
     internal data class ServerPluginsHandle(
         val plugins: List<McpServerPlugin>,
         val ledgerSqlite: SqliteRuntime? = null,
+        val portfolioSqlite: SqliteRuntime? = null,
     ) : Closeable {
         override fun close() {
-            ledgerSqlite?.shutdown()
+            runCatching { portfolioSqlite?.shutdown() }
+            runCatching { ledgerSqlite?.shutdown() }
         }
     }
 
@@ -75,6 +80,7 @@ object McpServerMain {
                     stopServer = { server.stop(1000, 2000) },
                     mcpSqlite = mcpSqlite,
                     ledgerSqlite = pluginsHandle.ledgerSqlite,
+                    portfolioSqlite = pluginsHandle.portfolioSqlite,
                 )
             },
         )
@@ -86,10 +92,13 @@ object McpServerMain {
         stopServer: () -> Unit,
         mcpSqlite: SqliteRuntime,
         ledgerSqlite: SqliteRuntime?,
+        portfolioSqlite: SqliteRuntime? = null,
     ) {
         try {
             stopServer()
         } finally {
+            runCatching { portfolioSqlite?.shutdown() }
+                .onFailure { logger.warn("Failed to shut down portfolio SqliteRuntime cleanly", it) }
             runCatching { ledgerSqlite?.shutdown() }
                 .onFailure { logger.warn("Failed to shut down ledger SqliteRuntime cleanly", it) }
             runCatching { mcpSqlite.shutdown() }
@@ -103,6 +112,7 @@ object McpServerMain {
         repository: McpWebhookRepository,
     ): ServerPluginsHandle {
         var ledgerSqlite: SqliteRuntime? = null
+        var portfolioSqlite: SqliteRuntime? = null
         val plugins =
             try {
                 buildList<McpServerPlugin> {
@@ -126,12 +136,34 @@ object McpServerMain {
                             ),
                         )
                     }
+                    if (config.portfolioEnabled) {
+                        logger.info(
+                            "Enabling PortfolioPlugin with dbPath={} timezone={}",
+                            config.portfolioDbPath,
+                            config.portfolioTimezone,
+                        )
+                        val openedPortfolio = PortfolioDatabase.connect(config.portfolioDbPath)
+                        portfolioSqlite = openedPortfolio
+                        val portfolioService = PortfolioService(PortfolioRepository(openedPortfolio))
+                        add(
+                            PortfolioPlugin(
+                                portfolioService = portfolioService,
+                                timezone = ZoneId.of(config.portfolioTimezone),
+                                allowedUserIds = config.portfolioAllowedUserIds,
+                            ),
+                        )
+                    }
                 }
             } catch (t: Throwable) {
+                runCatching { portfolioSqlite?.shutdown() }
                 runCatching { ledgerSqlite?.shutdown() }
                 throw t
             }
-        return ServerPluginsHandle(plugins = plugins, ledgerSqlite = ledgerSqlite)
+        return ServerPluginsHandle(
+            plugins = plugins,
+            ledgerSqlite = ledgerSqlite,
+            portfolioSqlite = portfolioSqlite,
+        )
     }
 }
 
