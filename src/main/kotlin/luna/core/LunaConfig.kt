@@ -27,7 +27,7 @@ typealias DriftAuditResult = luna.config.DriftAuditResult
  * LunaCoreConfig defines typed configuration for the Luna bot host.
  * Underlying parsing, secret masking, and drift audit rules are delegated to the
  * shared [luna.config] deep module (:libs:config).
- * See also: [configuration.md](file:///home/user/IdeaProjects/Luna/docs/architecture/configuration.md).
+ * Uses [EnvReader] for strict fail-fast environment configuration.
  */
 data class LunaCoreConfig(
     val botToken: String,

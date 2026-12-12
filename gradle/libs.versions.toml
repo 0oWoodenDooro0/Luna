@@ -10,6 +10,7 @@ logstash-logback = "9.0"
 jackson-core = "3.1.0"
 exposed = "1.1.1"
 sqlite = "3.51.1.0"
+# Retain 0.19.0-SNAPSHOT until 0.19.0 stable ships: 0.18.1 crashes on nullable Discord channel.application_id (Kord PR #1072).
 kord = "0.19.0-SNAPSHOT"
 h2 = "2.3.232"
 mockk = "1.14.9"

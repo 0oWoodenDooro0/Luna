@@ -23,7 +23,7 @@ typealias DriftAuditResult = luna.config.DriftAuditResult
  * McpServerConfig defines typed configuration for the standalone MCP microservice.
  * Underlying parsing, secret masking, and drift audit rules are delegated to the
  * shared [luna.config] deep module (:libs:config).
- * See also: [configuration.md](file:///home/user/IdeaProjects/Luna/docs/architecture/configuration.md).
+ * Uses [EnvReader] for strict fail-fast environment configuration.
  */
 data class McpServerConfig(
     val port: Int = DEFAULT_PORT,

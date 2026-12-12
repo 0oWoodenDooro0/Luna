@@ -33,7 +33,8 @@ import kotlinx.coroutines.flow.firstOrNull
 import luna.core.JsonLogger
 import luna.core.LunaWebhookRegistry
 import org.slf4j.LoggerFactory
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
+import java.util.LinkedHashMap
 
 object SocialPreviewService {
     private val logger = LoggerFactory.getLogger("SocialPreviewService")
@@ -48,8 +49,15 @@ object SocialPreviewService {
     private const val MAX_LINES = 5
     private const val MAX_CHARS = 250
 
-    // Webhook cache: channelId -> (webhookId, token)
-    private val webhookCache = ConcurrentHashMap<Snowflake, Pair<Snowflake, String>>()
+    internal const val MAX_WEBHOOK_CACHE_ENTRIES = 500
+
+    // Bounded LRU webhook cache: channelId -> (webhookId, token)
+    private val webhookCache: MutableMap<Snowflake, Pair<Snowflake, String>> =
+        Collections.synchronizedMap(
+            object : LinkedHashMap<Snowflake, Pair<Snowflake, String>>(MAX_WEBHOOK_CACHE_ENTRIES, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Snowflake, Pair<Snowflake, String>>?): Boolean = size > MAX_WEBHOOK_CACHE_ENTRIES
+            },
+        )
 
     fun register(
         kord: Kord,
@@ -185,6 +193,7 @@ object SocialPreviewService {
                     if (hasCleanUrlNotice) {
                         content = "🧹 **乾淨連結**：<${post.cleanUrl}>"
                     }
+                    allowedMentions {}
                     populatePreviewEmbeds(post, targetUrl, mediaImageUrls)
                 }
             }
@@ -333,6 +342,8 @@ object SocialPreviewService {
     internal fun clearWebhookCache() {
         webhookCache.clear()
     }
+
+    internal fun webhookCacheSize(): Int = webhookCache.size
 
     internal suspend fun getOrCreateWebhook(
         channel: CategorizableChannelBehavior,

@@ -156,4 +156,38 @@ class SocialPreviewServiceTest {
             kotlin.test.assertEquals(webhookMock, pair2.first)
             kotlin.test.assertTrue(luna.core.LunaWebhookRegistry.contains(webhookId))
         }
+
+    @Test
+    fun `webhookCache enforces LRU capacity bound across distinct channels`() =
+        kotlinx.coroutines.runBlocking {
+            val kordMock = io.mockk.mockk<dev.kord.core.Kord>()
+            val selfId =
+                dev.kord.common.entity
+                    .Snowflake(42L)
+            io.mockk.every { kordMock.selfId } returns selfId
+
+            val totalChannels = SocialPreviewService.MAX_WEBHOOK_CACHE_ENTRIES + 25
+            for (i in 1..totalChannels) {
+                val channelMock = io.mockk.mockk<dev.kord.core.behavior.channel.CategorizableChannelBehavior>()
+                io.mockk.every { channelMock.id } returns
+                    dev.kord.common.entity
+                        .Snowflake(10_000L + i)
+
+                val webhook = io.mockk.mockk<dev.kord.core.entity.Webhook>()
+                io.mockk.every { webhook.id } returns
+                    dev.kord.common.entity
+                        .Snowflake(20_000L + i)
+                io.mockk.every { webhook.creatorId } returns selfId
+                io.mockk.every { webhook.name } returns "Luna Preview"
+                io.mockk.every { webhook.token } returns "tok-$i"
+                io.mockk.every { channelMock.webhooks } returns kotlinx.coroutines.flow.flowOf(webhook)
+
+                SocialPreviewService.getOrCreateWebhook(channelMock, kordMock)
+            }
+
+            assertTrue(
+                SocialPreviewService.webhookCacheSize() <= SocialPreviewService.MAX_WEBHOOK_CACHE_ENTRIES,
+                "webhookCache must stay bounded at <= ${SocialPreviewService.MAX_WEBHOOK_CACHE_ENTRIES} entries",
+            )
+        }
 }
