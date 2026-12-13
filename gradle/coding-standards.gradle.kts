@@ -495,6 +495,42 @@ fun checkEnvExampleParity(projectRoot: File): List<String> {
             },
         )
     }
+
+    val envSchemaFile = File(projectRoot, "libs/config/src/main/kotlin/luna/config/EnvSchema.kt")
+    if (envSchemaFile.isFile) {
+        val schemaText = envSchemaFile.readText()
+        val fallbackBlock =
+            Regex("""fun\s+defaultFallbackSchema\s*\([^)]*\).*?listOf\s*\((.*?)\n\s*\)""", RegexOption.DOT_MATCHES_ALL)
+                .find(schemaText)
+                ?.groupValues
+                ?.get(1)
+        if (fallbackBlock != null) {
+            val fallbackKeys =
+                Regex("""EnvVarSchema\(\s*["']([A-Z][A-Z0-9_]+)["']""")
+                    .findAll(fallbackBlock)
+                    .map { it.groupValues[1] }
+                    .toSet()
+            val missingInFallback = declaredEnvKeys - fallbackKeys
+            val extraInFallback = fallbackKeys - declaredEnvKeys
+            if (missingInFallback.isNotEmpty() || extraInFallback.isNotEmpty()) {
+                violations.add(
+                    buildString {
+                        appendLine(
+                            "[Rule 5: env-example-parity] Bidirectional parity violation between .env.example and EnvSchemaAuditor.defaultFallbackSchema() (libs/config/src/main/kotlin/luna/config/EnvSchema.kt):",
+                        )
+                        if (missingInFallback.isNotEmpty()) {
+                            appendLine("  [Missing in EnvSchema.kt defaultFallbackSchema()]:")
+                            missingInFallback.sorted().forEach { appendLine("    - $it") }
+                        }
+                        if (extraInFallback.isNotEmpty()) {
+                            append("  [Extra in EnvSchema.kt defaultFallbackSchema() not in .env.example]:")
+                            extraInFallback.sorted().forEach { append("\n    - $it") }
+                        }
+                    },
+                )
+            }
+        }
+    }
     return violations
 }
 

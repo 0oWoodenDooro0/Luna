@@ -205,4 +205,15 @@ class ConfigTest {
             result.unknownKeys,
         )
     }
+
+    @Test
+    fun `EnvSchemaAuditor defaultFallbackSchema stays in bidirectional parity with bundled env example`() {
+        val loadedKeys = EnvSchemaAuditor.loadDefaultSchema().map { it.name }.toSet()
+        val fallbackKeys = EnvSchemaAuditor.defaultFallbackSchema().map { it.name }.toSet()
+        assertEquals(
+            loadedKeys,
+            fallbackKeys,
+            "EnvSchemaAuditor.defaultFallbackSchema() must declare the exact same keys as .env.example",
+        )
+    }
 }

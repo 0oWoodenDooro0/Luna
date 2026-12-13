@@ -339,4 +339,17 @@ class ChatterServiceConcurrencyAndCooldownTest {
             assertTrue(fixture.service.processMessage(allowedAmbient))
             coVerify(exactly = 2) { fixture.decisionClient.decide(any(), any(), any()) }
         }
+
+    @Test
+    fun `BoundedChannelCooldownCache does not trap channels when wall clock steps backwards`() {
+        var now = 100_000L
+        val cache = BoundedChannelCooldownCache(defaultCooldownDurationMs = 30_000L, timeSource = { now })
+        cache.record(channelId = 808L)
+        assertTrue(cache.isOnCooldown(808L), "Channel should be on cooldown immediately after recording")
+
+        // Simulate NTP clock step backwards
+        now = 90_000L
+        assertFalse(cache.isOnCooldown(808L), "Backwards clock skew must not trap channel on cooldown")
+        assertEquals(0L, cache.remainingCooldownMs(808L))
+    }
 }
