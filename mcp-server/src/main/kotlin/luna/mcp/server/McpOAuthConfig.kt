@@ -1,7 +1,7 @@
 package luna.mcp.server
 
 data class McpOAuthConfig(
-    val publicBaseUrl: String = (System.getenv("MCP_PUBLIC_BASE_URL") ?: "https://woodendoor.website").trimEnd('/'),
+    val publicBaseUrl: String = McpServerConfig.DEFAULT_PUBLIC_BASE_URL,
     val allowedRedirectUris: Set<String> = emptySet(),
     val tokenExpirationSeconds: Long = 3600,
 ) {

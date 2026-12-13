@@ -249,18 +249,29 @@ fun checkBoundedSingletonCollections(projectRoot: File): List<String> {
 
     val violations = mutableListOf<String>()
     val objectRegex = Regex("""(?m)^(?:\s*internal|\s*public)?\s*object\s+(\w+)""")
+    val daemonClassRegex =
+        Regex(
+            """(?m)^(?:(?:public|internal|private|open|abstract|sealed|final)\s+)*class\s+(\w+(?:Service|Store|Cache|Registry|Manager|Coordinator|Tracker|Limiter|Resolver|Provider|Handler|Plugin))\b""",
+        )
     val unboundedPatterns =
         listOf(
-            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+\w+\s*=\s*ConcurrentHashMap\.newKeySet"""),
-            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+\w+\s*=\s*ConcurrentHashMap<"""),
-            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+\w+\s*=\s*mutableSetOf<"""),
-            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+\w+\s*=\s*mutableMapOf<"""),
-            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+\w+\s*=\s*HashSet<"""),
+            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+(\w+)(?:\s*:\s*[^=]+)?\s*=\s*ConcurrentHashMap\.newKeySet"""),
+            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+(\w+)(?:\s*:\s*[^=]+)?\s*=\s*ConcurrentHashMap<"""),
+            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+(\w+)(?:\s*:\s*[^=]+)?\s*=\s*mutableSetOf<"""),
+            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+(\w+)(?:\s*:\s*[^=]+)?\s*=\s*mutableMapOf<"""),
+            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+(\w+)(?:\s*:\s*[^=]+)?\s*=\s*HashSet<"""),
+            Regex("""(?m)^[ \t]{2,4}(?:private\s+|internal\s+|public\s+)?val\s+(\w+)(?:\s*:\s*[^=]+)?\s*=\s*HashMap<"""),
+        )
+    val allowedDaemonFields =
+        setOf(
+            "src/main/kotlin/luna/chatter/emoji/ChatterEmojiVisionResolver.kt#inFlight",
+            "src/main/kotlin/luna/chatter/ChannelBurstRoundStore.kt#waiters",
         )
 
     mainRoots.forEach { root ->
         root.walkTopDown().filter { it.extension == "kt" }.forEach { file ->
             val text = file.readText()
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
             for (match in objectRegex.findAll(text)) {
                 val objectName = match.groupValues[1]
                 val remaining = text.substring(match.range.first)
@@ -269,19 +280,41 @@ fun checkBoundedSingletonCollections(projectRoot: File): List<String> {
 
                 val isBounded =
                     objectBody.contains("removeEldestEntry") ||
-                        objectBody.contains("MAX_") ||
-                        objectBody.contains("BoundedStatusCache") ||
-                        objectBody.contains("capacity")
+                        objectBody.contains("BoundedStatusCache")
 
                 if (!isBounded) {
                     for (pattern in unboundedPatterns) {
                         for (f in pattern.findAll(objectBody)) {
-                            val lineIndex = objectBody.substring(0, f.range.first).lines().size
-                            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+                            val lineIndex = text.substring(0, match.range.first + f.range.first).count { it == '\n' } + 1
                             violations.add(
-                                "[Rule 1: bounded-singleton-collections] $relPath:$lineIndex in object $objectName: " +
-                                    "Unbounded collection '${f.value}' found. " +
-                                    "Enforce capacity bounds or LRU eviction per CODING_STANDARDS.md §1.",
+                                "[Rule 1: bounded-daemon-collections] $relPath:$lineIndex in object $objectName: " +
+                                    "Unbounded collection '${f.value.trim()}' found. " +
+                                    "Use a bounded LRU LinkedHashMap (override removeEldestEntry) or BoundedStatusCache.",
+                            )
+                        }
+                    }
+                }
+            }
+            for (match in daemonClassRegex.findAll(text)) {
+                val className = match.groupValues[1]
+                val remaining = text.substring(match.range.first)
+                val blockEnd = findClosingBraceIndex(remaining)
+                val classBody = if (blockEnd > 0) remaining.substring(0, blockEnd) else remaining
+
+                val isBounded =
+                    classBody.contains("removeEldestEntry") ||
+                        classBody.contains("BoundedStatusCache")
+
+                if (!isBounded) {
+                    for (pattern in unboundedPatterns) {
+                        for (f in pattern.findAll(classBody)) {
+                            val fieldName = f.groupValues[1]
+                            if ("$relPath#$fieldName" in allowedDaemonFields) continue
+                            val lineIndex = text.substring(0, match.range.first + f.range.first).count { it == '\n' } + 1
+                            violations.add(
+                                "[Rule 1: bounded-daemon-collections] $relPath:$lineIndex in class $className: " +
+                                    "Unbounded daemon collection '${f.value.trim()}' found. " +
+                                    "Enforce LRU/TTL capacity bounds (override removeEldestEntry or BoundedStatusCache).",
                             )
                         }
                     }
@@ -312,7 +345,7 @@ fun checkBrittleServiceTestAssertions(projectRoot: File): List<String> {
                     violations.add(
                         "[Rule 2: brittle-service-test-assert] $relPath:${index + 1}: " +
                             "Brittle assertEquals on formatted transcript content found: '$line'. " +
-                            "Use substring containment (assertTrue(content.contains(...))) per CODING_STANDARDS.md §5.",
+                            "Use substring containment (assertTrue(content.contains(...), \"reason\")) instead.",
                     )
                 }
             }
@@ -342,7 +375,7 @@ fun checkJvmLegalTestNames(projectRoot: File): List<String> {
                             violations.add(
                                 "[Rule 3: jvm-legal-test-names] $relPath:${index + 1}: " +
                                     "Test name contains JVM-illegal characters $foundIllegal: '$testName'. " +
-                                    "Use natural phrasing per CODING_STANDARDS.md §5.",
+                                    "Use natural JVM-legal phrasing without punctuation.",
                             )
                         }
                     }
@@ -461,6 +494,42 @@ fun checkEnvExampleParity(projectRoot: File): List<String> {
                 }
             },
         )
+    }
+
+    val envSchemaFile = File(projectRoot, "libs/config/src/main/kotlin/luna/config/EnvSchema.kt")
+    if (envSchemaFile.isFile) {
+        val schemaText = envSchemaFile.readText()
+        val fallbackBlock =
+            Regex("""fun\s+defaultFallbackSchema\s*\([^)]*\).*?listOf\s*\((.*?)\n\s*\)""", RegexOption.DOT_MATCHES_ALL)
+                .find(schemaText)
+                ?.groupValues
+                ?.get(1)
+        if (fallbackBlock != null) {
+            val fallbackKeys =
+                Regex("""EnvVarSchema\(\s*["']([A-Z][A-Z0-9_]+)["']""")
+                    .findAll(fallbackBlock)
+                    .map { it.groupValues[1] }
+                    .toSet()
+            val missingInFallback = declaredEnvKeys - fallbackKeys
+            val extraInFallback = fallbackKeys - declaredEnvKeys
+            if (missingInFallback.isNotEmpty() || extraInFallback.isNotEmpty()) {
+                violations.add(
+                    buildString {
+                        appendLine(
+                            "[Rule 5: env-example-parity] Bidirectional parity violation between .env.example and EnvSchemaAuditor.defaultFallbackSchema() (libs/config/src/main/kotlin/luna/config/EnvSchema.kt):",
+                        )
+                        if (missingInFallback.isNotEmpty()) {
+                            appendLine("  [Missing in EnvSchema.kt defaultFallbackSchema()]:")
+                            missingInFallback.sorted().forEach { appendLine("    - $it") }
+                        }
+                        if (extraInFallback.isNotEmpty()) {
+                            append("  [Extra in EnvSchema.kt defaultFallbackSchema() not in .env.example]:")
+                            extraInFallback.sorted().forEach { append("\n    - $it") }
+                        }
+                    },
+                )
+            }
+        }
     }
     return violations
 }
@@ -588,7 +657,7 @@ fun checkTestSuiteLineLimit(projectRoot: File): List<String> {
                 if (lineCount > maxLines) {
                     violations.add(
                         "[Rule 8: test-suite-line-limit] $relPath: $lineCount lines exceeds limit $maxLines. " +
-                            "Split new concerns into a focused *Test.kt file per CODING_STANDARDS.md §5.",
+                            "Split new concerns into a focused *Test.kt file.",
                     )
                 }
             }
@@ -701,7 +770,7 @@ fun checkMainSourceLineLimit(projectRoot: File): List<String> {
                 if (lineCount > maxAllowed) {
                     violations.add(
                         "[Rule 10: main-source-line-limit] $relPath: $lineCount lines exceeds limit $maxAllowed. " +
-                            "Extract cohesive collaborators per CODING_STANDARDS.md §4.",
+                            "Extract cohesive collaborator components to keep files <= $defaultMaxLines lines.",
                     )
                 } else if (baselinedMax != null && lineCount <= defaultMaxLines) {
                     violations.add(
@@ -754,7 +823,7 @@ fun checkLoggerClassMatch(projectRoot: File): List<String> {
                         violations.add(
                             "[Rule 11: logger-class-match] $relPath:$lineNumber: " +
                                 "LoggerFactory.getLogger($targetExpr::class.java) does not match any type declared in this file. " +
-                                "Attribute loggers to their own class/object per CODING_STANDARDS.md §5.",
+                                "Attribute loggers to their own class/object.",
                         )
                     }
                 }
@@ -983,7 +1052,7 @@ fun checkParameterCountLimit(projectRoot: File): List<String> {
             violations.add(
                 "[Rule 12: parameter-count-limit] ${decl.relPath}:${decl.line} (${decl.kind} ${decl.name}): " +
                     "${decl.paramCount} parameters exceeds limit $maxAllowed. " +
-                    "Bundle cohesive collaborators or request objects per CODING_STANDARDS.md §4.",
+                    "Bundle cohesive collaborators or request/config data classes.",
             )
         }
     }
@@ -1105,7 +1174,7 @@ fun checkNoSecondaryConstructorBodies(projectRoot: File): List<String> {
                         violations.add(
                             "[Rule 14: no-secondary-ctor-body] $relPath:$line: " +
                                 "Secondary constructor must purely delegate via ': this(...)' without a body block. " +
-                                "Move configuration into the primary constructor or a config data class per CODING_STANDARDS.md §4.",
+                                "Move configuration into the primary constructor or a config data class.",
                         )
                     }
                 }
@@ -1174,9 +1243,268 @@ fun checkAdrAmendmentParity(projectRoot: File): List<String> {
     return violations
 }
 
+fun checkDiscordAllowedMentions(projectRoot: File): List<String> {
+    val mainRoots = findKotlinSourceRoots(projectRoot, "main")
+    val violations = mutableListOf<String>()
+    val builderCallRegex = Regex("""\.(createMessage|reply)\s*\{""")
+
+    mainRoots.forEach { root ->
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+            val clean = stripCommentsAndStringsForParamScan(file.readText())
+            for (match in builderCallRegex.findAll(clean)) {
+                val openBraceIdx = match.range.last
+                val remaining = clean.substring(openBraceIdx)
+                val closingOffset = findClosingBraceIndex(remaining)
+                if (closingOffset >= 0) {
+                    val blockBody = remaining.substring(0, closingOffset + 1)
+                    if (!Regex("""\ballowedMentions\b""").containsMatchIn(blockBody)) {
+                        val line = clean.substring(0, match.range.first).count { it == '\n' } + 1
+                        violations.add(
+                            "[Rule 16: discord-allowed-mentions] $relPath:$line: " +
+                                "Discord '.${match.groupValues[1]} { ... }' builder must explicitly declare 'allowedMentions { ... }' " +
+                                "to prevent accidental @everyone/@here/role pings.",
+                        )
+                    }
+                }
+            }
+        }
+    }
+    return violations
+}
+
+fun checkNoTestStubsOrVestigialAnyInMain(projectRoot: File): List<String> {
+    val mainRoots = findKotlinSourceRoots(projectRoot, "main")
+    val violations = mutableListOf<String>()
+    val testStubDeclRegex = Regex("""(?m)^\s*(?:(?:public|internal|private|open|final)\s+)*(?:class|object)\s+((?:InMemory|Fake|Stub|Mock)[A-Z]\w*)\b""")
+    val vestigialAnyRegex = Regex("""\b(\w+)\s*:\s*Any\?\s*=\s*null\b""")
+    val allowedAnyFiles = setOf("src/main/kotlin/luna/core/JsonLogger.kt")
+
+    mainRoots.forEach { root ->
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+            val clean = stripCommentsAndStringsForParamScan(file.readText())
+            for (match in testStubDeclRegex.findAll(clean)) {
+                val line = clean.substring(0, match.range.first).count { it == '\n' } + 1
+                violations.add(
+                    "[Rule 17: no-test-stubs-or-vestigial-any-in-main] $relPath:$line: " +
+                        "Test stub '${match.groupValues[1]}' must live in src/test, never in production src/main.",
+                )
+            }
+            if (relPath !in allowedAnyFiles) {
+                for (match in vestigialAnyRegex.findAll(clean)) {
+                    val line = clean.substring(0, match.range.first).count { it == '\n' } + 1
+                    violations.add(
+                        "[Rule 17: no-test-stubs-or-vestigial-any-in-main] $relPath:$line: " +
+                            "Vestigial parameter '${match.groupValues[1]}: Any? = null' found in production code. " +
+                            "Retire obsolete compatibility parameters and update callers directly.",
+                    )
+                }
+            }
+        }
+    }
+    return violations
+}
+
+fun checkNoDirectSystemGetenv(projectRoot: File): List<String> {
+    val mainRoots = findKotlinSourceRoots(projectRoot, "main")
+    val violations = mutableListOf<String>()
+    val getenvRegex = Regex("""\bSystem\s*\.\s*getenv\b""")
+    val allowedFiles =
+        setOf(
+            "libs/config/src/main/kotlin/luna/config/EnvReader.kt",
+            "src/main/kotlin/luna/core/LunaConfig.kt",
+            "src/main/kotlin/luna/core/EnvSyncCli.kt",
+            "mcp-server/src/main/kotlin/luna/mcp/server/McpServerConfig.kt",
+        )
+
+    mainRoots.forEach { root ->
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+            if (relPath in allowedFiles) return@forEach
+            val clean = stripCommentsAndStringsForParamScan(file.readText())
+            for (match in getenvRegex.findAll(clean)) {
+                val line = clean.substring(0, match.range.first).count { it == '\n' } + 1
+                violations.add(
+                    "[Rule 18: no-direct-system-getenv] $relPath:$line: " +
+                        "Direct System.getenv() call bypasses EnvReader. Read configuration via EnvReader / PluginContext.env instead.",
+                )
+            }
+        }
+    }
+    return violations
+}
+
+fun checkModuleDependencyBoundaries(projectRoot: File): List<String> {
+    val violations = mutableListOf<String>()
+    val pureDataLibs = setOf("config", "sqlite", "mcp-data", "ledger", "portfolio")
+    fun stripLineComments(text: String): String = text.lines().joinToString("\n") { it.substringBefore("//") }
+
+    val libsDir = File(projectRoot, "libs")
+    if (libsDir.isDirectory) {
+        libsDir.listFiles { f -> f.isDirectory }?.sortedBy { it.name }?.forEach { libDir ->
+            val libName = libDir.name
+            val buildFile = File(libDir, "build.gradle.kts")
+            if (buildFile.isFile) {
+                val buildText = stripLineComments(buildFile.readText())
+                if (Regex("""\blibs\.kord\b|\bdev\.kord\b""").containsMatchIn(buildText)) {
+                    violations.add(
+                        "[Rule 19: module-dependency-boundaries] libs/$libName/build.gradle.kts: " +
+                            "Shared library ':libs:$libName' must not depend on Kord/Discord.",
+                    )
+                }
+                if (Regex("""\blibs\.ktor\.server\b|\bio\.ktor:ktor-server\b""").containsMatchIn(buildText)) {
+                    violations.add(
+                        "[Rule 19: module-dependency-boundaries] libs/$libName/build.gradle.kts: " +
+                            "Shared library ':libs:$libName' must not depend on Ktor Server.",
+                    )
+                }
+                if (libName in pureDataLibs && Regex("""\blibs\.ktor\b|\bio\.ktor:""").containsMatchIn(buildText)) {
+                    violations.add(
+                        "[Rule 19: module-dependency-boundaries] libs/$libName/build.gradle.kts: " +
+                            "Framework-independent library ':libs:$libName' must not depend on Ktor.",
+                    )
+                }
+            }
+            val srcMain = File(libDir, "src/main/kotlin")
+            if (srcMain.isDirectory) {
+                srcMain.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+                    val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+                    file.useLines { lines ->
+                        lines.forEachIndexed { idx, raw ->
+                            val trimmed = raw.trim()
+                            if (trimmed.startsWith("import dev.kord.")) {
+                                violations.add(
+                                    "[Rule 19: module-dependency-boundaries] $relPath:${idx + 1}: " +
+                                        "Shared library ':libs:$libName' must not import Kord ($trimmed).",
+                                )
+                            }
+                            if (trimmed.startsWith("import io.ktor.server.")) {
+                                violations.add(
+                                    "[Rule 19: module-dependency-boundaries] $relPath:${idx + 1}: " +
+                                        "Shared library ':libs:$libName' must not import Ktor Server ($trimmed).",
+                                )
+                            }
+                            if (libName in pureDataLibs && trimmed.startsWith("import io.ktor.")) {
+                                violations.add(
+                                    "[Rule 19: module-dependency-boundaries] $relPath:${idx + 1}: " +
+                                        "Framework-independent library ':libs:$libName' must not import Ktor ($trimmed).",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val mcpBuild = File(projectRoot, "mcp-server/build.gradle.kts")
+    if (mcpBuild.isFile) {
+        val buildText = stripLineComments(mcpBuild.readText())
+        if (Regex("""\blibs\.kord\b|\bdev\.kord\b""").containsMatchIn(buildText)) {
+            violations.add(
+                "[Rule 19: module-dependency-boundaries] mcp-server/build.gradle.kts: " +
+                    "Decoupled ':mcp-server' must have zero compile-time or runtime Kord/Discord Gateway dependencies.",
+            )
+        }
+    }
+    val mcpMain = File(projectRoot, "mcp-server/src/main/kotlin")
+    if (mcpMain.isDirectory) {
+        mcpMain.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+            file.useLines { lines ->
+                lines.forEachIndexed { idx, raw ->
+                    val trimmed = raw.trim()
+                    if (trimmed.startsWith("import dev.kord.")) {
+                        violations.add(
+                            "[Rule 19: module-dependency-boundaries] $relPath:${idx + 1}: " +
+                                "Decoupled ':mcp-server' must not import Kord ($trimmed).",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    return violations
+}
+
+fun checkNoAmbientSideChannels(projectRoot: File): List<String> {
+    val mainRoots = findKotlinSourceRoots(projectRoot, "main")
+    val violations = mutableListOf<String>()
+    val sideChannelRegex = Regex("""\b(?:ThreadLocal|AbstractCoroutineContextElement|CoroutineContext\.Key)\b""")
+    val allowedFiles =
+        setOf(
+            "src/main/kotlin/luna/core/OwnerErrorNotifier.kt",
+            "src/main/kotlin/luna/core/ai/AiTraceRecorder.kt",
+        )
+
+    mainRoots.forEach { root ->
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+            if (relPath in allowedFiles) return@forEach
+            val clean = stripCommentsAndStringsForParamScan(file.readText())
+            for (match in sideChannelRegex.findAll(clean)) {
+                val line = clean.substring(0, match.range.first).count { it == '\n' } + 1
+                violations.add(
+                    "[Rule 20: no-ambient-side-channels] $relPath:$line: " +
+                        "Ambient '${match.value}' side-channel forbidden in production code. " +
+                        "Pass values through explicit optional parameters with safe defaults instead.",
+                )
+            }
+        }
+    }
+    return violations
+}
+
+fun checkKordVersionAndGatewayGuards(projectRoot: File): List<String> {
+    val violations = mutableListOf<String>()
+    val versionsFile = File(projectRoot, "gradle/libs.versions.toml")
+    if (versionsFile.isFile) {
+        val kordVersionMatch = Regex("""(?m)^\s*kord\s*=\s*"([^"]+)"\s*$""").find(versionsFile.readText())
+        val kordVersion = kordVersionMatch?.groupValues?.get(1)
+        if (kordVersion != null && kordVersion.startsWith("0.18.")) {
+            violations.add(
+                "[Rule 21: kord-version-and-gateway-guards] gradle/libs.versions.toml: " +
+                    "Kord $kordVersion crashes on nullable Discord channel.application_id in GUILD_CREATE (fixed in Kord PR #1072 / 0.19.0-SNAPSHOT). " +
+                    "Retain 0.19.0-SNAPSHOT until 0.19.0 stable ships.",
+            )
+        }
+    }
+
+    val mainRoots = findKotlinSourceRoots(projectRoot, "main")
+    val editPresenceRegex = Regex("""\.editPresence\s*\{""")
+    mainRoots.forEach { root ->
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+            val clean = stripCommentsAndStringsForParamScan(file.readText())
+            if (editPresenceRegex.containsMatchIn(clean) && !Regex("""\bReadyEvent\b""").containsMatchIn(clean)) {
+                val match = editPresenceRegex.find(clean)!!
+                val line = clean.substring(0, match.range.first).count { it == '\n' } + 1
+                violations.add(
+                    "[Rule 21: kord-version-and-gateway-guards] $relPath:$line: " +
+                        "kord.editPresence must be gated behind Discord ReadyEvent because plugin init() runs before kord.login().",
+                )
+            }
+        }
+    }
+    return violations
+}
+
+fun checkNoLocalSpecFiles(projectRoot: File): List<String> {
+    val specsDir = File(projectRoot, "docs/specs")
+    if (!specsDir.exists()) return emptyList()
+    val specFiles = specsDir.walkTopDown().filter { it.isFile && it.extension == "md" }.toList()
+    if (specFiles.isEmpty()) return emptyList()
+    return specFiles.map { file ->
+        val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+        "[Rule 22: no-local-spec-files] $relPath: Specs live in GitHub Issues, not local docs/specs/ files."
+    }
+}
+
 tasks.register("lintCodingStandards") {
     group = "verification"
-    description = "Enforces mechanical CODING_STANDARDS.md rules without compiling Kotlin sources."
+    description = "Enforces mechanical coding and architectural standards without compiling Kotlin sources."
 
     doLast {
         val violations =
@@ -1196,6 +1524,13 @@ tasks.register("lintCodingStandards") {
                 addAll(checkSqliteJsonCoerceInputValues(codingStandardsRoot))
                 addAll(checkNoSecondaryConstructorBodies(codingStandardsRoot))
                 addAll(checkAdrAmendmentParity(codingStandardsRoot))
+                addAll(checkDiscordAllowedMentions(codingStandardsRoot))
+                addAll(checkNoTestStubsOrVestigialAnyInMain(codingStandardsRoot))
+                addAll(checkNoDirectSystemGetenv(codingStandardsRoot))
+                addAll(checkModuleDependencyBoundaries(codingStandardsRoot))
+                addAll(checkNoAmbientSideChannels(codingStandardsRoot))
+                addAll(checkKordVersionAndGatewayGuards(codingStandardsRoot))
+                addAll(checkNoLocalSpecFiles(codingStandardsRoot))
             }
 
         if (violations.isNotEmpty()) {
@@ -1204,7 +1539,7 @@ tasks.register("lintCodingStandards") {
                     violations.joinToString("\n\n"),
             )
         }
-        logger.lifecycle("lintCodingStandards: all 15 rules passed.")
+        logger.lifecycle("lintCodingStandards: all 22 rules passed.")
     }
 }
 

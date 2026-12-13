@@ -62,7 +62,7 @@ class BoundedChannelCooldownCache(
     ): Boolean {
         val lastTrigger = cache[channelId] ?: return false
         val elapsed = now - lastTrigger
-        return elapsed < cooldownDurationMs
+        return elapsed in 0L until cooldownDurationMs
     }
 
     fun isOnCooldown(
@@ -78,7 +78,7 @@ class BoundedChannelCooldownCache(
     ): Long {
         val lastTrigger = cache[channelId] ?: return 0L
         val elapsed = now - lastTrigger
-        return if (elapsed < cooldownDurationMs) cooldownDurationMs - elapsed else 0L
+        return if (elapsed in 0L until cooldownDurationMs) cooldownDurationMs - elapsed else 0L
     }
 
     fun remainingCooldownMs(
