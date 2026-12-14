@@ -254,6 +254,65 @@ class InteractionRouterTest {
         assertFailsWith<IllegalArgumentException> { router.registerCommand(SampleCommand("memory")) }
     }
 
+    @Test
+    fun `scopedForPlugin tracks routes and unregisterPlugin removes only that plugin's routes`() =
+        runTest {
+            val disabledReplies = mutableListOf<Pair<String, String>>()
+            val router =
+                InteractionRouter(
+                    disabledCommandResponder = { interaction, pluginName ->
+                        disabledReplies.add(interaction.command.rootName to pluginName)
+                    },
+                )
+            val calls = mutableListOf<String>()
+
+            router.registerSlashCommand("plugin") { calls.add("host:plugin") }
+
+            val pluginARouter = router.scopedForPlugin("undercover")
+            pluginARouter.registerSlashCommand("undercover") { calls.add("a:undercover") }
+            pluginARouter.registerButtonPrefix("undercover:btn:") { calls.add("a:btn") }
+            pluginARouter.registerSelectMenuPrefix("undercover_vote") { calls.add("a:select") }
+            pluginARouter.registerModalPrefix("undercover:modal:") { calls.add("a:modal") }
+
+            val pluginBRouter = router.scopedForPlugin("curtly")
+            pluginBRouter.registerSlashCommand("shorten") { calls.add("b:shorten") }
+
+            val removed = router.unregisterPlugin("undercover")
+            assertEquals(setOf("undercover"), removed)
+
+            val hostIx = mockk<ChatInputCommandInteraction>(relaxed = true)
+            every { hostIx.command.rootName } returns "plugin"
+            val aCmdIx = mockk<ChatInputCommandInteraction>(relaxed = true)
+            every { aCmdIx.command.rootName } returns "undercover"
+            val bCmdIx = mockk<ChatInputCommandInteraction>(relaxed = true)
+            every { bCmdIx.command.rootName } returns "shorten"
+            val aBtnIx = mockk<ButtonInteraction>(relaxed = true)
+            every { aBtnIx.componentId } returns "undercover:btn:go"
+            val aSelectIx = mockk<SelectMenuInteraction>(relaxed = true)
+            every { aSelectIx.componentId } returns "undercover_vote"
+            val aModalIx = mockk<ModalSubmitInteraction>(relaxed = true)
+            every { aModalIx.modalId } returns "undercover:modal:1"
+
+            assertTrue(router.dispatchSlashCommand(hostIx), "Host route must remain active after plugin unregister")
+            assertTrue(router.dispatchSlashCommand(bCmdIx), "Sibling plugin route must remain active")
+            assertTrue(
+                router.dispatchSlashCommand(aCmdIx),
+                "Disabled plugin slash command should be handled by disabled notice responder",
+            )
+            assertFalse(router.dispatchButton(aBtnIx), "Unregistered plugin button route must stop matching")
+            assertFalse(router.dispatchSelectMenu(aSelectIx), "Unregistered plugin select menu route must stop matching")
+            assertFalse(router.dispatchModal(aModalIx), "Unregistered plugin modal route must stop matching")
+
+            assertEquals(listOf("host:plugin", "b:shorten"), calls)
+            assertEquals(listOf("undercover" to "undercover"), disabledReplies)
+
+            // Re-enabling plugin allows clean re-registration and clears disabled notice
+            pluginARouter.registerSlashCommand("undercover") { calls.add("a:undercover:reloaded") }
+            assertTrue(router.dispatchSlashCommand(aCmdIx), "Re-registered plugin command must dispatch again")
+            assertEquals(listOf("host:plugin", "b:shorten", "a:undercover:reloaded"), calls)
+            assertEquals(1, disabledReplies.size, "Disabled notice must not fire once command is re-registered")
+        }
+
     private class SampleCommand(
         override val name: String,
         private val onHandle: suspend (ChatInputCommandInteraction) -> Unit = {},

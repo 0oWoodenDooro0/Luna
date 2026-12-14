@@ -285,4 +285,57 @@ class CurtlyPluginTest {
                 }
             assertEquals(1, persistedCount)
         }
+
+    @Test
+    fun `curtly plugin gates HTTP routes with 503 on shutdown and restores cleanly on re-enable`() =
+        testApplication {
+            val mockKord = mockk<Kord>(relaxed = true)
+            val runtimeDb = createTestDb()
+            val runtimeSqlite = SqliteRuntime.fromDatabase(runtimeDb)
+            val router = InteractionRouter()
+            val plugin = CurtlyPlugin()
+            lateinit var sharedContext: DefaultPluginContext
+
+            application {
+                routing {
+                    sharedContext =
+                        DefaultPluginContext(
+                            kord = mockKord,
+                            routing = this,
+                            sqlite = runtimeSqlite,
+                            interactionRouter = router.scopedForPlugin(plugin.name),
+                            env = EnvReader.of("BASE_URL" to "https://short.test/s/"),
+                        )
+                    runBlocking {
+                        plugin.initialize(sharedContext)
+                    }
+                }
+            }
+
+            startApplication()
+
+            assertEquals(HttpStatusCode.OK, client.get("/shorten").status)
+
+            plugin.shutdown()
+            router.unregisterPlugin(plugin.name)
+
+            assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/shorten").status)
+            assertEquals(
+                HttpStatusCode.ServiceUnavailable,
+                client
+                    .post("/api/shorten") {
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"longUrl":"https://kotlinlang.org"}""")
+                    }.status,
+            )
+            assertEquals(
+                0,
+                runtimeSqlite.read { UrlEntries.selectAll().toList().size },
+                "Disabled Curtly gate must short-circuit before mutating DB",
+            )
+
+            // Re-enable on the same Routing instance without duplicate route failure
+            plugin.initialize(sharedContext)
+            assertEquals(HttpStatusCode.OK, client.get("/shorten").status)
+        }
 }

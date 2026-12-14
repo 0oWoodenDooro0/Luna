@@ -98,12 +98,7 @@ Luna 與獨立運行的 MCP 伺服器支援分層組態配置（優先順序：`
 
 | 環境變數 | 狀態 | 預設值 | 說明與邊界限制 |
 | :--- | :---: | :--- | :--- |
-| `PLUGINS_DISABLED` | 選填 | *(無)* | 整批停用的外掛模組清單，以逗號分隔（如 `undercover,curtly`，不區分大小寫）。 |
-| `PLUGINS_CURTLY_ENABLED` | 選填 | `true` | Curtly 短網址與控制台外掛獨立開關（設為 `false` 停用）。 |
-| `PLUGINS_MCP_ENABLED` | 選填 | `true` | MCP 多租戶外掛獨立開關（設為 `false` 停用）。 |
-| `PLUGINS_SOCIAL_PREVIEW_ENABLED` | 選填 | `true` | Social Preview 社群貼文解析外掛獨立開關（設為 `false` 停用）。 |
-| `PLUGINS_SUMMARIZER_ENABLED` | 選填 | `true` | Summarizer AI 摘要外掛獨立開關（設為 `false` 停用）。 |
-| `PLUGINS_UNDERCOVER_ENABLED` | 選填 | `true` | Undercover 誰是臥底文字派對遊戲外掛獨立開關（設為 `false` 停用）。 |
+| `LUNA_ADMIN_DISCORD_USER_IDS` | 選填 | *(空值，fail-closed)* | Bot Operator 管理員 Discord User ID 清單（半形逗號分隔）。授權於 Discord 執行 `/plugin list` 與 `/plugin toggle` 即時啟停外掛（外掛開關狀態持久化於 SQLite，預設全部停用；已移除 `PLUGINS_*_ENABLED` 環境變數）。 |
 
 ### 5. 多租戶 Gemini MCP 伺服器 (Multi-Tenant Gemini MCP Server - `:mcp-server`)
 

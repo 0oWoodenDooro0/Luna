@@ -149,6 +149,7 @@ object EnvSchemaAuditor {
             EnvVarSchema("DISCORD_CLIENT_SECRET", isRequired = true, section = 1),
             EnvVarSchema("DISCORD_REDIRECT_URI", isRequired = false, defaultValue = "http://localhost:8080/api/auth/discord/callback", section = 1),
             EnvVarSchema("PORT", isRequired = false, defaultValue = "8080", section = 1),
+            EnvVarSchema("LUNA_ADMIN_DISCORD_USER_IDS", isRequired = false, section = 1),
             EnvVarSchema("ERROR_NOTIFY_DISCORD_USER_IDS", isRequired = false, section = 1),
             EnvVarSchema("ERROR_NOTIFY_ENV", isRequired = false, section = 1),
             EnvVarSchema("ERROR_NOTIFY_COOLDOWN_SECONDS", isRequired = false, defaultValue = "300", section = 1),
@@ -222,12 +223,6 @@ object EnvSchemaAuditor {
             EnvVarSchema("AI_TRACE_DIR", isRequired = false, defaultValue = "data/logs/ai", section = 3),
             EnvVarSchema("AI_TRACE_MAX_DAYS", isRequired = false, defaultValue = "14", section = 3),
             EnvVarSchema("AI_TRACE_MAX_TOTAL_MB", isRequired = false, defaultValue = "200", section = 3),
-            EnvVarSchema("PLUGINS_CHATTER_ENABLED", isRequired = false, defaultValue = "false", section = 4),
-            EnvVarSchema("PLUGINS_CURTLY_ENABLED", isRequired = false, defaultValue = "false", section = 4),
-            EnvVarSchema("PLUGINS_MCP_ENABLED", isRequired = false, defaultValue = "false", section = 4),
-            EnvVarSchema("PLUGINS_SOCIAL_PREVIEW_ENABLED", isRequired = false, defaultValue = "false", section = 4),
-            EnvVarSchema("PLUGINS_SUMMARIZER_ENABLED", isRequired = false, defaultValue = "false", section = 4),
-            EnvVarSchema("PLUGINS_UNDERCOVER_ENABLED", isRequired = false, defaultValue = "false", section = 4),
             EnvVarSchema("MCP_PORT", isRequired = false, defaultValue = "8081", section = 5),
             EnvVarSchema("MCP_DB_PATH", isRequired = false, defaultValue = "./.data/luna.db", section = 5),
             EnvVarSchema("MCP_PUBLIC_BASE_URL", isRequired = false, defaultValue = "https://woodendoor.website", section = 5),
@@ -271,7 +266,6 @@ object EnvSchemaAuditor {
     ): Boolean {
         if (key in schemaKeys) return true
         if (key in STANDARD_SYSTEM_KEYS) return true
-        if (key.startsWith("PLUGINS_") && key.endsWith("_ENABLED")) return true
 
         return false
     }

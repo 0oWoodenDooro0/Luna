@@ -1,8 +1,17 @@
 package luna.core
 
+import dev.kord.common.entity.Snowflake
 import dev.kord.core.Kord
+import dev.kord.core.behavior.interaction.response.DeferredEphemeralMessageInteractionResponseBehavior
+import dev.kord.core.entity.interaction.ChatInputCommandInteraction
+import dev.kord.core.entity.interaction.SubCommand
+import dev.kord.rest.service.InteractionService
+import dev.kord.rest.service.RestClient
+import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import luna.config.ConfigValidationException
 import luna.core.ai.AiAttemptOutcome
 import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceDiscordContext
@@ -12,11 +21,14 @@ import luna.core.ai.NoOpAiTraceRecorder
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
 import luna.plugin.PluginLoader
+import luna.plugin.PluginStateStorage
 import luna.sqlite.SqliteRuntime
+import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -26,7 +38,14 @@ class LunaHostTest {
     @Test
     fun testLunaHostBootstrap() =
         runTest {
-            val testSqlite = mockk<SqliteRuntime>(relaxed = true)
+            val testSqlite =
+                SqliteRuntime.fromDatabase(
+                    Database.connect(
+                        "jdbc:h2:mem:luna_host_bootstrap_${UUID.randomUUID()};DB_CLOSE_DELAY=-1;",
+                        driver = "org.h2.Driver",
+                    ),
+                )
+            PluginStateStorage(testSqlite).setEnabled("test-plugin", enabled = true)
             val mockKord = mockk<Kord>(relaxed = true)
             val events = mutableListOf<String>()
 
@@ -59,7 +78,6 @@ class LunaHostTest {
                             "DISCORD_TOKEN" to "dummy_token",
                             "DISCORD_CLIENT_ID" to "dummy_client_id",
                             "DISCORD_CLIENT_SECRET" to "dummy_client_secret",
-                            "PLUGINS_TEST_PLUGIN_ENABLED" to "true",
                         ),
                     customSqliteRuntime = testSqlite,
                     pluginLoader = loader,
@@ -152,8 +170,106 @@ class LunaHostTest {
                 )
 
             val context = host.start(loginKord = false)
-            assertFalse(context.aiTraceRecorder.isEnabled())
+            assertFalse(context.aiTraceRecorder.isEnabled(), "AI trace recorder must be disabled when AI_TRACE_ENABLED=false")
             assertEquals(NoOpAiTraceRecorder, context.aiTraceRecorder)
             host.shutdown()
+        }
+
+    @Test
+    fun `LunaHost wires host-level plugin command on InteractionRouter and fails fast on invalid admin IDs`() =
+        runTest {
+            val badSqlite = mockk<SqliteRuntime>(relaxed = true)
+            val ex =
+                org.junit.jupiter.api.assertThrows<ConfigValidationException> {
+                    LunaHost(
+                        customConfig =
+                            mapOf(
+                                "PORT" to 18083,
+                                "DISCORD_TOKEN" to "dummy_token",
+                                "DISCORD_CLIENT_ID" to "dummy_client_id",
+                                "DISCORD_CLIENT_SECRET" to "dummy_client_secret",
+                                "LUNA_ADMIN_DISCORD_USER_IDS" to "not-a-snowflake",
+                            ),
+                        customSqliteRuntime = badSqlite,
+                        pluginLoader = PluginLoader(plugins = emptyList()),
+                    )
+                }
+            assertTrue(
+                ex.message.orEmpty().contains("LUNA_ADMIN_DISCORD_USER_IDS"),
+                "Invalid admin ID must fail fast naming LUNA_ADMIN_DISCORD_USER_IDS: ${ex.message}",
+            )
+
+            val testSqlite =
+                SqliteRuntime.fromDatabase(
+                    Database.connect(
+                        "jdbc:h2:mem:luna_host_plugin_cmd_${UUID.randomUUID()};DB_CLOSE_DELAY=-1;",
+                        driver = "org.h2.Driver",
+                    ),
+                )
+            var initialized = false
+            val samplePlugin =
+                object : LunaPlugin {
+                    override val name: String = "toggle-target"
+
+                    override suspend fun initialize(context: PluginContext) {
+                        initialized = true
+                    }
+                }
+            val mockKord = mockk<Kord>(relaxed = true)
+            val operatorId = Snowflake(555555555555555555uL)
+            val host =
+                LunaHost(
+                    customConfig =
+                        mapOf(
+                            "PORT" to 18084,
+                            "DISCORD_TOKEN" to "dummy_token",
+                            "DISCORD_CLIENT_ID" to "dummy_client_id",
+                            "DISCORD_CLIENT_SECRET" to "dummy_client_secret",
+                            "LUNA_ADMIN_DISCORD_USER_IDS" to operatorId.toString(),
+                        ),
+                    customSqliteRuntime = testSqlite,
+                    pluginLoader = PluginLoader(plugins = listOf(samplePlugin)),
+                    kordFactory = { mockKord },
+                )
+
+            try {
+                val context = host.start(loginKord = false)
+                assertFalse(initialized, "Plugin must start disabled before operator enables it via /plugin")
+
+                val mockInteractionService = mockk<InteractionService>(relaxed = true)
+                val mockRest = mockk<RestClient>(relaxed = true) { every { interaction } returns mockInteractionService }
+                val responseKord = mockk<Kord>(relaxed = true) { every { rest } returns mockRest }
+                val mockResponse =
+                    mockk<DeferredEphemeralMessageInteractionResponseBehavior>(relaxed = true) {
+                        every { kord } returns responseKord
+                        every { applicationId } returns Snowflake(999uL)
+                        every { token } returns "tok"
+                    }
+                val mockSubCommand =
+                    mockk<SubCommand>(relaxed = true) {
+                        every { rootName } returns "plugin"
+                        every { name } returns "toggle"
+                        every { strings } returns mapOf("name" to "toggle-target")
+                        every { booleans } returns mapOf("enabled" to true)
+                    }
+                val interaction =
+                    mockk<ChatInputCommandInteraction>(relaxed = true) {
+                        every { user.id } returns operatorId
+                        every { command } returns mockSubCommand
+                        coEvery { deferEphemeralResponse() } returns mockResponse
+                    }
+
+                assertTrue(
+                    context.interactionRouter.dispatchSlashCommand(interaction),
+                    "LunaHost must register host-level /plugin command on InteractionRouter",
+                )
+                assertTrue(initialized, "Host-wired /plugin toggle must initialize target plugin at runtime")
+                assertTrue(
+                    host.pluginStateStorage.isEnabled("toggle-target"),
+                    "Host-wired /plugin toggle must persist state in SQLite",
+                )
+            } finally {
+                host.shutdown()
+            }
         }
 }

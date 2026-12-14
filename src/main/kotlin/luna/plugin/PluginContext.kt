@@ -45,14 +45,19 @@ class DefaultPluginContext(
     override val pluginScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     override val dataDir: Path = Path.of(".data"),
 ) : PluginContext {
-    internal fun withPluginScope(scope: CoroutineScope): DefaultPluginContext =
+    internal fun withPluginScope(scope: CoroutineScope): DefaultPluginContext = forPlugin(scope = scope, scopedRouter = interactionRouter)
+
+    internal fun forPlugin(
+        scope: CoroutineScope,
+        scopedRouter: InteractionRouter,
+    ): DefaultPluginContext =
         DefaultPluginContext(
             kord = kord,
             routing = routing,
             sqlite = sqlite,
             aiTraceRecorder = aiTraceRecorder,
             env = env,
-            interactionRouter = interactionRouter,
+            interactionRouter = scopedRouter,
             pluginScope = scope,
             dataDir = dataDir,
         )

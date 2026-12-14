@@ -45,10 +45,15 @@ class PluginIntegrationTest {
 
             val mockKord = mockk<Kord>(relaxed = true)
             val testDb = createTestDb()
+            val testSqlite = SqliteRuntime.fromDatabase(testDb)
+            val storage = PluginStateStorage(testSqlite)
+            runBlocking {
+                storage.setEnabled("test-plugin", enabled = true)
+            }
 
-            assertFalse(TestLunaPlugin.initialized)
-            assertFalse(TestLunaPlugin.started)
-            assertFalse(TestLunaPlugin.shutdown)
+            assertFalse(TestLunaPlugin.initialized, "TestLunaPlugin should not be initialized before loader runs")
+            assertFalse(TestLunaPlugin.started, "TestLunaPlugin should not be started before loader runs")
+            assertFalse(TestLunaPlugin.shutdown, "TestLunaPlugin should not be shut down before loader runs")
 
             application {
                 routing {
@@ -56,18 +61,12 @@ class PluginIntegrationTest {
                         DefaultPluginContext(
                             kord = mockKord,
                             routing = this,
-                            sqlite = SqliteRuntime.fromDatabase(testDb),
-                            env =
-                                EnvReader.of(
-                                    mapOf(
-                                        "TEST_GREETING" to "Integration Greetings from Config",
-                                        "PLUGINS_TEST_PLUGIN_ENABLED" to "true",
-                                    ),
-                                ),
+                            sqlite = testSqlite,
+                            env = EnvReader.of("TEST_GREETING" to "Integration Greetings from Config"),
                         )
 
                     runBlocking {
-                        loader.initializePlugins(context)
+                        loader.initializePlugins(context, storage)
                         loader.startPlugins()
                     }
                 }
