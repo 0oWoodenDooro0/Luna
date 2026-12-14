@@ -106,7 +106,7 @@ class PluginCommandTest {
                 setupEphemeralInteraction(
                     userId = adminUserId,
                     subCommandName = "toggle",
-                    strings = mapOf("name" to "undercover"),
+                    strings = mapOf("plugin" to "undercover"),
                     booleans = mapOf("enabled" to true),
                 )
 
@@ -133,7 +133,7 @@ class PluginCommandTest {
                 setupEphemeralInteraction(
                     userId = outsiderUserId,
                     subCommandName = "toggle",
-                    strings = mapOf("name" to "undercover"),
+                    strings = mapOf("plugin" to "undercover"),
                     booleans = mapOf("enabled" to true),
                 )
 
@@ -169,7 +169,7 @@ class PluginCommandTest {
                 setupEphemeralInteraction(
                     userId = adminUserId,
                     subCommandName = "toggle",
-                    strings = mapOf("name" to "undercover"),
+                    strings = mapOf("plugin" to "undercover"),
                     booleans = mapOf("enabled" to true),
                 )
             command.handle(enableIx)
@@ -178,12 +178,21 @@ class PluginCommandTest {
             assertTrue(storage.isEnabled("undercover"), "Enabled state must be persisted in SQLite")
             assertEquals(listOf("undercover"), loader.plugins.map { it.name })
 
+            // 2b. /plugin list includes last update metadata (timestamp + operator ID) for toggled plugin
+            val (listIx2, listContent2) = setupEphemeralInteraction(adminUserId, "list")
+            command.handle(listIx2)
+            val listReply2 = requireNotNull(listContent2())
+            assertTrue(listReply2.contains("1 / 共 2"), "Updated enabled count must be 1/2: $listReply2")
+            assertTrue(listReply2.contains("最後更新：<t:"), "List must include last update timestamp: $listReply2")
+            assertTrue(listReply2.contains(adminUserId.toString()), "List must include operator ID: $listReply2")
+            assertTrue(listReply2.contains("（預設）"), "Unmodified plugin must show default marker: $listReply2")
+
             // 3. Repeat enable reports already in state
             val (repeatIx, repeatContent) =
                 setupEphemeralInteraction(
                     userId = adminUserId,
                     subCommandName = "toggle",
-                    strings = mapOf("name" to "undercover"),
+                    strings = mapOf("plugin" to "undercover"),
                     booleans = mapOf("enabled" to true),
                 )
             command.handle(repeatIx)
@@ -194,7 +203,7 @@ class PluginCommandTest {
                 setupEphemeralInteraction(
                     userId = adminUserId,
                     subCommandName = "toggle",
-                    strings = mapOf("name" to "undercover"),
+                    strings = mapOf("plugin" to "undercover"),
                     booleans = mapOf("enabled" to false),
                 )
             command.handle(disableIx)
@@ -231,7 +240,7 @@ class PluginCommandTest {
                 setupEphemeralInteraction(
                     userId = adminUserId,
                     subCommandName = "toggle",
-                    strings = mapOf("name" to "broken"),
+                    strings = mapOf("plugin" to "broken"),
                     booleans = mapOf("enabled" to true),
                 )
             command.handle(failIx)
@@ -243,7 +252,7 @@ class PluginCommandTest {
                 setupEphemeralInteraction(
                     userId = adminUserId,
                     subCommandName = "toggle",
-                    strings = mapOf("name" to "nonexistent"),
+                    strings = mapOf("plugin" to "nonexistent"),
                     booleans = mapOf("enabled" to true),
                 )
             command.handle(missingIx)
@@ -285,9 +294,9 @@ class PluginCommandTest {
                     .last()
                     .options.value
                     .orEmpty()
-            val nameOption = toggleOptions.first { it.name == "name" }
+            val pluginOption = toggleOptions.first { it.name == "plugin" }
             val choices =
-                nameOption.choices.value
+                pluginOption.choices.value
                     .orEmpty()
                     .map { it.name }
             assertEquals(listOf("chatter", "curtly"), choices)

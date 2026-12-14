@@ -249,7 +249,7 @@ class LunaHostTest {
                     mockk<SubCommand>(relaxed = true) {
                         every { rootName } returns "plugin"
                         every { name } returns "toggle"
-                        every { strings } returns mapOf("name" to "toggle-target")
+                        every { strings } returns mapOf("plugin" to "toggle-target")
                         every { booleans } returns mapOf("enabled" to true)
                     }
                 val interaction =

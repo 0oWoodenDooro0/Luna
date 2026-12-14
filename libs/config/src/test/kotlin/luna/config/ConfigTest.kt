@@ -123,25 +123,33 @@ class ConfigTest {
     }
 
     @Test
-    fun `EnvSchemaAuditor recognizes canonical schema keys and PLUGINS_NAME_ENABLED only`() {
+    fun `EnvSchemaAuditor recognizes canonical schema keys and rejects removed plugin env keys`() {
         val fallbackSchema = EnvSchemaAuditor.defaultFallbackSchema()
         val fallbackKeys = fallbackSchema.map { it.name }.toSet()
-        assertTrue(fallbackKeys.contains("AI_TRACE_ENABLED"))
-        assertTrue(fallbackKeys.contains("AI_TRACE_DIR"))
-        assertTrue(fallbackKeys.contains("AI_TRACE_MAX_DAYS"))
-        assertTrue(fallbackKeys.contains("AI_TRACE_MAX_TOTAL_MB"))
-        assertTrue(fallbackKeys.contains("CHATTER_DEBOUNCE_SECONDS"))
-        assertTrue(fallbackKeys.contains("CHATTER_MENTION_DEBOUNCE_SECONDS"))
-        assertTrue(fallbackKeys.contains("CHATTER_DEBOUNCE_MAX_SECONDS"))
-        assertTrue(fallbackKeys.contains("CHATTER_MAX_INTERRUPTS"))
-        assertTrue(fallbackKeys.contains("CHATTER_TIMEZONE"))
-        assertTrue(fallbackKeys.contains("CHATTER_DRIFT_ENABLED"))
-        assertTrue(fallbackKeys.contains("CHATTER_REACTION_THRESHOLD"))
+        assertTrue(fallbackKeys.contains("LUNA_ADMIN_DISCORD_USER_IDS"), "Fallback schema must include LUNA_ADMIN_DISCORD_USER_IDS")
+        assertTrue(fallbackKeys.contains("AI_TRACE_ENABLED"), "Fallback schema must include AI_TRACE_ENABLED")
+        assertTrue(fallbackKeys.contains("AI_TRACE_DIR"), "Fallback schema must include AI_TRACE_DIR")
+        assertTrue(fallbackKeys.contains("AI_TRACE_MAX_DAYS"), "Fallback schema must include AI_TRACE_MAX_DAYS")
+        assertTrue(fallbackKeys.contains("AI_TRACE_MAX_TOTAL_MB"), "Fallback schema must include AI_TRACE_MAX_TOTAL_MB")
+        assertTrue(fallbackKeys.contains("CHATTER_DEBOUNCE_SECONDS"), "Fallback schema must include CHATTER_DEBOUNCE_SECONDS")
+        assertTrue(fallbackKeys.contains("CHATTER_MENTION_DEBOUNCE_SECONDS"), "Fallback schema must include CHATTER_MENTION_DEBOUNCE_SECONDS")
+        assertTrue(fallbackKeys.contains("CHATTER_DEBOUNCE_MAX_SECONDS"), "Fallback schema must include CHATTER_DEBOUNCE_MAX_SECONDS")
+        assertTrue(fallbackKeys.contains("CHATTER_MAX_INTERRUPTS"), "Fallback schema must include CHATTER_MAX_INTERRUPTS")
+        assertTrue(fallbackKeys.contains("CHATTER_TIMEZONE"), "Fallback schema must include CHATTER_TIMEZONE")
+        assertTrue(fallbackKeys.contains("CHATTER_DRIFT_ENABLED"), "Fallback schema must include CHATTER_DRIFT_ENABLED")
+        assertTrue(fallbackKeys.contains("CHATTER_REACTION_THRESHOLD"), "Fallback schema must include CHATTER_REACTION_THRESHOLD")
 
-        assertTrue(EnvSchemaAuditor.isRecognizedKey("AI_TRACE_ENABLED", fallbackKeys))
-        assertTrue(EnvSchemaAuditor.isRecognizedKey("PLUGINS_CHATTER_ENABLED", fallbackKeys))
+        assertTrue(EnvSchemaAuditor.isRecognizedKey("AI_TRACE_ENABLED", fallbackKeys), "AI_TRACE_ENABLED must be recognized")
+        assertTrue(
+            EnvSchemaAuditor.isRecognizedKey("LUNA_ADMIN_DISCORD_USER_IDS", fallbackKeys),
+            "LUNA_ADMIN_DISCORD_USER_IDS must be recognized",
+        )
 
         // Legacy aliases and removed keys must NOT be recognized
+        assertFalse(
+            EnvSchemaAuditor.isRecognizedKey("PLUGINS_CHATTER_ENABLED", fallbackKeys),
+            "Removed key PLUGINS_CHATTER_ENABLED should not be recognized (ADR-0038)",
+        )
         assertFalse(
             EnvSchemaAuditor.isRecognizedKey("PLUGINS_DISABLED", fallbackKeys),
             "Removed key PLUGINS_DISABLED should not be recognized",

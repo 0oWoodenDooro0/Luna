@@ -27,7 +27,7 @@ class PluginCommand(
         kord.createGlobalChatInputCommand(name, description) {
             subCommand("list", "查看所有已安裝外掛的目前啟用狀態")
             subCommand("toggle", "即時開啟或關閉指定外掛") {
-                string("name", "選擇要切換的外掛") {
+                string("plugin", "選擇要切換的外掛") {
                     required = true
                     pluginLoader.discoveredPlugins
                         .take(MAX_DISCORD_CHOICES)
@@ -91,7 +91,7 @@ class PluginCommand(
         subCommand: SubCommand,
         operatorId: String,
     ): String {
-        val pluginName = subCommand.strings["name"]?.trim().orEmpty()
+        val pluginName = subCommand.strings["plugin"]?.trim().orEmpty()
         val enabled = subCommand.booleans["enabled"]
         if (pluginName.isEmpty() || enabled == null) {
             return "❌ 請指定外掛名稱與開關狀態。"
@@ -110,6 +110,7 @@ class PluginCommand(
                             "plugin" to result.status.name,
                             "targetEnabled" to enabled,
                             "alreadyInState" to result.alreadyInState,
+                            "outcome" to if (result.alreadyInState) "unchanged" else "changed",
                         ),
                 )
                 if (result.alreadyInState) {
@@ -127,7 +128,13 @@ class PluginCommand(
                     layer = "COMMAND",
                     component = "PluginCommand",
                     operation = "toggle",
-                    data = mapOf("userId" to operatorId, "plugin" to result.pluginName, "outcome" to "not_found"),
+                    data =
+                        mapOf(
+                            "userId" to operatorId,
+                            "plugin" to result.pluginName,
+                            "targetEnabled" to enabled,
+                            "outcome" to "not_found",
+                        ),
                     message = "Operator requested unknown plugin '${result.pluginName}'",
                 )
                 val available =
@@ -150,6 +157,7 @@ class PluginCommand(
                             "userId" to operatorId,
                             "plugin" to result.pluginName,
                             "targetEnabled" to result.targetEnabled,
+                            "outcome" to "failed",
                         ),
                     errorMessage = safeReason,
                 )
@@ -168,12 +176,24 @@ class PluginCommand(
             statuses.joinToString("\n") { status ->
                 val icon = if (status.enabled) "✅" else "⏸️"
                 val label = if (status.enabled) "啟用中" else "已停用"
-                "- $icon **${status.name}** — $label"
+                val updatedMeta = formatUpdateMetadata(status)
+                "- $icon **${status.name}** — $label$updatedMeta"
             }
         return buildString {
             appendLine("🧩 **Luna 外掛狀態（已啟用 $enabledCount / 共 ${statuses.size}）**")
             append(lines)
         }
+    }
+
+    private fun formatUpdateMetadata(status: PluginRuntimeStatus): String {
+        val updatedAtMs = status.updatedAtEpochMs ?: return "（預設）"
+        val epochSec = updatedAtMs / 1000L
+        val bySuffix =
+            status.updatedBy
+                ?.takeIf { it.isNotBlank() }
+                ?.let { " by `$it`" }
+                .orEmpty()
+        return "（最後更新：<t:$epochSec:R>$bySuffix）"
     }
 
     companion object {
