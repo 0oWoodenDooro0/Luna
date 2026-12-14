@@ -48,7 +48,7 @@ class ChatterServicePluginAndUrlTest {
                 kord = mockKord,
                 routing = mockk(relaxed = true),
                 sqlite = mockk(relaxed = true),
-                env = luna.config.EnvReader.of(env),
+                env = luna.config.EnvReader.of(mapOf("CHATTER_SCHEDULE_ENABLED" to "false") + env),
             )
         val plugin = ChatterPlugin()
         try {

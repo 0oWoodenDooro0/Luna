@@ -826,7 +826,10 @@ fun checkLoggerClassMatch(projectRoot: File): List<String> {
 
 val codingStandardsRoot = project.projectDir.canonicalFile
 
-fun stripCommentsAndStringsForParamScan(text: String): String {
+fun stripKotlinComments(
+    text: String,
+    stripStrings: Boolean,
+): String {
     val sb = StringBuilder(text.length)
     var i = 0
     val n = text.length
@@ -835,8 +838,12 @@ fun stripCommentsAndStringsForParamScan(text: String): String {
         when {
             c == '"' || c == '\'' -> {
                 val (nextIdx, _) = skipStringOrChar(text, i, 1)
-                for (k in i until nextIdx) {
-                    sb.append(if (text[k] == '\n') '\n' else ' ')
+                if (stripStrings) {
+                    for (k in i until nextIdx) {
+                        sb.append(if (text[k] == '\n') '\n' else ' ')
+                    }
+                } else {
+                    sb.append(text, i, nextIdx)
                 }
                 i = nextIdx
             }
@@ -855,6 +862,10 @@ fun stripCommentsAndStringsForParamScan(text: String): String {
     }
     return sb.toString()
 }
+
+fun stripCommentsAndStringsForParamScan(text: String): String = stripKotlinComments(text, stripStrings = true)
+
+fun stripCommentsOnly(text: String): String = stripKotlinComments(text, stripStrings = false)
 
 fun countTopLevelParameters(paramBlock: String): Int {
     var depthParen = 0
@@ -1494,6 +1505,202 @@ fun checkNoLocalSpecFiles(projectRoot: File): List<String> {
     }
 }
 
+fun checkChatterPluginTestIsolation(projectRoot: File): List<String> {
+    val testRoots = findKotlinSourceRoots(projectRoot, "test")
+    if (testRoots.isEmpty()) return listOf("At least one src/test/kotlin directory must exist")
+
+    val pluginConstructRegex = Regex("""\bChatterPlugin\s*\(""")
+    val scheduleDisableRegex = Regex(""""CHATTER_SCHEDULE_ENABLED"\s*(?:to|,)\s*"false"""")
+    val httpClientFactoryRegex = Regex("""\bhttpClientFactory\b""")
+    val initializeCallRegex = Regex("""\.initialize\s*\(""")
+    val finallyRegex = Regex("""\bfinally\s*\{""")
+    val shutdownCallRegex = Regex("""\.shutdown\s*\(""")
+    val scopeCancelRegex = Regex("""\bpluginScope\.cancel\s*\(""")
+    val funKeywordRegex = Regex("""\bfun\b""")
+    val violations = mutableListOf<String>()
+
+    testRoots.forEach { root ->
+        root
+            .walkTopDown()
+            .filter { it.isFile && it.name.endsWith("Test.kt") }
+            .forEach { file ->
+                val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+                val rawText = file.readText()
+                val clean = stripCommentsAndStringsForParamScan(rawText)
+                val noComments = stripCommentsOnly(rawText)
+                if (!pluginConstructRegex.containsMatchIn(clean)) return@forEach
+                val n = clean.length
+
+                val allFileConstructorsInjectHttpClientFactory =
+                    pluginConstructRegex.findAll(clean).all { match ->
+                        var j = match.range.last + 1
+                        var depth = 1
+                        while (j < n && depth > 0) {
+                            when (clean[j]) {
+                                '(' -> depth++
+                                ')' -> depth--
+                            }
+                            j++
+                        }
+                        depth == 0 && httpClientFactoryRegex.containsMatchIn(clean.substring(match.range.last + 1, j - 1))
+                    }
+
+                var cursor = 0
+                while (cursor < n) {
+                    val funMatch = funKeywordRegex.find(clean, cursor) ?: break
+                    val funStart = funMatch.range.first
+                    if (funStart > 0 && clean[funStart - 1] == '.') {
+                        cursor = funMatch.range.last + 1
+                        continue
+                    }
+                    var j = funMatch.range.last + 1
+                    while (j < n && clean[j].isWhitespace()) j++
+                    if (j < n && clean[j] == '<') {
+                        var angleDepth = 1
+                        j++
+                        while (j < n && angleDepth > 0) {
+                            when (clean[j]) {
+                                '<' -> angleDepth++
+                                '>' -> angleDepth--
+                            }
+                            j++
+                        }
+                        while (j < n && clean[j].isWhitespace()) j++
+                    }
+                    if (j < n && clean[j] == '`') {
+                        j++
+                        while (j < n && clean[j] != '`') j++
+                        if (j < n) j++
+                    } else {
+                        while (j < n && (clean[j].isLetterOrDigit() || clean[j] == '_' || clean[j] == '.')) j++
+                    }
+                    while (j < n && clean[j].isWhitespace()) j++
+                    if (j >= n || clean[j] != '(') {
+                        cursor = funMatch.range.last + 1
+                        continue
+                    }
+                    var parenDepth = 1
+                    j++
+                    while (j < n && parenDepth > 0) {
+                        when (clean[j]) {
+                            '(' -> parenDepth++
+                            ')' -> parenDepth--
+                        }
+                        j++
+                    }
+                    if (parenDepth != 0) {
+                        cursor = funMatch.range.last + 1
+                        continue
+                    }
+                    while (j < n && clean[j].isWhitespace()) j++
+                    if (j < n && clean[j] == ':') {
+                        j++
+                        while (j < n && clean[j] != '{' && clean[j] != '=') j++
+                    }
+                    var funcEnd = -1
+                    when {
+                        j < n && clean[j] == '{' -> {
+                            val closing = findClosingBraceIndex(clean.substring(j))
+                            if (closing >= 0) funcEnd = j + closing + 1
+                        }
+                        j < n && clean[j] == '=' -> {
+                            j++
+                            var scanParen = 0
+                            var scanBrace = 0
+                            var sawBlock = false
+                            var sawToken = false
+                            while (j < n && funcEnd < 0) {
+                                val c = clean[j]
+                                when {
+                                    c == '\n' -> {
+                                        if (scanParen == 0 && scanBrace == 0 && !sawBlock && sawToken) {
+                                            funcEnd = j
+                                        } else {
+                                            j++
+                                        }
+                                    }
+                                    c.isWhitespace() -> j++
+                                    c == '(' -> {
+                                        scanParen++
+                                        sawToken = true
+                                        j++
+                                    }
+                                    c == ')' -> {
+                                        scanParen--
+                                        sawToken = true
+                                        j++
+                                    }
+                                    c == '{' -> {
+                                        scanBrace++
+                                        sawBlock = true
+                                        sawToken = true
+                                        j++
+                                    }
+                                    c == '}' -> {
+                                        scanBrace--
+                                        sawToken = true
+                                        j++
+                                        if (sawBlock && scanBrace == 0 && scanParen == 0) funcEnd = j
+                                    }
+                                    else -> {
+                                        sawToken = true
+                                        j++
+                                    }
+                                }
+                            }
+                            if (funcEnd < 0) funcEnd = n
+                        }
+                    }
+                    if (funcEnd < 0) {
+                        cursor = funMatch.range.last + 1
+                        continue
+                    }
+                    val funcClean = clean.substring(funStart, funcEnd)
+                    val funcNoComments = noComments.substring(funStart, funcEnd)
+                    cursor = funcEnd
+                    if (!initializeCallRegex.containsMatchIn(funcClean)) continue
+                    val funcLine = clean.substring(0, funStart).count { it == '\n' } + 1
+                    val constructsPlugin = pluginConstructRegex.containsMatchIn(funcClean)
+                    val scheduleDisabledInCode = scheduleDisableRegex.containsMatchIn(funcNoComments)
+                    val hasHttpClientFactory = httpClientFactoryRegex.containsMatchIn(funcClean)
+                    val isolated =
+                        scheduleDisabledInCode ||
+                            hasHttpClientFactory ||
+                            (!constructsPlugin && allFileConstructorsInjectHttpClientFactory)
+                    if (!isolated) {
+                        violations.add(
+                            "[Rule 23: chatter-plugin-test-isolation] $relPath:$funcLine: " +
+                                "ChatterPlugin test calling initialize() must isolate DailyScheduleCoordinator via " +
+                                "\"CHATTER_SCHEDULE_ENABLED\" to \"false\" or an injected httpClientFactory.",
+                        )
+                    }
+                    val finallyBodies = StringBuilder()
+                    for (match in finallyRegex.findAll(funcClean)) {
+                        val openBrace = match.range.last
+                        val closing = findClosingBraceIndex(funcClean.substring(openBrace))
+                        if (closing >= 0) {
+                            finallyBodies.append(funcClean, openBrace, openBrace + closing + 1)
+                        }
+                    }
+                    val finallyText = finallyBodies.toString()
+                    val hasShutdown = shutdownCallRegex.containsMatchIn(finallyText)
+                    val hasScopeCancel = scopeCancelRegex.containsMatchIn(finallyText)
+                    if (!hasShutdown || !hasScopeCancel) {
+                        val missing = mutableListOf<String>()
+                        if (!hasShutdown) missing.add("plugin.shutdown()")
+                        if (!hasScopeCancel) missing.add("pluginScope.cancel()")
+                        violations.add(
+                            "[Rule 23: chatter-plugin-test-isolation] $relPath:$funcLine: " +
+                                "ChatterPlugin test calling initialize() must clean up ${missing.joinToString(" and ")} " +
+                                "inside a finally block (or via a helper whose finally block guarantees both).",
+                        )
+                    }
+                }
+            }
+    }
+    return violations
+}
+
 tasks.register("lintCodingStandards") {
     group = "verification"
     description = "Enforces mechanical coding and architectural standards without compiling Kotlin sources."
@@ -1523,6 +1730,7 @@ tasks.register("lintCodingStandards") {
                 addAll(checkNoAmbientSideChannels(codingStandardsRoot))
                 addAll(checkKordVersionAndGatewayGuards(codingStandardsRoot))
                 addAll(checkNoLocalSpecFiles(codingStandardsRoot))
+                addAll(checkChatterPluginTestIsolation(codingStandardsRoot))
             }
 
         if (violations.isNotEmpty()) {
@@ -1531,7 +1739,7 @@ tasks.register("lintCodingStandards") {
                     violations.joinToString("\n\n"),
             )
         }
-        logger.lifecycle("lintCodingStandards: all 22 rules passed.")
+        logger.lifecycle("lintCodingStandards: all 23 rules passed.")
     }
 }
 
