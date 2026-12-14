@@ -63,6 +63,9 @@ class LunaHost(
     var kord: Kord? = null
         private set
 
+    var interactionRouter: luna.plugin.InteractionRouter? = null
+        private set
+
     private var ownerErrorAppender: OwnerErrorLogbackAppender? = null
     private var previousUncaughtExceptionHandler: Thread.UncaughtExceptionHandler? = null
     private var installedUncaughtExceptionHandler: Thread.UncaughtExceptionHandler? = null
@@ -153,6 +156,7 @@ class LunaHost(
         // 3. Build DefaultPluginContext providing kord, routing, sqlite, interaction router, data dir, and EnvReader
         val interactionRouter = luna.plugin.InteractionRouter()
         interactionRouter.attachTo(kordClient)
+        this.interactionRouter = interactionRouter
         val context =
             DefaultPluginContext(
                 kord = kordClient,
@@ -168,7 +172,7 @@ class LunaHost(
         this.pluginContext = context
 
         // 4. Discover and initialize enabled plugins via PluginStateStorage and start them
-        pluginLoader.initializePlugins(context, pluginStateStorage)
+        pluginLoader.initializePlugins(context, pluginStateStorage, interactionRouter)
         pluginLoader.startPlugins()
 
         // 5. Register host-level /plugin administrative command (always active regardless of plugin states)

@@ -233,7 +233,7 @@ class LunaHostTest {
                 )
 
             try {
-                val context = host.start(loginKord = false)
+                host.start(loginKord = false)
                 assertFalse(initialized, "Plugin must start disabled before operator enables it via /plugin")
 
                 val mockInteractionService = mockk<InteractionService>(relaxed = true)
@@ -260,7 +260,7 @@ class LunaHostTest {
                     }
 
                 assertTrue(
-                    context.interactionRouter.dispatchSlashCommand(interaction),
+                    requireNotNull(host.interactionRouter).dispatchSlashCommand(interaction),
                     "LunaHost must register host-level /plugin command on InteractionRouter",
                 )
                 assertTrue(initialized, "Host-wired /plugin toggle must initialize target plugin at runtime")

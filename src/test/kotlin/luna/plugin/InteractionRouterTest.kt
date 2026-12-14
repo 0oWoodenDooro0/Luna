@@ -342,7 +342,15 @@ class InteractionRouterTest {
         }
 
     @Test
-    fun `scoped router rejects blank plugin names and delegates lifecycle and dispatch calls to parent`() =
+    fun `scopedForPlugin rejects blank plugin names`() {
+        val router = InteractionRouter()
+
+        assertFailsWith<IllegalArgumentException> { router.scopedForPlugin("   ") }
+        assertFailsWith<IllegalArgumentException> { router.scopedForPlugin("") }
+    }
+
+    @Test
+    fun `host router unregisters, records, restores, and dispatches plugin routes cleanly`() =
         runTest {
             val disabledReplies = mutableListOf<Pair<String, String>>()
             val router =
@@ -351,27 +359,40 @@ class InteractionRouterTest {
                         disabledReplies.add(interaction.command.rootName to pluginName)
                     },
                 )
-            val scoped = router.scopedForPlugin("curtly")
+            val calls = mutableListOf<String>()
+            router.scopedForPlugin("curtly").registerSlashCommand("shorten") { calls.add("shorten") }
+            router.registerButtonPrefix("host:btn:") { calls.add("host:btn") }
 
-            assertFailsWith<IllegalArgumentException> { router.scopedForPlugin("   ") }
-            assertFailsWith<IllegalArgumentException> { scoped.scopedForPlugin("  ") }
+            val removedWithoutNotice = router.unregisterPlugin("curtly", recordDisabledNotice = false)
+            assertEquals(setOf("shorten"), removedWithoutNotice, "unregisterPlugin must remove the scoped-attributed command")
+            assertTrue(
+                router.disabledCommandsFor("curtly").isEmpty(),
+                "recordDisabledNotice=false must not record a disabled command",
+            )
 
-            scoped.registerSlashCommand("shorten") { }
-            val removedWithoutNotice = scoped.unregisterPlugin("curtly", recordDisabledNotice = false)
-            assertEquals(setOf("shorten"), removedWithoutNotice, "Scoped unregisterPlugin must delegate to the parent registry")
-            assertTrue(scoped.disabledCommandsFor("curtly").isEmpty(), "recordDisabledNotice=false must not record disabled commands")
+            val shortenIx = mockk<ChatInputCommandInteraction>(relaxed = true)
+            every { shortenIx.command.rootName } returns "shorten"
+            assertFalse(
+                router.dispatchSlashCommand(shortenIx),
+                "Unregistered command must not dispatch when no disabled notice was recorded",
+            )
 
-            scoped.restoreDisabledCommands("curtly", setOf("shorten"))
-            assertEquals(setOf("shorten"), scoped.disabledCommandsFor("curtly"), "Scoped restoreDisabledCommands must delegate to the parent")
-
-            val ix = mockk<ChatInputCommandInteraction>(relaxed = true)
-            every { ix.command.rootName } returns "shorten"
-            assertTrue(scoped.dispatchSlashCommand(ix), "Disabled command dispatched via scoped router must hit the responder")
+            router.restoreDisabledCommands("curtly", setOf("shorten"))
+            assertEquals(setOf("shorten"), router.disabledCommandsFor("curtly"))
+            assertTrue(
+                router.dispatchSlashCommand(shortenIx),
+                "Restored disabled command must hit the disabled notice responder",
+            )
             assertEquals(listOf("shorten" to "curtly"), disabledReplies)
 
-            val btn = mockk<ButtonInteraction>(relaxed = true)
-            every { btn.componentId } returns "curtly:btn:go"
-            assertFalse(scoped.dispatchButton(btn), "Unregistered button prefix must return false via the scoped router")
+            val hostBtn = mockk<ButtonInteraction>(relaxed = true)
+            every { hostBtn.componentId } returns "host:btn:go"
+            assertTrue(router.dispatchButton(hostBtn), "Host button route must stay active")
+            val unregisteredBtn = mockk<ButtonInteraction>(relaxed = true)
+            every { unregisteredBtn.componentId } returns "curtly:btn:go"
+            assertFalse(router.dispatchButton(unregisteredBtn), "Unregistered button prefix must return false")
+
+            assertEquals(listOf("host:btn"), calls)
         }
 
     @Test
@@ -391,11 +412,13 @@ class InteractionRouterTest {
         }
 
     @Test
-    fun `scopedForPlugin returns lightweight delegating view without registry state`() {
+    fun `scopedForPlugin returns a registration-only InteractionRegistrar without host lifecycle methods`() {
         val router = InteractionRouter()
         val scoped = router.scopedForPlugin("undercover")
 
-        assertFalse(scoped is DefaultInteractionRouter, "Scoped view must not subclass DefaultInteractionRouter")
+        assertTrue(scoped is InteractionRegistrar, "Scoped handle must be an InteractionRegistrar")
+        assertFalse(scoped is InteractionRouter, "Scoped handle must not expose host lifecycle or dispatch methods")
+        assertFalse(scoped is DefaultInteractionRouter, "Scoped handle must not subclass DefaultInteractionRouter")
 
         val declaredFields = scoped.javaClass.declaredFields.associateBy({ it.name }) { it.type }
         assertEquals(setOf("parent", "ownerPlugin"), declaredFields.keys, "Scoped view must declare only parent and ownerPlugin fields")
