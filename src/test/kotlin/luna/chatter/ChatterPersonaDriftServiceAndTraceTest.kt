@@ -11,6 +11,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
@@ -317,28 +318,33 @@ class ChatterPersonaDriftServiceAndTraceTest {
                             "GEMINI_API_KEY" to "plugin-gemini-key",
                             "CHATTER_TIMEZONE" to "Asia/Tokyo",
                             "CHATTER_DRIFT_ENABLED" to "false",
+                            "CHATTER_SCHEDULE_ENABLED" to "false",
                         ),
                     ),
                 aiTraceRecorder = recorder,
             )
 
         val plugin = ChatterPlugin()
-        plugin.initialize(context)
+        try {
+            plugin.initialize(context)
 
-        val provider = assertNotNull(plugin.personaStateProvider)
-        assertTrue(provider is CircadianPersonaDrift)
-        assertEquals("Asia/Tokyo", provider.resolvedTimezone)
-        assertFalse(provider.enabled)
-        assertEquals(provider, plugin.service?.turnExecutor?.personaStateProvider)
+            assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in drift wiring test")
+            val provider = assertNotNull(plugin.personaStateProvider)
+            assertTrue(provider is CircadianPersonaDrift)
+            assertEquals("Asia/Tokyo", provider.resolvedTimezone)
+            assertFalse(provider.enabled)
+            assertEquals(provider, plugin.service?.turnExecutor?.personaStateProvider)
 
-        val state = provider.currentState(0.7)
-        assertFalse(state.driftEnabled)
-        assertNull(state.circadianPeriod)
-        assertNull(state.mood)
-        assertEquals(0.7, state.effectiveThreshold)
-
-        plugin.shutdown()
-        recorder.flushAndClose()
+            val state = provider.currentState(0.7)
+            assertFalse(state.driftEnabled)
+            assertNull(state.circadianPeriod)
+            assertNull(state.mood)
+            assertEquals(0.7, state.effectiveThreshold)
+        } finally {
+            plugin.shutdown()
+            context.pluginScope.cancel()
+            recorder.flushAndClose()
+        }
     }
 
     @Test
@@ -425,7 +431,10 @@ class ChatterPersonaDriftServiceAndTraceTest {
                 sqlite = mockk(relaxed = true),
                 env =
                     luna.config.EnvReader.of(
-                        mapOf("GEMINI_API_KEY" to "plugin-gemini-key"),
+                        mapOf(
+                            "GEMINI_API_KEY" to "plugin-gemini-key",
+                            "CHATTER_SCHEDULE_ENABLED" to "false",
+                        ),
                     ),
                 aiTraceRecorder = recorder,
             )
@@ -434,6 +443,7 @@ class ChatterPersonaDriftServiceAndTraceTest {
         try {
             plugin.initialize(context)
 
+            assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in default drift test")
             val provider = assertNotNull(plugin.personaStateProvider)
             assertTrue(provider is CircadianPersonaDrift, "ChatterPlugin should wire CircadianPersonaDrift")
             assertTrue(provider.enabled, "ChatterPlugin should keep circadian drift enabled by default")
@@ -441,6 +451,7 @@ class ChatterPersonaDriftServiceAndTraceTest {
             assertTrue(provider.currentState(0.70).driftEnabled, "Production plugin persona state should have driftEnabled=true")
         } finally {
             plugin.shutdown()
+            context.pluginScope.cancel()
             recorder.flushAndClose()
         }
     }

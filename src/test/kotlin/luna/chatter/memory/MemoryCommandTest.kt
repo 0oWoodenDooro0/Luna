@@ -16,6 +16,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import luna.chatter.ChatterPlugin
 import luna.core.LunaHost
@@ -450,12 +451,18 @@ class MemoryCommandTest {
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
                     sqlite = db,
+                    env = luna.config.EnvReader.of("CHATTER_SCHEDULE_ENABLED" to "false"),
                 )
-            plugin.initialize(context)
-            assertNotNull(plugin.memoryService)
-            assertNotNull(plugin.memoryService?.memoryStore)
-            assertNotNull(plugin.memoryService?.memoryCommand)
-            plugin.shutdown()
+            try {
+                plugin.initialize(context)
+                kotlin.test.assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in memory plugin test")
+                assertNotNull(plugin.memoryService)
+                assertNotNull(plugin.memoryService?.memoryStore)
+                assertNotNull(plugin.memoryService?.memoryCommand)
+            } finally {
+                plugin.shutdown()
+                context.pluginScope.cancel()
+            }
         }
 
     @Test
@@ -468,17 +475,19 @@ class MemoryCommandTest {
                     .apply { start() }
             pluginLogger.addAppender(appender)
 
+            val plugin = ChatterPlugin()
+            val failingSqlite = luna.sqlite.SqliteRuntime.fromDatabase(mockk(relaxed = true))
+            val context =
+                DefaultPluginContext(
+                    kord = mockk(relaxed = true),
+                    routing = mockk(relaxed = true),
+                    sqlite = failingSqlite,
+                    env = luna.config.EnvReader.of("CHATTER_SCHEDULE_ENABLED" to "false"),
+                )
             try {
-                val plugin = ChatterPlugin()
-                val failingSqlite = luna.sqlite.SqliteRuntime.fromDatabase(mockk(relaxed = true))
-                val context =
-                    DefaultPluginContext(
-                        kord = mockk(relaxed = true),
-                        routing = mockk(relaxed = true),
-                        sqlite = failingSqlite,
-                    )
                 plugin.initialize(context)
 
+                kotlin.test.assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in memory fail-open test")
                 kotlin.test.assertNull(plugin.memoryService)
                 assertNotNull(plugin.service)
                 assertTrue(
@@ -488,8 +497,9 @@ class MemoryCommandTest {
                     },
                     "Expected observable WARN log when ChatterMemoryService initialization fails",
                 )
-                plugin.shutdown()
             } finally {
+                plugin.shutdown()
+                context.pluginScope.cancel()
                 pluginLogger.detachAppender(appender)
             }
         }

@@ -14,6 +14,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonArray
@@ -53,19 +54,29 @@ class ChatterAiTraceServiceTest {
                 kord = mockKord,
                 routing = mockk(relaxed = true),
                 sqlite = mockk(relaxed = true),
-                env = luna.config.EnvReader.of(mapOf("GEMINI_API_KEY" to "plugin-gemini-key")),
+                env =
+                    luna.config.EnvReader.of(
+                        mapOf(
+                            "GEMINI_API_KEY" to "plugin-gemini-key",
+                            "CHATTER_SCHEDULE_ENABLED" to "false",
+                        ),
+                    ),
                 aiTraceRecorder = recorder,
             )
 
         val plugin = ChatterPlugin()
-        plugin.initialize(context)
+        try {
+            plugin.initialize(context)
 
-        assertSame(recorder, plugin.decisionClient?.traceRecorder)
-        assertSame(recorder, plugin.chatterGenerator?.traceRecorder)
-        assertSame(recorder, plugin.service?.traceRecorder)
-
-        plugin.shutdown()
-        recorder.flushAndClose()
+            assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in AI trace test")
+            assertSame(recorder, plugin.decisionClient?.traceRecorder)
+            assertSame(recorder, plugin.chatterGenerator?.traceRecorder)
+            assertSame(recorder, plugin.service?.traceRecorder)
+        } finally {
+            plugin.shutdown()
+            context.pluginScope.cancel()
+            recorder.flushAndClose()
+        }
     }
 
     @Test
@@ -99,14 +110,25 @@ class ChatterAiTraceServiceTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     sqlite = mockk(relaxed = true),
-                    env = luna.config.EnvReader.of(mapOf("GEMINI_API_KEY" to "k")),
+                    env =
+                        luna.config.EnvReader.of(
+                            mapOf(
+                                "GEMINI_API_KEY" to "k",
+                                "CHATTER_SCHEDULE_ENABLED" to "false",
+                            ),
+                        ),
                 )
 
-            plugin.initialize(context)
-            assertSame(customDecisionClient, plugin.decisionClient)
-            assertSame(customGenerator, plugin.chatterGenerator)
-            assertSame(customService, plugin.service)
-            plugin.shutdown()
+            try {
+                plugin.initialize(context)
+                assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in custom factory test")
+                assertSame(customDecisionClient, plugin.decisionClient)
+                assertSame(customGenerator, plugin.chatterGenerator)
+                assertSame(customService, plugin.service)
+            } finally {
+                plugin.shutdown()
+                context.pluginScope.cancel()
+            }
         }
 
     @Test
