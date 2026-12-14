@@ -12,6 +12,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import luna.plugin.DefaultPluginContext
@@ -22,6 +23,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -34,188 +36,163 @@ class ChatterServicePluginAndUrlTest {
     @AfterEach
     fun tearDown() = fixture.tearDown()
 
+    private suspend fun withChatterPlugin(
+        env: Map<String, String>,
+        block: suspend (ChatterPlugin) -> Unit,
+    ) {
+        val mockKord = mockk<Kord>(relaxed = true)
+        every { mockKord.coroutineContext } returns EmptyCoroutineContext
+        every { mockKord.events } returns MutableSharedFlow<Event>()
+        val context =
+            DefaultPluginContext(
+                kord = mockKord,
+                routing = mockk(relaxed = true),
+                sqlite = mockk(relaxed = true),
+                env = luna.config.EnvReader.of(env),
+            )
+        val plugin = ChatterPlugin()
+        try {
+            plugin.initialize(context)
+            block(plugin)
+        } finally {
+            plugin.shutdown()
+            context.pluginScope.cancel()
+        }
+    }
+
     @Test
     fun `chatter plugin initializes configuration and enables automatically when GEMINI_API_KEY is configured`() =
         runTest {
-            val mockKord = mockk<Kord>(relaxed = true)
-            val eventsFlow = MutableSharedFlow<Event>()
-            every { mockKord.coroutineContext } returns EmptyCoroutineContext
-            every { mockKord.events } returns eventsFlow
-
-            val env =
-                luna.config.EnvReader.of(
-                    mapOf(
-                        "GEMINI_API_KEY" to "gemini-secret-key-456",
-                        "CHATTER_DECISION_MODEL" to "gemini-decision-custom",
-                        "CHATTER_DECISION_THRESHOLD" to "0.85",
-                        "CHATTER_DECISION_TIMEOUT_SECONDS" to "15",
-                        "CHATTER_ALLOWED_CHANNELS" to "111,222",
-                        "CHATTER_COOLDOWN_SECONDS" to "45",
-                        "CHATTER_GEMINI_MODEL" to "gemini-3.5-flash-test",
-                        "CHATTER_REACTION_THRESHOLD" to "0.52",
-                    ),
+            withChatterPlugin(
+                mapOf(
+                    "GEMINI_API_KEY" to "gemini-secret-key-456",
+                    "CHATTER_DECISION_MODEL" to "gemini-decision-custom",
+                    "CHATTER_DECISION_THRESHOLD" to "0.85",
+                    "CHATTER_DECISION_TIMEOUT_SECONDS" to "15",
+                    "CHATTER_ALLOWED_CHANNELS" to "111,222",
+                    "CHATTER_COOLDOWN_SECONDS" to "45",
+                    "CHATTER_GEMINI_MODEL" to "gemini-3.5-flash-test",
+                    "CHATTER_REACTION_THRESHOLD" to "0.52",
+                    "CHATTER_SCHEDULE_ENABLED" to "false",
+                ),
+            ) { plugin ->
+                assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in config test")
+                assertTrue(plugin.isChatterEnabled, "ChatterPlugin should enable automatically when GEMINI_API_KEY is set")
+                assertNotNull(plugin.service)
+                assertEquals("gemini-secret-key-456", plugin.decisionClient?.config?.apiKey)
+                assertEquals(
+                    "gemini-decision-custom",
+                    plugin.decisionClient
+                        ?.config
+                        ?.decision
+                        ?.model,
                 )
-
-            val context =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = env,
+                assertEquals(
+                    0.85,
+                    plugin.decisionClient
+                        ?.config
+                        ?.decision
+                        ?.threshold,
                 )
-
-            val plugin = ChatterPlugin()
-            plugin.initialize(context)
-
-            assertTrue(plugin.isChatterEnabled, "ChatterPlugin should enable automatically when GEMINI_API_KEY is set")
-            assertNotNull(plugin.service)
-            assertEquals("gemini-secret-key-456", plugin.decisionClient?.config?.apiKey)
-            assertEquals(
-                "gemini-decision-custom",
-                plugin.decisionClient
-                    ?.config
-                    ?.decision
-                    ?.model,
-            )
-            assertEquals(
-                0.85,
-                plugin.decisionClient
-                    ?.config
-                    ?.decision
-                    ?.threshold,
-            )
-            assertEquals(
-                15_000L,
-                plugin.decisionClient
-                    ?.config
-                    ?.decision
-                    ?.timeoutMillis,
-            )
-            assertEquals("gemini-secret-key-456", plugin.chatterGenerator?.config?.apiKey)
-            assertEquals("gemini-3.5-flash-test", plugin.chatterGenerator?.config?.model)
-            assertEquals(0.52, plugin.chatterGenerator?.config?.reactionThreshold)
-            assertEquals(setOf(Snowflake(111L), Snowflake(222L)), plugin.filter?.allowedChannels)
-            assertEquals(45_000L, plugin.filter?.cooldownDurationMs)
-
-            plugin.shutdown()
+                assertEquals(
+                    15_000L,
+                    plugin.decisionClient
+                        ?.config
+                        ?.decision
+                        ?.timeoutMillis,
+                )
+                assertEquals("gemini-secret-key-456", plugin.chatterGenerator?.config?.apiKey)
+                assertEquals("gemini-3.5-flash-test", plugin.chatterGenerator?.config?.model)
+                assertEquals(0.52, plugin.chatterGenerator?.config?.reactionThreshold)
+                assertEquals(setOf(Snowflake(111L), Snowflake(222L)), plugin.filter?.allowedChannels)
+                assertEquals(45_000L, plugin.filter?.cooldownDurationMs)
+            }
         }
 
     @Test
     fun `chatter plugin wires CHATTER_DECISION_INSTRUCTIONS and CHATTER_DECISION_MESSAGE_COUNT to decisionClient, contextCollector, and service`() =
         runTest {
-            val mockKord = mockk<Kord>(relaxed = true)
-            val eventsFlow = MutableSharedFlow<Event>()
-            every { mockKord.coroutineContext } returns EmptyCoroutineContext
-            every { mockKord.events } returns eventsFlow
-
-            val customContext =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env =
-                        luna.config.EnvReader.of(
-                            mapOf(
-                                "GEMINI_API_KEY" to "gemini-secret-key-456",
-                                "CHATTER_DECISION_INSTRUCTIONS" to "Custom plugin decision instructions for Luna",
-                                "CHATTER_DECISION_MESSAGE_COUNT" to "32",
-                            ),
-                        ),
+            withChatterPlugin(
+                mapOf(
+                    "GEMINI_API_KEY" to "gemini-secret-key-456",
+                    "CHATTER_DECISION_INSTRUCTIONS" to "Custom plugin decision instructions for Luna",
+                    "CHATTER_DECISION_MESSAGE_COUNT" to "32",
+                    "CHATTER_SCHEDULE_ENABLED" to "false",
+                ),
+            ) { customPlugin ->
+                assertNull(customPlugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in decision wiring test")
+                assertEquals(
+                    "Custom plugin decision instructions for Luna",
+                    customPlugin.decisionClient
+                        ?.config
+                        ?.decision
+                        ?.instructions,
                 )
-
-            val customPlugin = ChatterPlugin()
-            customPlugin.initialize(customContext)
-
-            assertEquals(
-                "Custom plugin decision instructions for Luna",
-                customPlugin.decisionClient
-                    ?.config
-                    ?.decision
-                    ?.instructions,
-            )
-            assertEquals("Custom plugin decision instructions for Luna", customPlugin.decisionClient?.defaultInstructions)
-            assertEquals(
-                32,
-                customPlugin.decisionClient
-                    ?.config
-                    ?.decision
-                    ?.decisionMessageCount,
-            )
-            assertEquals(32, customPlugin.contextCollector?.decisionMessageCount)
-            assertEquals(
-                32,
-                customPlugin.service
-                    ?.turnExecutor
-                    ?.contextCollector
-                    ?.decisionMessageCount,
-            )
-            customPlugin.shutdown()
-
-            val defaultContext =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = luna.config.EnvReader.of(mapOf("GEMINI_API_KEY" to "gemini-secret-key-456")),
+                assertEquals("Custom plugin decision instructions for Luna", customPlugin.decisionClient?.defaultInstructions)
+                assertEquals(
+                    32,
+                    customPlugin.decisionClient
+                        ?.config
+                        ?.decision
+                        ?.decisionMessageCount,
                 )
+                assertEquals(32, customPlugin.contextCollector?.decisionMessageCount)
+                assertEquals(
+                    32,
+                    customPlugin.service
+                        ?.turnExecutor
+                        ?.contextCollector
+                        ?.decisionMessageCount,
+                )
+            }
 
-            val defaultPlugin = ChatterPlugin()
-            defaultPlugin.initialize(defaultContext)
-
-            assertEquals(
-                GeminiDecisionClient.DEFAULT_INSTRUCTIONS,
-                defaultPlugin.decisionClient
-                    ?.config
-                    ?.decision
-                    ?.instructions,
-            )
-            assertEquals(GeminiDecisionClient.DEFAULT_INSTRUCTIONS, defaultPlugin.decisionClient?.defaultInstructions)
-            assertEquals(
-                15,
-                defaultPlugin.decisionClient
-                    ?.config
-                    ?.decision
-                    ?.decisionMessageCount,
-            )
-            assertEquals(15, defaultPlugin.contextCollector?.decisionMessageCount)
-            assertEquals(
-                15,
-                defaultPlugin.service
-                    ?.turnExecutor
-                    ?.contextCollector
-                    ?.decisionMessageCount,
-            )
-            defaultPlugin.shutdown()
+            withChatterPlugin(
+                mapOf(
+                    "GEMINI_API_KEY" to "gemini-secret-key-456",
+                    "CHATTER_SCHEDULE_ENABLED" to "false",
+                ),
+            ) { defaultPlugin ->
+                assertNull(defaultPlugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in default decision test")
+                assertEquals(
+                    GeminiDecisionClient.DEFAULT_INSTRUCTIONS,
+                    defaultPlugin.decisionClient
+                        ?.config
+                        ?.decision
+                        ?.instructions,
+                )
+                assertEquals(GeminiDecisionClient.DEFAULT_INSTRUCTIONS, defaultPlugin.decisionClient?.defaultInstructions)
+                assertEquals(
+                    15,
+                    defaultPlugin.decisionClient
+                        ?.config
+                        ?.decision
+                        ?.decisionMessageCount,
+                )
+                assertEquals(15, defaultPlugin.contextCollector?.decisionMessageCount)
+                assertEquals(
+                    15,
+                    defaultPlugin.service
+                        ?.turnExecutor
+                        ?.contextCollector
+                        ?.decisionMessageCount,
+                )
+            }
         }
 
     @Test
     fun `chatter plugin remains disabled when CHATTER_ENABLED is false even with GEMINI_API_KEY configured`() =
         runTest {
-            val mockKord = mockk<Kord>(relaxed = true)
-            val eventsFlow = MutableSharedFlow<Event>()
-            every { mockKord.coroutineContext } returns EmptyCoroutineContext
-            every { mockKord.events } returns eventsFlow
-
-            val context =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env =
-                        luna.config.EnvReader.of(
-                            mapOf(
-                                "GEMINI_API_KEY" to "gemini-secret-key-456",
-                                "CHATTER_ENABLED" to "false",
-                            ),
-                        ),
-                )
-
-            val plugin = ChatterPlugin()
-            plugin.initialize(context)
-
-            assertFalse(plugin.isChatterEnabled)
-            assertFalse(plugin.filter?.enabled ?: true)
-            plugin.shutdown()
+            withChatterPlugin(
+                mapOf(
+                    "GEMINI_API_KEY" to "gemini-secret-key-456",
+                    "CHATTER_ENABLED" to "false",
+                    "CHATTER_SCHEDULE_ENABLED" to "false",
+                ),
+            ) { plugin ->
+                assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled when CHATTER_ENABLED=false")
+                assertFalse(plugin.isChatterEnabled)
+                assertFalse(plugin.filter?.enabled ?: true)
+            }
         }
 
     @Test
@@ -253,21 +230,11 @@ class ChatterServicePluginAndUrlTest {
     @Test
     fun `chatter plugin skips registration and runs in disabled mode when GEMINI_API_KEY is blank`() =
         runTest {
-            val mockKord = mockk<Kord>(relaxed = true)
-            val context =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = luna.config.EnvReader.of(mapOf("CHATTER_ENABLED" to "true")),
-                )
-
-            val plugin = ChatterPlugin()
-            plugin.initialize(context)
-
-            assertFalse(plugin.isChatterEnabled)
-            assertEquals("", plugin.decisionClient?.config?.apiKey)
-            plugin.shutdown()
+            withChatterPlugin(mapOf("CHATTER_ENABLED" to "true")) { plugin ->
+                assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled when GEMINI_API_KEY is blank")
+                assertFalse(plugin.isChatterEnabled)
+                assertEquals("", plugin.decisionClient?.config?.apiKey)
+            }
         }
 
     @Test
@@ -292,17 +259,23 @@ class ChatterServicePluginAndUrlTest {
                         env =
                             luna.config.EnvReader.of(
                                 "GEMINI_API_KEY" to "gemini-secret-key-456",
+                                "CHATTER_SCHEDULE_ENABLED" to "false",
                                 key to value,
                             ),
                     )
                 val plugin = ChatterPlugin()
-                val ex =
-                    kotlin.test.assertFailsWith<luna.config.ConfigValidationException>(
-                        "Expected ConfigValidationException for $key=$value",
-                    ) {
-                        plugin.initialize(context)
-                    }
-                assertTrue(ex.message?.contains(key) == true, "Expected error message to mention $key: ${ex.message}")
+                try {
+                    val ex =
+                        kotlin.test.assertFailsWith<luna.config.ConfigValidationException>(
+                            "Expected ConfigValidationException for $key=$value",
+                        ) {
+                            plugin.initialize(context)
+                        }
+                    assertTrue(ex.message?.contains(key) == true, "Expected error message to mention $key: ${ex.message}")
+                } finally {
+                    plugin.shutdown()
+                    context.pluginScope.cancel()
+                }
             }
         }
 
@@ -418,72 +391,54 @@ class ChatterServicePluginAndUrlTest {
     @Test
     fun `chatter plugin resolves YOUTUBE_API_KEY and SUMMARY_MAX_IMAGES and wires ChatterContextCollector`() =
         runTest {
-            val mockKord = mockk<Kord>(relaxed = true)
-            val eventsFlow = MutableSharedFlow<Event>()
-            every { mockKord.coroutineContext } returns EmptyCoroutineContext
-            every { mockKord.events } returns eventsFlow
+            withChatterPlugin(
+                mapOf(
+                    "GEMINI_API_KEY" to "gemini-secret",
+                    "YOUTUBE_API_KEY" to "yt-secret-key",
+                    "SUMMARY_MAX_IMAGES" to "6",
+                    "GEMINI_SEARCH_GROUNDING_ENABLED" to "false",
+                    "GEMINI_URL_CONTEXT_ENABLED" to "false",
+                    "CHATTER_DEBOUNCE_SECONDS" to "3.0",
+                    "CHATTER_MENTION_DEBOUNCE_SECONDS" to "0.8",
+                    "CHATTER_DEBOUNCE_MAX_SECONDS" to "6.5",
+                    "CHATTER_MAX_INTERRUPTS" to "4",
+                    "CHATTER_SCHEDULE_ENABLED" to "false",
+                ),
+            ) { customPlugin ->
+                assertNull(customPlugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in collector wiring test")
+                assertEquals(6, customPlugin.maxImages)
+                assertEquals(6, customPlugin.contextCollector?.maxImages)
+                assertSame(customPlugin.contextCollector, customPlugin.service?.turnExecutor?.contextCollector)
+                assertFalse(customPlugin.chatterGenerator?.config?.searchGroundingEnabled ?: true)
+                assertFalse(customPlugin.chatterGenerator?.config?.urlContextEnabled ?: true)
+                assertSame(customPlugin.burstCoordinator, customPlugin.service?.burstCoordinator)
+                assertEquals(3_000L, customPlugin.burstCoordinator?.debounceMs)
+                assertEquals(800L, customPlugin.burstCoordinator?.mentionDebounceMs)
+                assertEquals(6_500L, customPlugin.burstCoordinator?.maxDebounceMs)
+                assertEquals(4, customPlugin.burstCoordinator?.maxInterrupts)
+            }
 
-            val customContext =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env =
-                        luna.config.EnvReader.of(
-                            mapOf(
-                                "GEMINI_API_KEY" to "gemini-secret",
-                                "YOUTUBE_API_KEY" to "yt-secret-key",
-                                "SUMMARY_MAX_IMAGES" to "6",
-                                "GEMINI_SEARCH_GROUNDING_ENABLED" to "false",
-                                "GEMINI_URL_CONTEXT_ENABLED" to "false",
-                                "CHATTER_DEBOUNCE_SECONDS" to "3.0",
-                                "CHATTER_MENTION_DEBOUNCE_SECONDS" to "0.8",
-                                "CHATTER_DEBOUNCE_MAX_SECONDS" to "6.5",
-                                "CHATTER_MAX_INTERRUPTS" to "4",
-                            ),
-                        ),
-                )
-
-            val customPlugin = ChatterPlugin()
-            customPlugin.initialize(customContext)
-
-            assertEquals(6, customPlugin.maxImages)
-            assertEquals(6, customPlugin.contextCollector?.maxImages)
-            assertSame(customPlugin.contextCollector, customPlugin.service?.turnExecutor?.contextCollector)
-            assertFalse(customPlugin.chatterGenerator?.config?.searchGroundingEnabled ?: true)
-            assertFalse(customPlugin.chatterGenerator?.config?.urlContextEnabled ?: true)
-            assertSame(customPlugin.burstCoordinator, customPlugin.service?.burstCoordinator)
-            assertEquals(3_000L, customPlugin.burstCoordinator?.debounceMs)
-            assertEquals(800L, customPlugin.burstCoordinator?.mentionDebounceMs)
-            assertEquals(6_500L, customPlugin.burstCoordinator?.maxDebounceMs)
-            assertEquals(4, customPlugin.burstCoordinator?.maxInterrupts)
-            customPlugin.shutdown()
-
-            val defaultContext =
-                DefaultPluginContext(
-                    kord = mockKord,
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = luna.config.EnvReader.of(mapOf("GEMINI_API_KEY" to "gemini-secret")),
-                )
-
-            val defaultPlugin = ChatterPlugin()
-            defaultPlugin.initialize(defaultContext)
-
-            assertEquals(10, defaultPlugin.maxImages)
-            assertEquals(10, defaultPlugin.contextCollector?.maxImages)
-            assertSame(defaultPlugin.contextCollector, defaultPlugin.service?.turnExecutor?.contextCollector)
-            assertTrue(defaultPlugin.chatterGenerator?.config?.searchGroundingEnabled ?: false)
-            assertTrue(defaultPlugin.chatterGenerator?.config?.urlContextEnabled ?: false)
-            assertEquals(30_000L, defaultPlugin.filter?.cooldownDurationMs)
-            assertEquals(30_000L, defaultPlugin.cooldownCache?.defaultCooldownDurationMs)
-            assertNotNull(defaultPlugin.burstCoordinator)
-            assertSame(defaultPlugin.burstCoordinator, defaultPlugin.service?.burstCoordinator)
-            assertEquals(2_500L, defaultPlugin.burstCoordinator?.debounceMs)
-            assertEquals(1_200L, defaultPlugin.burstCoordinator?.mentionDebounceMs)
-            assertEquals(7_000L, defaultPlugin.burstCoordinator?.maxDebounceMs)
-            assertEquals(2, defaultPlugin.burstCoordinator?.maxInterrupts)
-            defaultPlugin.shutdown()
+            withChatterPlugin(
+                mapOf(
+                    "GEMINI_API_KEY" to "gemini-secret",
+                    "CHATTER_SCHEDULE_ENABLED" to "false",
+                ),
+            ) { defaultPlugin ->
+                assertNull(defaultPlugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in default collector test")
+                assertEquals(10, defaultPlugin.maxImages)
+                assertEquals(10, defaultPlugin.contextCollector?.maxImages)
+                assertSame(defaultPlugin.contextCollector, defaultPlugin.service?.turnExecutor?.contextCollector)
+                assertTrue(defaultPlugin.chatterGenerator?.config?.searchGroundingEnabled ?: false)
+                assertTrue(defaultPlugin.chatterGenerator?.config?.urlContextEnabled ?: false)
+                assertEquals(30_000L, defaultPlugin.filter?.cooldownDurationMs)
+                assertEquals(30_000L, defaultPlugin.cooldownCache?.defaultCooldownDurationMs)
+                assertNotNull(defaultPlugin.burstCoordinator)
+                assertSame(defaultPlugin.burstCoordinator, defaultPlugin.service?.burstCoordinator)
+                assertEquals(2_500L, defaultPlugin.burstCoordinator?.debounceMs)
+                assertEquals(1_200L, defaultPlugin.burstCoordinator?.mentionDebounceMs)
+                assertEquals(7_000L, defaultPlugin.burstCoordinator?.maxDebounceMs)
+                assertEquals(2, defaultPlugin.burstCoordinator?.maxInterrupts)
+            }
         }
 
     @Test

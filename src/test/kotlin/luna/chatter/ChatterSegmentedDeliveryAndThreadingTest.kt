@@ -14,6 +14,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceTimeBy
@@ -30,6 +31,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -425,25 +427,35 @@ class ChatterSegmentedDeliveryAndThreadingTest {
                     kord = mockKord,
                     routing = mockk(relaxed = true),
                     sqlite = mockk(relaxed = true),
-                    env = luna.config.EnvReader.of(mapOf("GEMINI_API_KEY" to "test-key")),
+                    env =
+                        luna.config.EnvReader.of(
+                            mapOf(
+                                "GEMINI_API_KEY" to "test-key",
+                                "CHATTER_SCHEDULE_ENABLED" to "false",
+                            ),
+                        ),
                 )
 
             val plugin = ChatterPlugin()
-            plugin.initialize(context)
+            try {
+                plugin.initialize(context)
 
-            val service = assertNotNull(plugin.service)
-            assertEquals(KordChatterChannelAdapter, service.turnExecutor.channelPort)
+                assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in channel adapter test")
+                val service = assertNotNull(plugin.service)
+                assertEquals(KordChatterChannelAdapter, service.turnExecutor.channelPort)
 
-            val mockChannel = mockk<MessageChannel>(relaxed = true)
-            val triggerMsg = fixture.createMockMessage(id = 700L, channelId = 800L)
-            val after1 = fixture.createMockMessage(id = 701L, channelId = 800L, content = "after 1")
-            val after2 = fixture.createMockMessage(id = 702L, channelId = 800L, content = "after 2")
-            every { triggerMsg.channel } returns mockChannel
-            every { mockChannel.getMessagesAfter(Snowflake(700L), 10) } returns flowOf(after1, after2)
+                val mockChannel = mockk<MessageChannel>(relaxed = true)
+                val triggerMsg = fixture.createMockMessage(id = 700L, channelId = 800L)
+                val after1 = fixture.createMockMessage(id = 701L, channelId = 800L, content = "after 1")
+                val after2 = fixture.createMockMessage(id = 702L, channelId = 800L, content = "after 2")
+                every { triggerMsg.channel } returns mockChannel
+                every { mockChannel.getMessagesAfter(Snowflake(700L), 10) } returns flowOf(after1, after2)
 
-            val fetched = service.turnExecutor.channelPort.fetchMessagesAfter(triggerMsg, 10)
-            assertEquals(listOf(after1, after2), fetched)
-
-            plugin.shutdown()
+                val fetched = service.turnExecutor.channelPort.fetchMessagesAfter(triggerMsg, 10)
+                assertEquals(listOf(after1, after2), fetched)
+            } finally {
+                plugin.shutdown()
+                context.pluginScope.cancel()
+            }
         }
 }

@@ -38,8 +38,9 @@ class ChatterPlugin(
     private val decisionClientFactory: ((ChatterConfig) -> GeminiDecisionClient)? = null,
     private val generatorFactory: ((ChatterConfig) -> ChatterGenerator)? = null,
     private val serviceFactory: ((ChatterService) -> ChatterService)? = null,
+    private val httpClientFactory: (() -> HttpClient)? = null,
 ) : LunaPlugin {
-    constructor() : this(null, null, null)
+    constructor() : this(null, null, null, null)
 
     override val name: String = "chatter"
 
@@ -103,7 +104,7 @@ class ChatterPlugin(
         this.maxImages = chatterConfig.maxImages
 
         val traceRecorder = context.aiTraceRecorder
-        val httpClient = GeminiHttpClientFactory.create().also { this.sharedHttpClient = it }
+        val httpClient = (httpClientFactory?.invoke() ?: GeminiHttpClientFactory.create()).also { this.sharedHttpClient = it }
 
         val client =
             decisionClientFactory?.invoke(chatterConfig)

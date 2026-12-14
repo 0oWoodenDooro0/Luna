@@ -8,8 +8,14 @@ import dev.kord.common.entity.Snowflake
 import dev.kord.core.Kord
 import dev.kord.core.entity.interaction.ChatInputCommandInteraction
 import dev.kord.core.event.Event
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,13 +23,18 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import luna.chatter.ChatterPlugin
 import luna.config.EnvReader
 import luna.core.LunaHost
+import luna.core.ai.GeminiHttpClientFactory
 import luna.plugin.DefaultPluginContext
 import luna.plugin.InteractionRouter
 import luna.sqlite.SqliteRuntime
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -35,6 +46,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class ChatterPluginScheduleTest {
     @TempDir
@@ -55,12 +67,77 @@ class ChatterPluginScheduleTest {
                 vecExtensionPath = tempDir.resolve("missing-vec0.so").toString(),
             ).also { openedRuntimes += it }
 
+    private fun mockScheduleInteractionResponse(): String {
+        val scheduleJson =
+            """
+            {
+              "summary": "Deterministic test schedule",
+              "blocks": [
+                {
+                  "startMinute": 0,
+                  "endMinute": 480,
+                  "activityTitle": "Sleep",
+                  "activityDetail": "Rest overnight",
+                  "statusText": "Sleeping",
+                  "availability": "SLEEPING"
+                },
+                {
+                  "startMinute": 480,
+                  "endMinute": 1440,
+                  "activityTitle": "Chatting",
+                  "activityDetail": "Available in channel",
+                  "statusText": "Available",
+                  "availability": "AVAILABLE"
+                }
+              ]
+            }
+            """.trimIndent()
+        return buildJsonObject {
+            put("id", "int-plugin-schedule-test")
+            put("status", "completed")
+            put(
+                "steps",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("type", "model_output")
+                            put(
+                                "content",
+                                buildJsonArray {
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "text")
+                                            put("text", scheduleJson)
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }.toString()
+    }
+
     @Test
     fun `ChatterPlugin initializes and starts DailyScheduleCoordinator when schedule is enabled`() =
         runTest {
             val sqlite = openSqlite("plugin-schedule-enabled.db")
+            val interceptedRequestUrl = CompletableDeferred<String>()
+            val mockEngine =
+                MockEngine { request ->
+                    interceptedRequestUrl.complete(request.url.toString())
+                    respond(
+                        content = mockScheduleInteractionResponse(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
 
-            val plugin = ChatterPlugin()
+            val plugin =
+                ChatterPlugin(
+                    httpClientFactory = { GeminiHttpClientFactory.create(engine = mockEngine) },
+                )
             val context =
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
@@ -76,15 +153,31 @@ class ChatterPluginScheduleTest {
                         ),
                 )
 
-            plugin.initialize(context)
+            try {
+                plugin.initialize(context)
 
-            val coordinator = assertNotNull(plugin.scheduleCoordinator, "Expected scheduleCoordinator to be initialized")
-            assertTrue(coordinator.isEnabled(), "Coordinator should be enabled when CHATTER_SCHEDULE_ENABLED=true")
-            assertSame(coordinator, plugin.service?.scheduleProvider)
-            assertNotNull(plugin.service?.scheduleStore)
+                val coordinator = assertNotNull(plugin.scheduleCoordinator, "Expected scheduleCoordinator to be initialized")
+                assertTrue(coordinator.isEnabled(), "Coordinator should be enabled when CHATTER_SCHEDULE_ENABLED=true")
+                assertSame(coordinator, plugin.service?.scheduleProvider)
+                assertNotNull(plugin.service?.scheduleStore)
 
-            plugin.shutdown()
-            assertNull(plugin.scheduleCoordinator)
+                val requestUrl =
+                    withContext(Dispatchers.Default) {
+                        withTimeout(5.seconds) {
+                            interceptedRequestUrl.await()
+                        }
+                    }
+                assertTrue(
+                    requestUrl.contains("/v1beta/interactions"),
+                    "Expected DailyScheduleCoordinator startup to route schedule generation through injected HttpClient, got: $requestUrl",
+                )
+
+                plugin.shutdown()
+                assertNull(plugin.scheduleCoordinator)
+            } finally {
+                plugin.shutdown()
+                context.pluginScope.cancel()
+            }
         }
 
     @Test
@@ -94,24 +187,31 @@ class ChatterPluginScheduleTest {
             val appender = ListAppender<ILoggingEvent>().apply { start() }
             pluginLogger.addAppender(appender)
 
-            try {
-                val plugin = ChatterPlugin()
-                val failingSqlite = SqliteRuntime.fromDatabase(mockk(relaxed = true))
-                val context =
-                    DefaultPluginContext(
-                        kord = mockk(relaxed = true),
-                        routing = mockk(relaxed = true),
-                        sqlite = failingSqlite,
-                        env =
-                            EnvReader.of(
-                                mapOf(
-                                    "GEMINI_API_KEY" to "test-key",
-                                    "CHATTER_ENABLED" to "true",
-                                    "CHATTER_SCHEDULE_ENABLED" to "true",
-                                ),
+            val plugin =
+                ChatterPlugin(
+                    httpClientFactory = {
+                        GeminiHttpClientFactory.create(
+                            engine = MockEngine { error("Unexpected outbound HTTP call in DailyScheduleStore fail-open test") },
+                        )
+                    },
+                )
+            val failingSqlite = SqliteRuntime.fromDatabase(mockk(relaxed = true))
+            val context =
+                DefaultPluginContext(
+                    kord = mockk(relaxed = true),
+                    routing = mockk(relaxed = true),
+                    sqlite = failingSqlite,
+                    env =
+                        EnvReader.of(
+                            mapOf(
+                                "GEMINI_API_KEY" to "test-key",
+                                "CHATTER_ENABLED" to "true",
+                                "CHATTER_SCHEDULE_ENABLED" to "true",
                             ),
-                    )
+                        ),
+                )
 
+            try {
                 plugin.initialize(context)
 
                 assertNull(plugin.scheduleCoordinator)
@@ -122,9 +222,9 @@ class ChatterPluginScheduleTest {
                     },
                     "Expected observable WARN log when DailyScheduleCoordinator initialization fails",
                 )
-
-                plugin.shutdown()
             } finally {
+                plugin.shutdown()
+                context.pluginScope.cancel()
                 pluginLogger.detachAppender(appender)
             }
         }
@@ -150,14 +250,19 @@ class ChatterPluginScheduleTest {
                         ),
                 )
 
-            plugin.initialize(context)
+            try {
+                plugin.initialize(context)
 
-            assertNull(plugin.scheduleCoordinator)
-            val scheduleCommand = assertNotNull(plugin.scheduleCommand, "Expected scheduleCommand to be initialized")
-            assertEquals("schedule", scheduleCommand.name)
+                assertNull(plugin.scheduleCoordinator)
+                val scheduleCommand = assertNotNull(plugin.scheduleCommand, "Expected scheduleCommand to be initialized")
+                assertEquals("schedule", scheduleCommand.name)
 
-            plugin.shutdown()
-            assertNull(plugin.scheduleCommand)
+                plugin.shutdown()
+                assertNull(plugin.scheduleCommand)
+            } finally {
+                plugin.shutdown()
+                context.pluginScope.cancel()
+            }
         }
 
     @Test
@@ -185,12 +290,16 @@ class ChatterPluginScheduleTest {
                         ),
                 )
 
-            plugin.initialize(context)
+            try {
+                plugin.initialize(context)
 
-            val generator = assertNotNull(plugin.chatterGenerator, "Expected chatterGenerator to be initialized")
-            assertEquals("999123456", generator.kordSelfIdProvider())
-
-            plugin.shutdown()
+                assertNull(plugin.scheduleCoordinator)
+                val generator = assertNotNull(plugin.chatterGenerator, "Expected chatterGenerator to be initialized")
+                assertEquals("999123456", generator.kordSelfIdProvider())
+            } finally {
+                plugin.shutdown()
+                context.pluginScope.cancel()
+            }
         }
 
     @Test
@@ -226,40 +335,44 @@ class ChatterPluginScheduleTest {
                     pluginScope = pluginScope,
                 )
 
-            plugin.initialize(context)
+            try {
+                plugin.initialize(context)
+                assertNull(plugin.scheduleCoordinator)
 
-            val scheduleIx =
-                mockk<ChatInputCommandInteraction>(relaxed = true) {
-                    every { command.rootName } returns "schedule"
-                }
-            val memoryIx =
-                mockk<ChatInputCommandInteraction>(relaxed = true) {
-                    every { command.rootName } returns "memory"
-                }
-            val otherIx =
-                mockk<ChatInputCommandInteraction>(relaxed = true) {
-                    every { command.rootName } returns "other"
-                }
+                val scheduleIx =
+                    mockk<ChatInputCommandInteraction>(relaxed = true) {
+                        every { command.rootName } returns "schedule"
+                    }
+                val memoryIx =
+                    mockk<ChatInputCommandInteraction>(relaxed = true) {
+                        every { command.rootName } returns "memory"
+                    }
+                val otherIx =
+                    mockk<ChatInputCommandInteraction>(relaxed = true) {
+                        every { command.rootName } returns "other"
+                    }
 
-            assertTrue(
-                router.dispatchSlashCommand(scheduleIx),
-                "schedule command should route through InteractionRouter",
-            )
-            assertTrue(
-                router.dispatchSlashCommand(memoryIx),
-                "memory command should route through InteractionRouter",
-            )
-            assertFalse(
-                router.dispatchSlashCommand(otherIx),
-                "Unrelated command should not match ChatterPlugin routes",
-            )
+                assertTrue(
+                    router.dispatchSlashCommand(scheduleIx),
+                    "schedule command should route through InteractionRouter",
+                )
+                assertTrue(
+                    router.dispatchSlashCommand(memoryIx),
+                    "memory command should route through InteractionRouter",
+                )
+                assertFalse(
+                    router.dispatchSlashCommand(otherIx),
+                    "Unrelated command should not match ChatterPlugin routes",
+                )
 
-            // Cancelling pluginScope must cancel all Kord event listeners registered by ChatterPlugin
-            assertTrue(eventsFlow.subscriptionCount.value > 0, "Expected active Kord event listeners before pluginScope cancel")
-            pluginScope.cancel()
-            assertEquals(0, eventsFlow.subscriptionCount.value)
-
-            plugin.shutdown()
-            kordJob.cancel()
+                // Cancelling pluginScope must cancel all Kord event listeners registered by ChatterPlugin
+                assertTrue(eventsFlow.subscriptionCount.value > 0, "Expected active Kord event listeners before pluginScope cancel")
+                pluginScope.cancel()
+                assertEquals(0, eventsFlow.subscriptionCount.value)
+            } finally {
+                plugin.shutdown()
+                pluginScope.cancel()
+                kordJob.cancel()
+            }
         }
 }

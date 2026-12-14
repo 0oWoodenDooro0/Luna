@@ -5,6 +5,7 @@ import dev.kord.core.Kord
 import dev.kord.core.entity.ReactionEmoji
 import io.ktor.server.routing.Routing
 import io.mockk.mockk
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import luna.chatter.ChatterPlugin
 import luna.chatter.GuildCustomEmoji
@@ -20,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ChatterEmojiServiceCadenceAndReactionTest {
@@ -168,11 +170,13 @@ class ChatterEmojiServiceCadenceAndReactionTest {
                         luna.config.EnvReader.of(
                             "GEMINI_API_KEY" to "plugin-key",
                             "CHATTER_ENABLED" to "false",
+                            "CHATTER_SCHEDULE_ENABLED" to "false",
                         ),
                 )
             val plugin = ChatterPlugin()
-            plugin.initialize(context)
             try {
+                plugin.initialize(context)
+                assertNull(plugin.scheduleCoordinator, "DailyScheduleCoordinator must remain disabled in emoji wiring test")
                 val wired = assertNotNull(plugin.emojiService)
                 assertTrue(
                     wired === plugin.service?.emojiService,
@@ -180,6 +184,7 @@ class ChatterEmojiServiceCadenceAndReactionTest {
                 )
             } finally {
                 plugin.shutdown()
+                context.pluginScope.cancel()
             }
         }
 }
