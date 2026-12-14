@@ -304,7 +304,14 @@ class BoundedStartupAlertBufferTest {
             io.mockk.every { mockKord.coroutineContext } returns
                 (Dispatchers.Default + SupervisorJob())
 
-            val testSqlite = io.mockk.mockk<luna.sqlite.SqliteRuntime>(relaxed = true)
+            val testSqlite =
+                luna.sqlite.SqliteRuntime.fromDatabase(
+                    org.jetbrains.exposed.v1.jdbc.Database.connect(
+                        "jdbc:h2:mem:startup_alert_1_${java.util.UUID.randomUUID()};DB_CLOSE_DELAY=-1;",
+                        driver = "org.h2.Driver",
+                    ),
+                )
+            luna.plugin.PluginStateStorage(testSqlite).setEnabled("startup-test-plugin", enabled = true)
             val failingInitLogger = LoggerFactory.getLogger("luna.core.TestStartupPlugin")
             val testPlugin =
                 object : LunaPlugin {
@@ -332,7 +339,6 @@ class BoundedStartupAlertBufferTest {
                             "DISCORD_CLIENT_SECRET" to "dummy_client_secret",
                             "ERROR_NOTIFY_DISCORD_USER_IDS" to "999888777666555444",
                             "UNKNOWN_DRIFT_STARTUP_KEY" to "drift-value",
-                            "PLUGINS_STARTUP_TEST_PLUGIN_ENABLED" to "true",
                         ),
                     customSqliteRuntime = testSqlite,
                     pluginLoader = PluginLoader(plugins = listOf(testPlugin)),
@@ -383,7 +389,14 @@ class BoundedStartupAlertBufferTest {
         runTest {
             val dmAttempts = AtomicInteger(0)
             val mockKord = io.mockk.mockk<dev.kord.core.Kord>(relaxed = true)
-            val testSqlite = io.mockk.mockk<luna.sqlite.SqliteRuntime>(relaxed = true)
+            val testSqlite =
+                luna.sqlite.SqliteRuntime.fromDatabase(
+                    org.jetbrains.exposed.v1.jdbc.Database.connect(
+                        "jdbc:h2:mem:startup_alert_2_${java.util.UUID.randomUUID()};DB_CLOSE_DELAY=-1;",
+                        driver = "org.h2.Driver",
+                    ),
+                )
+            luna.plugin.PluginStateStorage(testSqlite).setEnabled("broken-startup-plugin", enabled = true)
             val brokenPlugin =
                 object : LunaPlugin {
                     override val name: String = "broken-startup-plugin"
@@ -407,7 +420,6 @@ class BoundedStartupAlertBufferTest {
                             "DISCORD_CLIENT_ID" to "dummy_client_id",
                             "DISCORD_CLIENT_SECRET" to "dummy_client_secret",
                             "ERROR_NOTIFY_DISCORD_USER_IDS" to "999888777666555444",
-                            "PLUGINS_BROKEN_STARTUP_PLUGIN_ENABLED" to "true",
                         ),
                     customSqliteRuntime = testSqlite,
                     pluginLoader = PluginLoader(plugins = listOf(brokenPlugin)),

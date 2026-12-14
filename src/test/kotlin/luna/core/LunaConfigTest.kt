@@ -342,7 +342,7 @@ class LunaConfigTest {
                     "SUMMARY_EMOJI" to "✨",
                     "SUMMARY_MAX_HISTORY_MESSAGES" to 60,
                     "GEMINI_API_KEY" to "ai_key",
-                    "PLUGINS_CURTLY_ENABLED" to "true",
+                    "LUNA_ADMIN_DISCORD_USER_IDS" to "123456789012345678",
                     "JAVA_TOOL_OPTIONS" to "-Xmx384m -XX:+UseSerialGC",
                 )
 
@@ -365,10 +365,11 @@ class LunaConfigTest {
                         put("curtly.baseUrl", "https://short.custom/s/")
                         put("DISCORD_APP_ID", "app_id_val")
                         put("PLUGINS_CURTLY_BASE_URL", "https://short.custom/s/")
+                        put("PLUGINS_CURTLY_ENABLED", "true")
                     },
                 )
             assertEquals(
-                listOf("curtly.baseUrl", "DISCORD_APP_ID", "PLUGINS_CURTLY_BASE_URL"),
+                listOf("curtly.baseUrl", "DISCORD_APP_ID", "PLUGINS_CURTLY_BASE_URL", "PLUGINS_CURTLY_ENABLED"),
                 legacyResult.unknownKeys,
             )
         } finally {

@@ -340,4 +340,13 @@ _Avoid_: Event bus, command registry, Discord handler map
 The shared persistence execution boundary in `:libs:sqlite` that owns bounded SQLite WAL connection pooling (one serialized writer plus lazily created read-only readers), one-time PRAGMA and native extension initialization, `Dispatchers.IO` offloading, and graceful shutdown across `Luna Host`, `Shared MCP Data Store`, and `Ledger Store`.
 _Avoid_: DB helper, Exposed wrapper, JDBC factory, connection utility
 
+**Bot Operator**:
+A Discord user explicitly authorized to perform host-wide administrative operations on `Luna Host` (such as toggling `Luna Plugin` modules at runtime), distinct from per-guild Discord server administrators and `Owner Error Notification` recipients.
+_Avoid_: Superuser, guild admin, root user, bot owner
+
+**Plugin State Store**:
+The durable host-level persistence record of which discovered `Luna Plugin` modules are enabled or disabled across restarts, serving as the single source of truth with all plugins defaulting to disabled until explicitly enabled by a `Bot Operator`.
+_Avoid_: Plugin config file, env toggle cache, feature flag store
+
+
 

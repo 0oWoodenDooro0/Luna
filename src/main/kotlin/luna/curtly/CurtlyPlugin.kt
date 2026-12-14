@@ -13,6 +13,7 @@ import luna.curtly.engine.ExposedUrlStorage
 import luna.curtly.engine.UrlStorage
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 class CurtlyPlugin(
     private val customStorage: UrlStorage? = null,
@@ -20,6 +21,9 @@ class CurtlyPlugin(
     private val customAuthService: AuthService? = null,
 ) : LunaPlugin {
     override val name: String = "curtly"
+
+    private val activeGate = AtomicBoolean(false)
+    private val routesMounted = AtomicBoolean(false)
 
     override suspend fun initialize(context: PluginContext) {
         val rawBaseUrl = context.env.string("BASE_URL", "http://localhost:8080/s/")
@@ -65,12 +69,20 @@ class CurtlyPlugin(
         context.interactionRouter.registerCommand(shortenCommand, component = "ShortenCommand", includeOptions = true)
         context.interactionRouter.registerCommand(myUrlsCommand, component = "MyUrlsCommand", includeOptions = true)
 
-        // 3. Mount Ktor routing (/s/{key} redirect, /api/shorten, dashboard, OAuth) via context.routing
-        context.routing.curtlyRouting(
-            curtlyService = service,
-            authService = authService,
-            baseUrl = baseUrl,
-            redirectUri = redirectUri,
-        )
+        // 3. Mount Ktor routing once and gate runtime traffic via activeGate
+        activeGate.set(true)
+        if (routesMounted.compareAndSet(false, true)) {
+            context.routing.curtlyRouting(
+                curtlyService = service,
+                authService = authService,
+                baseUrl = baseUrl,
+                redirectUri = redirectUri,
+                isEnabled = { activeGate.get() },
+            )
+        }
+    }
+
+    override suspend fun shutdown() {
+        activeGate.set(false)
     }
 }

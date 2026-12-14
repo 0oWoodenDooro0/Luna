@@ -1,6 +1,6 @@
 # Unified Strict EnvReader Configuration Architecture
 
-Status: accepted
+Status: accepted (partially superseded by ADR-0038)
 
 ## Context
 
@@ -37,7 +37,7 @@ Status: accepted
 
 5. **Simplified `Plugin Context`, `PluginLoader`, and Plugin Configs**:
    - Remove `PluginContext.config(key, clazz)`, `PluginContext.config(key, defaultValue)`, their reified inline extensions, and `DefaultPluginContext`'s `resolveCandidateKeys` / `castOrConvert`. Expose a single `val env: EnvReader` on `Plugin Context`.
-   - Simplify `PluginLoader` enable/disable resolution to the single canonical `PLUGINS_<NAME>_ENABLED` key (originally default `true`, later updated to opt-in default `false` across all plugins, matching `.env.example` Section 4), removing `PLUGINS_DISABLED` and all dotted keys.
+   - Simplify `PluginLoader` enable/disable resolution to the single canonical `PLUGINS_<NAME>_ENABLED` key (originally default `true`, later updated to opt-in default `false` across all plugins, matching `.env.example` Section 4), removing `PLUGINS_DISABLED` and all dotted keys. *(Superseded by ADR-0038: plugin enablement is now persisted solely in `Plugin State Store` and toggled at runtime via `/plugin`.)*
    - Consolidate `ChatterConfig`, `ChatterDecisionConfig`, and `ChatterMemoryConfig` from dual `fromPluginContext` / `fromEnv` entrypoints into a single `from(env: EnvReader)`. Migrate `CurtlyPlugin`, `SocialPreviewPlugin`, `SummarizerPlugin`, `ChatterPlugin`, `McpPlugin`, `LunaCoreConfig`, and `McpServerConfig` to read directly through `EnvReader`.
 
 6. **Streamlined Build-Time Parity Guardrail & Docs**:

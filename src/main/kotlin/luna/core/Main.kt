@@ -25,6 +25,7 @@ import luna.core.ai.JsonlAiTraceRecorder
 import luna.plugin.DefaultPluginContext
 import luna.plugin.PluginContext
 import luna.plugin.PluginLoader
+import luna.plugin.PluginStateStorage
 import luna.sqlite.SqliteConfig
 import luna.sqlite.SqliteRuntime
 import org.slf4j.LoggerFactory
@@ -44,11 +45,13 @@ class LunaHost(
 ) {
     val env: EnvReader
     val coreConfig: LunaCoreConfig
+    val adminConfig: AdminConfig
     val aiTraceConfig: AiTraceConfig
     val aiTraceRecorder: AiTraceRecorder
     val errorNotifyConfig: ErrorNotifyConfig
     val ownerErrorNotifier: OwnerErrorNotifier
     val sqliteRuntime: SqliteRuntime
+    val pluginStateStorage: PluginStateStorage
     private val ownsSqliteRuntime: Boolean
 
     var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
@@ -72,8 +75,9 @@ class LunaHost(
             } else {
                 EnvReader.load(auditDrift = false)
             }
-        // Fail-fast validation against LunaCoreConfig data model
+        // Fail-fast validation against LunaCoreConfig and AdminConfig data models
         coreConfig = LunaCoreConfig.from(env)
+        adminConfig = AdminConfig.from(env)
 
         aiTraceConfig = AiTraceConfig.from(env)
         aiTraceRecorder = JsonlAiTraceRecorder.fromConfig(aiTraceConfig, env)
@@ -89,6 +93,7 @@ class LunaHost(
             env.string("SQLITE_VEC_EXTENSION_PATH") ?: DEFAULT_SQLITE_VEC_EXTENSION_PATH
         sqliteRuntime = customSqliteRuntime ?: initSqliteRuntime(vecExtensionPath = configuredVecPath)
         ownsSqliteRuntime = customSqliteRuntime == null
+        pluginStateStorage = PluginStateStorage(sqliteRuntime)
 
         // Temporarily attach appender during init audit so pre-ReadyEvent [CONFIG_DRIFT] alerts
         // are captured and buffered without leaving a dangling appender if start() is not called.
@@ -162,14 +167,34 @@ class LunaHost(
             )
         this.pluginContext = context
 
-        // 4. Discover and initialize plugins via PluginLoader.initializePlugins(context) and start via PluginLoader.startPlugins()
-        pluginLoader.initializePlugins(context)
+        // 4. Discover and initialize enabled plugins via PluginStateStorage and start them
+        pluginLoader.initializePlugins(context, pluginStateStorage)
         pluginLoader.startPlugins()
 
-        // 5. Register JVM shutdown hook calling PluginLoader.shutdownPlugins()
+        // 5. Register host-level /plugin administrative command (always active regardless of plugin states)
+        val pluginCommand =
+            PluginCommand(
+                adminConfig = adminConfig,
+                pluginLoader = pluginLoader,
+                secretRedactor = SecretRedactor.fromConfig(env.toMap(), redactInlineKeyValues = true),
+            )
+        runCatching {
+            pluginCommand.register(kordClient)
+        }.onFailure { e ->
+            JsonLogger.log(
+                layer = "PLUGIN",
+                component = "LunaHost",
+                operation = "registerPluginCommand",
+                data = mapOf("warning" to (e.message ?: "Could not register /plugin slash command")),
+                status = "DEGRADED",
+            )
+        }
+        interactionRouter.registerCommand(pluginCommand, component = "PluginCommand", includeOptions = true)
+
+        // 6. Register JVM shutdown hook calling PluginLoader.shutdownPlugins()
         registerShutdownHook()
 
-        // 6. Login to Kord gateway if requested
+        // 7. Login to Kord gateway if requested
         if (loginKord) {
             kordClient.login {
                 @OptIn(PrivilegedIntent::class)

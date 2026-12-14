@@ -106,9 +106,7 @@ class EnvSyncCliTest {
         val lines =
             exampleFile.readLines().map { line ->
                 val trimmed = line.trim()
-                if (trimmed.startsWith("# PLUGINS_") && trimmed.contains("=")) {
-                    trimmed.removePrefix("#").trim()
-                } else if (trimmed.startsWith("# MCP_") && trimmed.contains("=")) {
+                if (trimmed.startsWith("# MCP_") && trimmed.contains("=")) {
                     trimmed.removePrefix("#").trim()
                 } else {
                     line

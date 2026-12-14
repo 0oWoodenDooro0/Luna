@@ -4,21 +4,30 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
-import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
-import luna.config.ConfigValidationException
 import luna.config.EnvReader
+import luna.sqlite.SqliteRuntime
+import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PluginLoaderTest {
+    private fun createInMemorySqlite(): SqliteRuntime =
+        SqliteRuntime.fromDatabase(
+            Database.connect(
+                "jdbc:h2:mem:plugin_loader_${UUID.randomUUID()};DB_CLOSE_DELAY=-1;",
+                driver = "org.h2.Driver",
+            ),
+        )
+
     @Test
-    fun `plugin loader initializes discovered plugins and passes context`() =
+    fun `plugin loader initializes enabled plugins from state store and passes context`() =
         runTest {
             val events = mutableListOf<String>()
             val pluginA =
@@ -55,6 +64,11 @@ class PluginLoaderTest {
                     }
                 }
 
+            val sqlite = createInMemorySqlite()
+            val storage = PluginStateStorage(sqlite)
+            storage.setEnabled("plugin-a", enabled = true)
+            storage.setEnabled("plugin-b", enabled = true)
+
             val loader = PluginLoader(plugins = listOf(pluginA, pluginB))
             assertEquals(2, loader.plugins.size)
 
@@ -62,18 +76,11 @@ class PluginLoaderTest {
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env =
-                        EnvReader.of(
-                            mapOf(
-                                "ENV" to "test",
-                                "PLUGINS_PLUGIN_A_ENABLED" to "true",
-                                "PLUGINS_PLUGIN_B_ENABLED" to "true",
-                            ),
-                        ),
+                    sqlite = sqlite,
+                    env = EnvReader.of("ENV" to "test"),
                 )
 
-            loader.initializePlugins(context)
+            loader.initializePlugins(context, storage)
             assertEquals(listOf("init-a:test", "init-b"), events)
 
             loader.startPlugins()
@@ -114,7 +121,6 @@ class PluginLoaderTest {
                     }
                 }
 
-            // Failing plugin is registered after healthy plugin, so in reverse shutdown order, failing runs first
             val loader = PluginLoader(plugins = listOf(healthyPlugin, failingPlugin))
             loader.shutdownPlugins()
 
@@ -122,7 +128,7 @@ class PluginLoaderTest {
         }
 
     @Test
-    fun `plugin loader propagates initialization failure when a plugin fails to initialize`() =
+    fun `plugin loader propagates initialization failure when an enabled plugin fails to initialize`() =
         runTest {
             val brokenPlugin =
                 object : LunaPlugin {
@@ -131,184 +137,55 @@ class PluginLoaderTest {
                     override suspend fun initialize(context: PluginContext): Unit = throw IllegalStateException("Missing required configuration")
                 }
 
+            val sqlite = createInMemorySqlite()
+            val storage = PluginStateStorage(sqlite)
+            storage.setEnabled("broken-plugin", enabled = true)
+
             val loader = PluginLoader(plugins = listOf(brokenPlugin))
             val context =
-                mockk<PluginContext>(relaxed = true) {
-                    every { env } returns EnvReader.of("PLUGINS_BROKEN_PLUGIN_ENABLED" to "true")
-                }
+                DefaultPluginContext(
+                    kord = mockk(relaxed = true),
+                    routing = mockk(relaxed = true),
+                    sqlite = sqlite,
+                )
 
             val exception =
                 assertFailsWith<IllegalStateException> {
-                    loader.initializePlugins(context)
-                }
-            assertTrue(exception.message!!.contains("broken-plugin"))
-        }
-
-    @Test
-    fun `plugin loader ignores removed legacy disable keys`() =
-        runTest {
-            val cases =
-                listOf(
-                    Triple(
-                        "optional-plugin",
-                        "PLUGINS_OPTIONAL_PLUGIN_ENABLED",
-                        "plugins.optional-plugin.enabled" to "false",
-                    ),
-                    Triple(
-                        "feature-x",
-                        "PLUGINS_FEATURE_X_ENABLED",
-                        "plugins.disabled" to "feature-y, feature-x, feature-z",
-                    ),
-                    Triple(
-                        "social-preview",
-                        "PLUGINS_SOCIAL_PREVIEW_ENABLED",
-                        "PLUGINS_DISABLED" to "undercover, social-preview",
-                    ),
-                )
-
-            for ((pluginName, enabledKey, legacyEntry) in cases) {
-                var initialized = false
-                val plugin =
-                    object : LunaPlugin {
-                        override val name: String = pluginName
-
-                        override suspend fun initialize(context: PluginContext) {
-                            initialized = true
-                        }
-                    }
-
-                val loader = PluginLoader(plugins = listOf(plugin))
-                val context =
-                    DefaultPluginContext(
-                        kord = mockk(relaxed = true),
-                        routing = mockk(relaxed = true),
-                        sqlite = mockk(relaxed = true),
-                        env =
-                            EnvReader.of(
-                                mapOf(
-                                    enabledKey to "true",
-                                    legacyEntry,
-                                ),
-                            ),
-                    )
-
-                loader.initializePlugins(context)
-                assertTrue(initialized, "Removed legacy key ${legacyEntry.first} must be ignored")
-                assertEquals(1, loader.plugins.size, "Plugin $pluginName must stay enabled when ${legacyEntry.first} is set")
-            }
-        }
-
-    @Test
-    fun `plugin loader skips disabled plugins when configured via PLUGINS_NAME_ENABLED false`() =
-        runTest {
-            var initialized = false
-            val plugin =
-                object : LunaPlugin {
-                    override val name: String = "social-preview"
-
-                    override suspend fun initialize(context: PluginContext) {
-                        initialized = true
-                    }
-                }
-
-            val loader = PluginLoader(plugins = listOf(plugin))
-            val context =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = EnvReader.of("PLUGINS_SOCIAL_PREVIEW_ENABLED" to "false"),
-                )
-
-            loader.initializePlugins(context)
-            assertFalse(initialized, "Plugin disabled via PLUGINS_SOCIAL_PREVIEW_ENABLED should not be initialized")
-            assertEquals(0, loader.plugins.size)
-        }
-
-    @Test
-    fun `plugin loader skips plugins by default when PLUGINS_NAME_ENABLED is unset or blank`() =
-        runTest {
-            var initialized = false
-            val plugin =
-                object : LunaPlugin {
-                    override val name: String = "social-preview"
-
-                    override suspend fun initialize(context: PluginContext) {
-                        initialized = true
-                    }
-                }
-
-            val unsetContext =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = EnvReader.of(),
-                )
-            val unsetLoader = PluginLoader(plugins = listOf(plugin))
-            unsetLoader.initializePlugins(unsetContext)
-            assertFalse(initialized, "Unset PLUGINS_SOCIAL_PREVIEW_ENABLED should default to disabled")
-            assertEquals(0, unsetLoader.plugins.size)
-
-            val blankContext =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = EnvReader.of("PLUGINS_SOCIAL_PREVIEW_ENABLED" to "   "),
-                )
-            val blankLoader = PluginLoader(plugins = listOf(plugin))
-            blankLoader.initializePlugins(blankContext)
-            assertFalse(initialized, "Blank PLUGINS_SOCIAL_PREVIEW_ENABLED should default to disabled")
-            assertEquals(0, blankLoader.plugins.size)
-        }
-
-    @Test
-    fun `plugin loader fails fast with ConfigValidationException on non-boolean PLUGINS_NAME_ENABLED`() =
-        runTest {
-            val plugin =
-                object : LunaPlugin {
-                    override val name: String = "social-preview"
-
-                    override suspend fun initialize(context: PluginContext) {}
-                }
-
-            val loader = PluginLoader(plugins = listOf(plugin))
-            val context =
-                DefaultPluginContext(
-                    kord = mockk(relaxed = true),
-                    routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = EnvReader.of("PLUGINS_SOCIAL_PREVIEW_ENABLED" to "yes"),
-                )
-
-            val ex =
-                assertFailsWith<ConfigValidationException> {
-                    loader.initializePlugins(context)
+                    loader.initializePlugins(context, storage)
                 }
             assertTrue(
-                ex.message!!.contains("PLUGINS_SOCIAL_PREVIEW_ENABLED"),
-                "Exception message must name PLUGINS_SOCIAL_PREVIEW_ENABLED, got: ${ex.message}",
+                exception.message.orEmpty().contains("broken-plugin"),
+                "Failure message must name broken-plugin, got: ${exception.message}",
             )
         }
 
     @Test
-    fun `plugin loader logs plugin name, skip reason, and env key to stdout logger when skipping disabled plugin`() =
+    fun `plugin loader skips plugins by default and ignores removed env flags`() =
         runTest {
+            var initialized = false
             val plugin =
                 object : LunaPlugin {
-                    override val name: String = "sample-plugin"
+                    override val name: String = "social-preview"
 
-                    override suspend fun initialize(context: PluginContext) {}
+                    override suspend fun initialize(context: PluginContext) {
+                        initialized = true
+                    }
                 }
 
+            val sqlite = createInMemorySqlite()
             val loader = PluginLoader(plugins = listOf(plugin))
             val context =
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = EnvReader.of(),
+                    sqlite = sqlite,
+                    env =
+                        EnvReader.of(
+                            mapOf(
+                                "PLUGINS_SOCIAL_PREVIEW_ENABLED" to "true",
+                                "plugins.social-preview.enabled" to "true",
+                            ),
+                        ),
                 )
 
             val events =
@@ -316,14 +193,16 @@ class PluginLoaderTest {
                     loader.initializePlugins(context)
                 }
 
+            assertFalse(initialized, "Plugin must stay disabled when unrecorded in SQLite even if legacy env keys are set")
+            assertEquals(emptyList(), loader.plugins)
+            assertEquals(listOf("social-preview"), loader.discoveredPlugins.map { it.name })
+
             val infoMessages = events.filter { it.level == Level.INFO }.map { it.formattedMessage }
             assertTrue(
                 infoMessages.any { msg ->
-                    msg.contains("sample-plugin") &&
-                        msg.contains("disabled_by_config") &&
-                        msg.contains("PLUGINS_SAMPLE_PLUGIN_ENABLED")
+                    msg.contains("social-preview") && msg.contains("disabled_in_state_store")
                 },
-                "Expected INFO log naming skipped plugin, reason, and env key, got: $infoMessages",
+                "Expected INFO log naming skipped plugin and disabled_in_state_store reason, got: $infoMessages",
             )
         }
 
@@ -363,18 +242,21 @@ class PluginLoaderTest {
                 "Expected non-empty discovery log listing plugin names, got: $nonEmptyDiscoveryMessages",
             )
 
+            val sqlite = createInMemorySqlite()
+            val storage = PluginStateStorage(sqlite)
+            storage.setEnabled("plugin-alpha", enabled = true)
+
             val loader = PluginLoader(plugins = listOf(pluginA))
             val context =
                 DefaultPluginContext(
                     kord = mockk(relaxed = true),
                     routing = mockk(relaxed = true),
-                    sqlite = mockk(relaxed = true),
-                    env = EnvReader.of("PLUGINS_PLUGIN_ALPHA_ENABLED" to "true"),
+                    sqlite = sqlite,
                 )
 
             val lifecycleEvents =
                 capturePluginLoaderLogs {
-                    loader.initializePlugins(context)
+                    loader.initializePlugins(context, storage)
                     loader.startPlugins()
                     loader.shutdownPlugins()
                 }

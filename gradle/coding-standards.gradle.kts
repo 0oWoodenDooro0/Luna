@@ -437,7 +437,6 @@ fun checkEnvExampleParity(projectRoot: File): List<String> {
         )
     val envReaderFirstStringRegex = Regex("""\b(?:env|envReader)\s*\.\s*firstString\s*\(([^)]*)\)""")
     val keyLiteralRegex = Regex("""["']([A-Z][A-Z0-9_]+)["']""")
-    val pluginNameRegex = Regex("""override\s+val\s+name\s*:\s*String\s*=\s*["']([^"']+)["']""")
 
     mainRoots.forEach { root ->
         root.walkTopDown().filter { it.extension == "kt" }.forEach { file ->
@@ -448,13 +447,6 @@ fun checkEnvExampleParity(projectRoot: File): List<String> {
                 val keyArgs = callMatch.groupValues[1].substringBefore("default")
                 keyLiteralRegex.findAll(keyArgs).forEach { keyMatch ->
                     codebaseKeys.add(keyMatch.groupValues[1])
-                }
-            }
-
-            if (content.contains(": LunaPlugin") || content.contains(": luna.plugin.LunaPlugin")) {
-                pluginNameRegex.find(content)?.let { match ->
-                    val rawName = match.groupValues[1]
-                    codebaseKeys.add("PLUGINS_${rawName.replace('-', '_').uppercase()}_ENABLED")
                 }
             }
         }
