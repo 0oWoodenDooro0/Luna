@@ -313,6 +313,96 @@ class InteractionRouterTest {
             assertEquals(1, disabledReplies.size, "Disabled notice must not fire once command is re-registered")
         }
 
+    @Test
+    fun `scoped registerCommand attributes command to owning plugin and unregister triggers disabled notice`() =
+        runTest {
+            val disabledReplies = mutableListOf<Pair<String, String>>()
+            val router =
+                InteractionRouter(
+                    disabledCommandResponder = { interaction, pluginName ->
+                        disabledReplies.add(interaction.command.rootName to pluginName)
+                    },
+                )
+            val handled = mutableListOf<String>()
+            router.scopedForPlugin("undercover").registerCommand(
+                SampleCommand("undercover") { handled.add(it.command.rootName) },
+            )
+
+            val ix = mockk<ChatInputCommandInteraction>(relaxed = true)
+            every { ix.command.rootName } returns "undercover"
+            every { ix.user.id } returns Snowflake(77uL)
+            assertTrue(router.dispatchSlashCommand(ix), "Scoped-registered command must dispatch while plugin is active")
+            assertEquals(listOf("undercover"), handled)
+
+            val removed = router.unregisterPlugin("undercover")
+            assertEquals(setOf("undercover"), removed, "unregisterPlugin must remove the scoped-attributed command")
+
+            assertTrue(router.dispatchSlashCommand(ix), "Disabled plugin command must be handled by disabled notice responder")
+            assertEquals(listOf("undercover" to "undercover"), disabledReplies)
+        }
+
+    @Test
+    fun `scoped router rejects blank plugin names and delegates lifecycle and dispatch calls to parent`() =
+        runTest {
+            val disabledReplies = mutableListOf<Pair<String, String>>()
+            val router =
+                InteractionRouter(
+                    disabledCommandResponder = { interaction, pluginName ->
+                        disabledReplies.add(interaction.command.rootName to pluginName)
+                    },
+                )
+            val scoped = router.scopedForPlugin("curtly")
+
+            assertFailsWith<IllegalArgumentException> { router.scopedForPlugin("   ") }
+            assertFailsWith<IllegalArgumentException> { scoped.scopedForPlugin("  ") }
+
+            scoped.registerSlashCommand("shorten") { }
+            val removedWithoutNotice = scoped.unregisterPlugin("curtly", recordDisabledNotice = false)
+            assertEquals(setOf("shorten"), removedWithoutNotice, "Scoped unregisterPlugin must delegate to the parent registry")
+            assertTrue(scoped.disabledCommandsFor("curtly").isEmpty(), "recordDisabledNotice=false must not record disabled commands")
+
+            scoped.restoreDisabledCommands("curtly", setOf("shorten"))
+            assertEquals(setOf("shorten"), scoped.disabledCommandsFor("curtly"), "Scoped restoreDisabledCommands must delegate to the parent")
+
+            val ix = mockk<ChatInputCommandInteraction>(relaxed = true)
+            every { ix.command.rootName } returns "shorten"
+            assertTrue(scoped.dispatchSlashCommand(ix), "Disabled command dispatched via scoped router must hit the responder")
+            assertEquals(listOf("shorten" to "curtly"), disabledReplies)
+
+            val btn = mockk<ButtonInteraction>(relaxed = true)
+            every { btn.componentId } returns "curtly:btn:go"
+            assertFalse(scoped.dispatchButton(btn), "Unregistered button prefix must return false via the scoped router")
+        }
+
+    @Test
+    fun `InteractionRouter factory returns DefaultInteractionRouter and DefaultInteractionRouter works directly`() =
+        runTest {
+            val routed: InteractionRouter = InteractionRouter()
+            assertTrue(routed is DefaultInteractionRouter, "InteractionRouter() factory must return a DefaultInteractionRouter")
+
+            val direct = DefaultInteractionRouter()
+            direct.registerSlashCommand("direct") { }
+            val ix = mockk<ChatInputCommandInteraction>(relaxed = true)
+            every { ix.command.rootName } returns "direct"
+            assertTrue(direct.dispatchSlashCommand(ix), "DefaultInteractionRouter must dispatch its own registrations")
+            assertFailsWith<IllegalArgumentException> {
+                direct.registerSlashCommand("direct") { }
+            }
+        }
+
+    @Test
+    fun `scopedForPlugin returns lightweight delegating view without registry state`() {
+        val router = InteractionRouter()
+        val scoped = router.scopedForPlugin("undercover")
+
+        assertFalse(scoped is DefaultInteractionRouter, "Scoped view must not subclass DefaultInteractionRouter")
+
+        val declaredFields = scoped.javaClass.declaredFields.associateBy({ it.name }) { it.type }
+        assertEquals(setOf("parent", "ownerPlugin"), declaredFields.keys, "Scoped view must declare only parent and ownerPlugin fields")
+        assertEquals(DefaultInteractionRouter::class.java, declaredFields["parent"], "parent field must reference the default router")
+        assertEquals(String::class.java, declaredFields["ownerPlugin"], "ownerPlugin field must hold the normalized plugin name")
+    }
+
     private class SampleCommand(
         override val name: String,
         private val onHandle: suspend (ChatInputCommandInteraction) -> Unit = {},

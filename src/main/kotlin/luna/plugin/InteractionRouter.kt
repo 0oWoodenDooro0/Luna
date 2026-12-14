@@ -28,27 +28,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * a plugin's routes during runtime hot-disable while returning an Ephemeral disabled notice
  * for stale cached Discord client invocations.
  */
-open class InteractionRouter(
-    private val disabledCommandResponder: suspend (ChatInputCommandInteraction, String) -> Unit =
-        ::defaultDisabledCommandResponder,
-) {
-    private val logger = LoggerFactory.getLogger(InteractionRouter::class.java)
-    private val attached = AtomicBoolean(false)
-
-    private val slashCommands = ConcurrentHashMap<String, suspend (ChatInputCommandInteraction) -> Unit>()
-    private val buttonPrefixes = ConcurrentHashMap<String, suspend (ButtonInteraction) -> Unit>()
-    private val selectMenuPrefixes = ConcurrentHashMap<String, suspend (SelectMenuInteraction) -> Unit>()
-    private val modalPrefixes = ConcurrentHashMap<String, suspend (ModalSubmitInteraction) -> Unit>()
-
-    private val pluginRoutes = ConcurrentHashMap<String, PluginRouteBucket>()
-    private val disabledSlashCommands = ConcurrentHashMap<String, String>()
-
-    open fun registerSlashCommand(
+interface InteractionRouter {
+    fun registerSlashCommand(
         commandName: String,
         handler: suspend (ChatInputCommandInteraction) -> Unit,
-    ) {
-        registerSlashCommandInternal(commandName, ownerPlugin = null, handler = handler)
-    }
+    )
 
     /**
      * Registers a [Command] slash command route with standardized `COMMAND`-layer [JsonLogger]
@@ -91,36 +75,26 @@ open class InteractionRouter(
         }
     }
 
-    open fun registerButtonPrefix(
+    fun registerButtonPrefix(
         prefix: String,
         handler: suspend (ButtonInteraction) -> Unit,
-    ) {
-        registerButtonPrefixInternal(prefix, ownerPlugin = null, handler = handler)
-    }
+    )
 
-    open fun registerSelectMenuPrefix(
+    fun registerSelectMenuPrefix(
         prefix: String,
         handler: suspend (SelectMenuInteraction) -> Unit,
-    ) {
-        registerSelectMenuPrefixInternal(prefix, ownerPlugin = null, handler = handler)
-    }
+    )
 
-    open fun registerModalPrefix(
+    fun registerModalPrefix(
         prefix: String,
         handler: suspend (ModalSubmitInteraction) -> Unit,
-    ) {
-        registerModalPrefixInternal(prefix, ownerPlugin = null, handler = handler)
-    }
+    )
 
     /**
      * Returns a lightweight [InteractionRouter] view that attributes all registrations to [pluginName]
      * so [unregisterPlugin] can cleanly tear them down when the plugin is disabled at runtime.
      */
-    open fun scopedForPlugin(pluginName: String): InteractionRouter {
-        val normalized = pluginName.trim().lowercase()
-        require(normalized.isNotEmpty()) { "Plugin name must not be blank" }
-        return PluginScopedInteractionRouter(parent = this, ownerPlugin = normalized)
-    }
+    fun scopedForPlugin(pluginName: String): InteractionRouter
 
     /**
      * Removes all slash commands, button prefixes, select menu prefixes, and modal prefixes
@@ -128,9 +102,105 @@ open class InteractionRouter(
      *
      * @return the set of unregistered slash command root names.
      */
-    open fun unregisterPlugin(
+    fun unregisterPlugin(
         pluginName: String,
         recordDisabledNotice: Boolean = true,
+    ): Set<String>
+
+    fun disabledCommandsFor(pluginName: String): Set<String>
+
+    fun restoreDisabledCommands(
+        pluginName: String,
+        commandNames: Set<String>,
+    )
+
+    suspend fun dispatchSlashCommand(interaction: ChatInputCommandInteraction): Boolean
+
+    suspend fun dispatchButton(interaction: ButtonInteraction): Boolean
+
+    suspend fun dispatchSelectMenu(interaction: SelectMenuInteraction): Boolean
+
+    suspend fun dispatchModal(interaction: ModalSubmitInteraction): Boolean
+
+    /**
+     * Attaches Kord interaction event listeners to this router once per router instance.
+     * Safe to call in unit tests with relaxed mock Kord instances; in production this ensures
+     * plugin routes receive live Discord interactions.
+     */
+    fun attachTo(kord: Kord)
+
+    companion object {
+        operator fun invoke(
+            disabledCommandResponder: suspend (ChatInputCommandInteraction, String) -> Unit = ::defaultDisabledCommandResponder,
+        ): InteractionRouter = DefaultInteractionRouter(disabledCommandResponder)
+    }
+}
+
+private suspend fun defaultDisabledCommandResponder(
+    interaction: ChatInputCommandInteraction,
+    pluginName: String,
+) {
+    val response = interaction.deferEphemeralResponse()
+    response.respond {
+        content = "⏸️ 外掛 `$pluginName` 目前已停用，此指令暫時無法使用。"
+    }
+}
+
+/**
+ * Default [InteractionRouter] implementation owning the route registries, plugin attribution
+ * buckets, disabled-command notices, and the Kord attachment guard.
+ */
+class DefaultInteractionRouter(
+    private val disabledCommandResponder: suspend (ChatInputCommandInteraction, String) -> Unit = ::defaultDisabledCommandResponder,
+) : InteractionRouter {
+    private val logger = LoggerFactory.getLogger(InteractionRouter::class.java)
+    private val attached = AtomicBoolean(false)
+
+    private val slashCommands = ConcurrentHashMap<String, suspend (ChatInputCommandInteraction) -> Unit>()
+    private val buttonPrefixes = ConcurrentHashMap<String, suspend (ButtonInteraction) -> Unit>()
+    private val selectMenuPrefixes = ConcurrentHashMap<String, suspend (SelectMenuInteraction) -> Unit>()
+    private val modalPrefixes = ConcurrentHashMap<String, suspend (ModalSubmitInteraction) -> Unit>()
+
+    private val pluginRoutes = ConcurrentHashMap<String, PluginRouteBucket>()
+    private val disabledSlashCommands = ConcurrentHashMap<String, String>()
+
+    override fun registerSlashCommand(
+        commandName: String,
+        handler: suspend (ChatInputCommandInteraction) -> Unit,
+    ) {
+        registerSlashCommandInternal(commandName, ownerPlugin = null, handler = handler)
+    }
+
+    override fun registerButtonPrefix(
+        prefix: String,
+        handler: suspend (ButtonInteraction) -> Unit,
+    ) {
+        registerButtonPrefixInternal(prefix, ownerPlugin = null, handler = handler)
+    }
+
+    override fun registerSelectMenuPrefix(
+        prefix: String,
+        handler: suspend (SelectMenuInteraction) -> Unit,
+    ) {
+        registerSelectMenuPrefixInternal(prefix, ownerPlugin = null, handler = handler)
+    }
+
+    override fun registerModalPrefix(
+        prefix: String,
+        handler: suspend (ModalSubmitInteraction) -> Unit,
+    ) {
+        registerModalPrefixInternal(prefix, ownerPlugin = null, handler = handler)
+    }
+
+    override fun scopedForPlugin(pluginName: String): InteractionRouter {
+        val normalized = pluginName.trim().lowercase()
+        require(normalized.isNotEmpty()) { "Plugin name must not be blank" }
+        return PluginScopedInteractionRouter(parent = this, ownerPlugin = normalized)
+    }
+
+    override fun unregisterPlugin(
+        pluginName: String,
+        recordDisabledNotice: Boolean,
     ): Set<String> {
         val normalized = pluginName.trim().lowercase()
         val bucket = pluginRoutes.remove(normalized) ?: return emptySet()
@@ -156,7 +226,7 @@ open class InteractionRouter(
         return removedSlashCommands
     }
 
-    open fun disabledCommandsFor(pluginName: String): Set<String> {
+    override fun disabledCommandsFor(pluginName: String): Set<String> {
         val normalized = pluginName.trim().lowercase()
         return disabledSlashCommands.entries
             .asSequence()
@@ -165,7 +235,7 @@ open class InteractionRouter(
             .toSet()
     }
 
-    open fun restoreDisabledCommands(
+    override fun restoreDisabledCommands(
         pluginName: String,
         commandNames: Set<String>,
     ) {
@@ -177,7 +247,7 @@ open class InteractionRouter(
         }
     }
 
-    open suspend fun dispatchSlashCommand(interaction: ChatInputCommandInteraction): Boolean {
+    override suspend fun dispatchSlashCommand(interaction: ChatInputCommandInteraction): Boolean {
         val commandName = interaction.command.rootName
         val handler = slashCommands[commandName]
         if (handler != null) {
@@ -194,33 +264,28 @@ open class InteractionRouter(
         return true
     }
 
-    open suspend fun dispatchButton(interaction: ButtonInteraction): Boolean {
+    override suspend fun dispatchButton(interaction: ButtonInteraction): Boolean {
         val componentId = interaction.componentId
         val entry = findLongestPrefix(buttonPrefixes, componentId) ?: return false
         invokeSafely("button", entry.key) { entry.value(interaction) }
         return true
     }
 
-    open suspend fun dispatchSelectMenu(interaction: SelectMenuInteraction): Boolean {
+    override suspend fun dispatchSelectMenu(interaction: SelectMenuInteraction): Boolean {
         val componentId = interaction.componentId
         val entry = findLongestPrefix(selectMenuPrefixes, componentId) ?: return false
         invokeSafely("select_menu", entry.key) { entry.value(interaction) }
         return true
     }
 
-    open suspend fun dispatchModal(interaction: ModalSubmitInteraction): Boolean {
+    override suspend fun dispatchModal(interaction: ModalSubmitInteraction): Boolean {
         val modalId = interaction.modalId
         val entry = findLongestPrefix(modalPrefixes, modalId) ?: return false
         invokeSafely("modal", entry.key) { entry.value(interaction) }
         return true
     }
 
-    /**
-     * Attaches Kord interaction event listeners to this router once per router instance.
-     * Safe to call in unit tests with relaxed mock Kord instances; in production this ensures
-     * plugin routes receive live Discord interactions.
-     */
-    open fun attachTo(kord: Kord) {
+    override fun attachTo(kord: Kord) {
         val hasValidContext =
             runCatching {
                 kord.coroutineContext.fold(true) { acc, _ -> acc }
@@ -347,24 +412,20 @@ open class InteractionRouter(
         val selectMenuPrefixes: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         val modalPrefixes: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     }
-
-    companion object {
-        private suspend fun defaultDisabledCommandResponder(
-            interaction: ChatInputCommandInteraction,
-            pluginName: String,
-        ) {
-            val response = interaction.deferEphemeralResponse()
-            response.respond {
-                content = "⏸️ 外掛 `$pluginName` 目前已停用，此指令暫時無法使用。"
-            }
-        }
-    }
 }
 
+/**
+ * Lightweight delegating [InteractionRouter] view attributing all registrations to [ownerPlugin]
+ * without inheriting route state. Implements [InteractionRouter] directly rather than delegating
+ * `by parent`: `by parent` would route [registerCommand] to the parent and bypass plugin
+ * attribution, and would silently skip attribution on future interface methods. Inheriting the
+ * [InteractionRouter.registerCommand] default lets it flow through [registerSlashCommand] and
+ * attribute to [ownerPlugin].
+ */
 private class PluginScopedInteractionRouter(
-    private val parent: InteractionRouter,
+    private val parent: DefaultInteractionRouter,
     private val ownerPlugin: String,
-) : InteractionRouter() {
+) : InteractionRouter {
     override fun registerSlashCommand(
         commandName: String,
         handler: suspend (ChatInputCommandInteraction) -> Unit,
