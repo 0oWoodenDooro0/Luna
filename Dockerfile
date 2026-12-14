@@ -17,7 +17,7 @@ COPY mcp-server/build.gradle.kts ./mcp-server/
 
 # Make gradlew executable and download the Gradle distribution, retrying transient
 # CDN failures (timeouts / HTTP 504) so a single flaky download doesn't fail the build
-RUN chmod +x gradlew && \
+RUN chmod +x gradlew gradle/gradle-retry.sh && \
     for attempt in 1 2 3 4 5; do \
         ./gradlew --version --no-daemon && break; \
         [ "$attempt" -eq 5 ] && exit 1; \
@@ -25,8 +25,8 @@ RUN chmod +x gradlew && \
         sleep $((attempt * 5)); \
     done
 
-# Fetch dependencies
-RUN ./gradlew dependencies --no-daemon || true
+# Fetch dependencies (retrying transient Maven Central / Plugin Portal 429 & 5xx failures)
+RUN ./gradle/gradle-retry.sh ./gradlew dependencies --no-daemon || true
 
 # Copy source code
 COPY src ./src
@@ -34,8 +34,8 @@ COPY libs ./libs
 COPY mcp-server ./mcp-server
 COPY .env.example ./.env.example
 
-# Build the fat jar and mcp-server distribution
-RUN ./gradlew jar :mcp-server:installDist --no-daemon
+# Build the fat jar and mcp-server distribution (retrying transient 429 & 5xx failures)
+RUN ./gradle/gradle-retry.sh ./gradlew jar :mcp-server:installDist --no-daemon
 
 # Stage 2: Runtime stage
 FROM eclipse-temurin:17-jre-jammy
