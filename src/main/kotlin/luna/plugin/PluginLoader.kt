@@ -62,6 +62,7 @@ class PluginLoader(
     private var initialized = false
     private var runtimeContext: PluginContext? = null
     private var stateStore: PluginStateStorage? = null
+    private var hostRouter: InteractionRouter? = null
 
     /**
      * Returns discovered plugins prior to [initializePlugins], and currently active plugins thereafter.
@@ -122,6 +123,11 @@ class PluginLoader(
     suspend fun initializePlugins(
         context: PluginContext,
         stateStorage: PluginStateStorage = PluginStateStorage(context.sqlite),
+        interactionRouter: InteractionRouter =
+            context.interactionRouter as? InteractionRouter
+                ?: throw IllegalArgumentException(
+                    "PluginLoader requires a host InteractionRouter; pass interactionRouter explicitly when PluginContext exposes only an InteractionRegistrar",
+                ),
     ) {
         lifecycleMutex.withLock {
             if (!discovered) {
@@ -129,6 +135,7 @@ class PluginLoader(
             }
             runtimeContext = context
             stateStore = stateStorage
+            hostRouter = interactionRouter
 
             val persistedStates =
                 if (_discoveredPlugins.isEmpty()) {
@@ -152,7 +159,7 @@ class PluginLoader(
                 }
 
                 val scope = createPluginScope(plugin)
-                val scopedContext = createScopedContext(context, plugin, scope)
+                val scopedContext = createScopedContext(context, plugin, scope, interactionRouter)
                 try {
                     plugin.initialize(scopedContext)
                     pluginScopes[plugin.name] = scope
@@ -166,7 +173,7 @@ class PluginLoader(
                     )
                 } catch (e: Exception) {
                     scope.cancel("Plugin '${plugin.name}' initialization failed")
-                    context.interactionRouter.unregisterPlugin(plugin.name, recordDisabledNotice = false)
+                    interactionRouter.unregisterPlugin(plugin.name, recordDisabledNotice = false)
                     JsonLogger.error(
                         layer = "PLUGIN",
                         component = "PluginLoader",
@@ -219,7 +226,6 @@ class PluginLoader(
      */
     suspend fun shutdownPlugins() {
         lifecycleMutex.withLock {
-            val router = runtimeContext?.interactionRouter
             val targets = if (initialized) activePlugins.toList() else _discoveredPlugins.toList()
             for (plugin in targets.reversed()) {
                 try {
@@ -241,7 +247,7 @@ class PluginLoader(
                     )
                 } finally {
                     pluginScopes.remove(plugin.name)?.cancel("Plugin '${plugin.name}' shut down")
-                    router?.unregisterPlugin(plugin.name, recordDisabledNotice = false)
+                    hostRouter?.unregisterPlugin(plugin.name, recordDisabledNotice = false)
                 }
             }
             activePlugins.clear()
@@ -283,6 +289,9 @@ class PluginLoader(
             val storage =
                 stateStore
                     ?: throw IllegalStateException("PluginStateStorage is not initialized")
+            val hostRouter =
+                hostRouter
+                    ?: throw IllegalStateException("PluginLoader must be initialized before toggling plugins")
 
             val trimmedName = pluginName.trim()
             val plugin =
@@ -308,9 +317,9 @@ class PluginLoader(
             }
 
             if (enabled) {
-                enablePluginLocked(plugin, context, storage, updatedBy)
+                enablePluginLocked(plugin, context, storage, hostRouter, updatedBy)
             } else {
-                disablePluginLocked(plugin, context, storage, updatedBy)
+                disablePluginLocked(plugin, context, storage, hostRouter, updatedBy)
             }
         }
 
@@ -318,19 +327,20 @@ class PluginLoader(
         plugin: LunaPlugin,
         context: PluginContext,
         storage: PluginStateStorage,
+        hostRouter: InteractionRouter,
         updatedBy: String?,
     ): PluginToggleResult {
-        val priorDisabledCommands = context.interactionRouter.disabledCommandsFor(plugin.name)
+        val priorDisabledCommands = hostRouter.disabledCommandsFor(plugin.name)
         val scope = createPluginScope(plugin)
-        val scopedContext = createScopedContext(context, plugin, scope)
+        val scopedContext = createScopedContext(context, plugin, scope, hostRouter)
         try {
             plugin.initialize(scopedContext)
             plugin.start()
         } catch (e: CancellationException) {
-            rollbackFailedEnable(plugin, scope, context, priorDisabledCommands)
+            rollbackFailedEnable(plugin, scope, hostRouter, priorDisabledCommands)
             throw e
         } catch (e: Exception) {
-            rollbackFailedEnable(plugin, scope, context, priorDisabledCommands)
+            rollbackFailedEnable(plugin, scope, hostRouter, priorDisabledCommands)
             val reason = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName ?: "Unknown error"
             logger.error("Failed to enable plugin '{}' at runtime: {}", plugin.name, reason, e)
             JsonLogger.error(
@@ -369,6 +379,7 @@ class PluginLoader(
         plugin: LunaPlugin,
         context: PluginContext,
         storage: PluginStateStorage,
+        hostRouter: InteractionRouter,
         updatedBy: String?,
     ): PluginToggleResult {
         try {
@@ -389,7 +400,7 @@ class PluginLoader(
             activePlugins.removeAll { it.name.equals(plugin.name, ignoreCase = true) }
         }
 
-        val removedCommands = context.interactionRouter.unregisterPlugin(plugin.name)
+        val removedCommands = hostRouter.unregisterPlugin(plugin.name)
         if (removedCommands.isNotEmpty()) {
             try {
                 slashCommandRemover(context.kord, removedCommands)
@@ -445,15 +456,15 @@ class PluginLoader(
     private suspend fun rollbackFailedEnable(
         plugin: LunaPlugin,
         scope: CoroutineScope,
-        context: PluginContext,
+        hostRouter: InteractionRouter,
         priorDisabledCommands: Set<String>,
     ) {
         runCatching { plugin.shutdown() }.onFailure { rollbackErr ->
             logger.warn("Rollback shutdown for plugin '{}' failed: {}", plugin.name, rollbackErr.message)
         }
         scope.cancel("Plugin '${plugin.name}' enable rollback")
-        context.interactionRouter.unregisterPlugin(plugin.name, recordDisabledNotice = false)
-        context.interactionRouter.restoreDisabledCommands(plugin.name, priorDisabledCommands)
+        hostRouter.unregisterPlugin(plugin.name, recordDisabledNotice = false)
+        hostRouter.restoreDisabledCommands(plugin.name, priorDisabledCommands)
     }
 
     private fun createPluginScope(plugin: LunaPlugin): CoroutineScope =
@@ -463,8 +474,9 @@ class PluginLoader(
         context: PluginContext,
         plugin: LunaPlugin,
         scope: CoroutineScope,
+        hostRouter: InteractionRouter,
     ): PluginContext {
-        val scopedRouter = context.interactionRouter.scopedForPlugin(plugin.name)
+        val scopedRouter = hostRouter.scopedForPlugin(plugin.name)
         return if (context is DefaultPluginContext) {
             context.forPlugin(scope = scope, scopedRouter = scopedRouter)
         } else {
@@ -498,5 +510,5 @@ class PluginLoader(
 private class ScopedPluginContext(
     private val delegate: PluginContext,
     override val pluginScope: CoroutineScope,
-    override val interactionRouter: InteractionRouter,
+    override val interactionRouter: InteractionRegistrar,
 ) : PluginContext by delegate

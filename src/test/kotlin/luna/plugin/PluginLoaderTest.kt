@@ -4,6 +4,8 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import dev.kord.core.entity.interaction.ChatInputCommandInteraction
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import luna.config.EnvReader
@@ -274,6 +276,91 @@ class PluginLoaderTest {
                 infoMessages.any { it.contains("Shut down") && it.contains("plugin-alpha") },
                 "Expected INFO log for shut down plugin, got: $infoMessages",
             )
+        }
+
+    @Test
+    fun `plugin loader injects a scoped InteractionRegistrar and not the host InteractionRouter`() =
+        runTest {
+            lateinit var injectedRouter: InteractionRegistrar
+            val plugin =
+                object : LunaPlugin {
+                    override val name: String = "curtly"
+
+                    override suspend fun initialize(context: PluginContext) {
+                        injectedRouter = context.interactionRouter
+                        context.interactionRouter.registerSlashCommand("shorten") {}
+                    }
+                }
+
+            val hostRouter = InteractionRouter()
+            val sqlite = createInMemorySqlite()
+            val storage = PluginStateStorage(sqlite)
+            storage.setEnabled("curtly", enabled = true)
+
+            val loader = PluginLoader(plugins = listOf(plugin))
+            val context =
+                DefaultPluginContext(
+                    kord = mockk(relaxed = true),
+                    routing = mockk(relaxed = true),
+                    sqlite = sqlite,
+                    interactionRouter = hostRouter,
+                )
+            loader.initializePlugins(context, storage)
+
+            assertTrue(injectedRouter is InteractionRegistrar, "Plugin must receive an InteractionRegistrar")
+            assertFalse(injectedRouter is InteractionRouter, "Plugin must not receive the host InteractionRouter")
+
+            val shortenIx = mockk<ChatInputCommandInteraction>(relaxed = true)
+            every { shortenIx.command.rootName } returns "shorten"
+            assertTrue(
+                hostRouter.dispatchSlashCommand(shortenIx),
+                "Scoped registration must dispatch through the host router",
+            )
+            assertEquals(
+                setOf("shorten"),
+                hostRouter.unregisterPlugin("curtly"),
+                "Scoped registration must stay attributed to the owning plugin",
+            )
+        }
+
+    @Test
+    fun `plugin loader rejects a non-host InteractionRegistrar unless the host router is passed explicitly`() =
+        runTest {
+            var initialized = false
+            val plugin =
+                object : LunaPlugin {
+                    override val name: String = "sample"
+
+                    override suspend fun initialize(context: PluginContext) {
+                        initialized = true
+                    }
+                }
+
+            val hostRouter = InteractionRouter()
+            val sqlite = createInMemorySqlite()
+            val storage = PluginStateStorage(sqlite)
+            storage.setEnabled("sample", enabled = true)
+            val context =
+                DefaultPluginContext(
+                    kord = mockk(relaxed = true),
+                    routing = mockk(relaxed = true),
+                    sqlite = sqlite,
+                    interactionRouter = hostRouter.scopedForPlugin("other"),
+                )
+
+            val loader = PluginLoader(plugins = listOf(plugin))
+            val failure =
+                assertFailsWith<IllegalArgumentException> {
+                    loader.initializePlugins(context, storage)
+                }
+            assertTrue(
+                failure.message.orEmpty().contains("InteractionRouter"),
+                "Failure must name the missing host router type, got: ${failure.message}",
+            )
+            assertFalse(initialized, "Plugin must not initialize without a host InteractionRouter")
+
+            loader.initializePlugins(context, storage, hostRouter)
+            assertTrue(initialized, "Plugin must initialize when the host InteractionRouter is passed explicitly")
         }
 
     private suspend fun capturePluginLoaderLogs(block: suspend () -> Unit): List<ILoggingEvent> {

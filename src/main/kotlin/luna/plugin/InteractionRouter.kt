@@ -20,15 +20,14 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Centralized Discord interaction dispatcher shared across [LunaPlugin] instances via [PluginContext].
+ * Plugin-facing registration seam of the interaction subsystem. Exposes only route registration so
+ * [PluginContext] and [LunaPlugin] implementations never reach the host-only lifecycle, dispatch,
+ * and Kord attachment methods declared on [InteractionRouter].
+ *
  * Routes Slash Commands by exact root command name and Button, Select Menu, and Modal Submit
  * interactions by longest matching custom-ID prefix.
- *
- * Supports plugin-scoped handles via [scopedForPlugin] so [PluginLoader] can cleanly unregister
- * a plugin's routes during runtime hot-disable while returning an Ephemeral disabled notice
- * for stale cached Discord client invocations.
  */
-interface InteractionRouter {
+interface InteractionRegistrar {
     fun registerSlashCommand(
         commandName: String,
         handler: suspend (ChatInputCommandInteraction) -> Unit,
@@ -89,12 +88,24 @@ interface InteractionRouter {
         prefix: String,
         handler: suspend (ModalSubmitInteraction) -> Unit,
     )
+}
 
+/**
+ * Centralized Discord interaction dispatcher shared across [LunaPlugin] instances via [PluginContext].
+ * Extends the plugin-facing [InteractionRegistrar] with the host-only lifecycle, dispatch, and Kord
+ * attachment operations.
+ *
+ * Supports plugin-scoped handles via [scopedForPlugin] so [PluginLoader] can cleanly unregister
+ * a plugin's routes during runtime hot-disable while returning an Ephemeral disabled notice
+ * for stale cached Discord client invocations.
+ */
+interface InteractionRouter : InteractionRegistrar {
     /**
-     * Returns a lightweight [InteractionRouter] view that attributes all registrations to [pluginName]
-     * so [unregisterPlugin] can cleanly tear them down when the plugin is disabled at runtime.
+     * Returns a registration-only [InteractionRegistrar] that attributes all registrations to
+     * [pluginName] so [unregisterPlugin] can cleanly tear them down when the plugin is disabled
+     * at runtime.
      */
-    fun scopedForPlugin(pluginName: String): InteractionRouter
+    fun scopedForPlugin(pluginName: String): InteractionRegistrar
 
     /**
      * Removes all slash commands, button prefixes, select menu prefixes, and modal prefixes
@@ -192,10 +203,10 @@ class DefaultInteractionRouter(
         registerModalPrefixInternal(prefix, ownerPlugin = null, handler = handler)
     }
 
-    override fun scopedForPlugin(pluginName: String): InteractionRouter {
+    override fun scopedForPlugin(pluginName: String): InteractionRegistrar {
         val normalized = pluginName.trim().lowercase()
         require(normalized.isNotEmpty()) { "Plugin name must not be blank" }
-        return PluginScopedInteractionRouter(parent = this, ownerPlugin = normalized)
+        return PluginScopedInteractionRegistrar(parent = this, ownerPlugin = normalized)
     }
 
     override fun unregisterPlugin(
@@ -415,17 +426,17 @@ class DefaultInteractionRouter(
 }
 
 /**
- * Lightweight delegating [InteractionRouter] view attributing all registrations to [ownerPlugin]
- * without inheriting route state. Implements [InteractionRouter] directly rather than delegating
- * `by parent`: `by parent` would route [registerCommand] to the parent and bypass plugin
- * attribution, and would silently skip attribution on future interface methods. Inheriting the
- * [InteractionRouter.registerCommand] default lets it flow through [registerSlashCommand] and
- * attribute to [ownerPlugin].
+ * Registration-only [InteractionRegistrar] attributing all registrations to [ownerPlugin]
+ * without inheriting route state. Implements [InteractionRegistrar] directly rather than
+ * delegating `by parent`: `by parent` would route [InteractionRegistrar.registerCommand] to the
+ * parent and bypass plugin attribution, and would silently skip attribution on future interface
+ * methods. Inheriting the [InteractionRegistrar.registerCommand] default lets it flow through
+ * [registerSlashCommand] and attribute to [ownerPlugin].
  */
-private class PluginScopedInteractionRouter(
+private class PluginScopedInteractionRegistrar(
     private val parent: DefaultInteractionRouter,
     private val ownerPlugin: String,
-) : InteractionRouter {
+) : InteractionRegistrar {
     override fun registerSlashCommand(
         commandName: String,
         handler: suspend (ChatInputCommandInteraction) -> Unit,
@@ -453,28 +464,4 @@ private class PluginScopedInteractionRouter(
     ) {
         parent.registerModalPrefixInternal(prefix, ownerPlugin, handler)
     }
-
-    override fun scopedForPlugin(pluginName: String): InteractionRouter = parent.scopedForPlugin(pluginName)
-
-    override fun unregisterPlugin(
-        pluginName: String,
-        recordDisabledNotice: Boolean,
-    ): Set<String> = parent.unregisterPlugin(pluginName, recordDisabledNotice)
-
-    override fun disabledCommandsFor(pluginName: String): Set<String> = parent.disabledCommandsFor(pluginName)
-
-    override fun restoreDisabledCommands(
-        pluginName: String,
-        commandNames: Set<String>,
-    ) = parent.restoreDisabledCommands(pluginName, commandNames)
-
-    override suspend fun dispatchSlashCommand(interaction: ChatInputCommandInteraction): Boolean = parent.dispatchSlashCommand(interaction)
-
-    override suspend fun dispatchButton(interaction: ButtonInteraction): Boolean = parent.dispatchButton(interaction)
-
-    override suspend fun dispatchSelectMenu(interaction: SelectMenuInteraction): Boolean = parent.dispatchSelectMenu(interaction)
-
-    override suspend fun dispatchModal(interaction: ModalSubmitInteraction): Boolean = parent.dispatchModal(interaction)
-
-    override fun attachTo(kord: Kord) = parent.attachTo(kord)
 }

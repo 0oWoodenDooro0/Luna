@@ -13,7 +13,7 @@ import java.nio.file.Path
 
 /**
  * The unified runtime boundary injected by Luna Host into each plugin during initialization,
- * providing managed access to Kord, Ktor Routing, the shared [SqliteRuntime], an [InteractionRouter],
+ * providing managed access to Kord, Ktor Routing, the shared [SqliteRuntime], an [InteractionRegistrar],
  * a plugin-scoped [CoroutineScope], a persistent [dataDir], and typed [EnvReader] configuration.
  */
 interface PluginContext {
@@ -24,7 +24,7 @@ interface PluginContext {
         get() = NoOpAiTraceRecorder
     val env: EnvReader
         get() = EnvReader.of()
-    val interactionRouter: InteractionRouter
+    val interactionRouter: InteractionRegistrar
         get() = InteractionRouter()
     val pluginScope: CoroutineScope
         get() = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -41,7 +41,7 @@ class DefaultPluginContext(
     override val sqlite: SqliteRuntime,
     override val aiTraceRecorder: AiTraceRecorder = NoOpAiTraceRecorder,
     override val env: EnvReader = EnvReader.of(),
-    override val interactionRouter: InteractionRouter = InteractionRouter(),
+    override val interactionRouter: InteractionRegistrar = InteractionRouter(),
     override val pluginScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     override val dataDir: Path = Path.of(".data"),
 ) : PluginContext {
@@ -49,7 +49,7 @@ class DefaultPluginContext(
 
     internal fun forPlugin(
         scope: CoroutineScope,
-        scopedRouter: InteractionRouter,
+        scopedRouter: InteractionRegistrar,
     ): DefaultPluginContext =
         DefaultPluginContext(
             kord = kord,

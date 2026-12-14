@@ -13,7 +13,7 @@ import luna.core.ai.AiTraceRecorder
 import luna.core.ai.GeminiEmbeddingClient
 import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.NoOpAiTraceRecorder
-import luna.plugin.InteractionRouter
+import luna.plugin.InteractionRegistrar
 import luna.sqlite.SqliteRuntime
 import org.slf4j.LoggerFactory
 import java.io.Closeable
@@ -45,7 +45,7 @@ class ChatterMemoryService internal constructor(
     suspend fun start(
         kord: Kord,
         scope: CoroutineScope,
-        interactionRouter: InteractionRouter,
+        interactionRouter: InteractionRegistrar,
         chatterEnabled: Boolean,
     ) {
         try {

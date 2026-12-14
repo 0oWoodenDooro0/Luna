@@ -22,7 +22,7 @@ import luna.chatter.schedule.SqliteDailyScheduleStore
 import luna.core.ai.GeminiHttpClientFactory
 import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.SocialPeekFactory
-import luna.plugin.InteractionRouter
+import luna.plugin.InteractionRegistrar
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
 import org.slf4j.LoggerFactory
@@ -370,7 +370,7 @@ class ChatterPlugin(
 
     private suspend fun registerScheduleCommand(
         kord: Kord,
-        interactionRouter: InteractionRouter,
+        interactionRouter: InteractionRegistrar,
     ) {
         val scheduleProvider =
             object : DailyScheduleProvider {
