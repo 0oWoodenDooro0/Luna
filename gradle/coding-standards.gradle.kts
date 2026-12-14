@@ -826,7 +826,10 @@ fun checkLoggerClassMatch(projectRoot: File): List<String> {
 
 val codingStandardsRoot = project.projectDir.canonicalFile
 
-fun stripCommentsAndStringsForParamScan(text: String): String {
+fun stripKotlinComments(
+    text: String,
+    stripStrings: Boolean,
+): String {
     val sb = StringBuilder(text.length)
     var i = 0
     val n = text.length
@@ -835,8 +838,12 @@ fun stripCommentsAndStringsForParamScan(text: String): String {
         when {
             c == '"' || c == '\'' -> {
                 val (nextIdx, _) = skipStringOrChar(text, i, 1)
-                for (k in i until nextIdx) {
-                    sb.append(if (text[k] == '\n') '\n' else ' ')
+                if (stripStrings) {
+                    for (k in i until nextIdx) {
+                        sb.append(if (text[k] == '\n') '\n' else ' ')
+                    }
+                } else {
+                    sb.append(text, i, nextIdx)
                 }
                 i = nextIdx
             }
@@ -856,33 +863,9 @@ fun stripCommentsAndStringsForParamScan(text: String): String {
     return sb.toString()
 }
 
-fun stripCommentsOnly(text: String): String {
-    val sb = StringBuilder(text.length)
-    var i = 0
-    val n = text.length
-    while (i < n) {
-        val c = text[i]
-        when {
-            c == '"' || c == '\'' -> {
-                val (nextIdx, _) = skipStringOrChar(text, i, 1)
-                sb.append(text, i, nextIdx)
-                i = nextIdx
-            }
-            text.startsWith("//", i) || text.startsWith("/*", i) -> {
-                val (nextIdx, _) = skipWsAndComments(text, i, 1)
-                for (k in i until nextIdx) {
-                    sb.append(if (text[k] == '\n') '\n' else ' ')
-                }
-                i = nextIdx
-            }
-            else -> {
-                sb.append(c)
-                i++
-            }
-        }
-    }
-    return sb.toString()
-}
+fun stripCommentsAndStringsForParamScan(text: String): String = stripKotlinComments(text, stripStrings = true)
+
+fun stripCommentsOnly(text: String): String = stripKotlinComments(text, stripStrings = false)
 
 fun countTopLevelParameters(paramBlock: String): Int {
     var depthParen = 0

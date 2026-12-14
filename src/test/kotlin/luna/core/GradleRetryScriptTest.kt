@@ -192,6 +192,26 @@ class GradleRetryScriptTest {
         assertFalse(counterFile.exists(), "Command must not run when GRADLE_RETRY_MAX_ATTEMPTS is invalid")
     }
 
+    @Test
+    fun `exits non zero without running command when base sleep seconds is not a non negative integer`() {
+        val fake = writeFakeGradleInvocation()
+        val (exitCode, output) =
+            runRetryScript(
+                listOf(fake.absolutePath, "", "BUILD SUCCESSFUL in 2s", "0", "0"),
+                mapOf(
+                    "GRADLE_RETRY_BASE_SLEEP_SECONDS" to "abc",
+                    "GRADLE_RETRY_MAX_ATTEMPTS" to "3",
+                ),
+            )
+
+        assertEquals(2, exitCode, "Non-numeric GRADLE_RETRY_BASE_SLEEP_SECONDS must fail with exit code 2. Output:\n$output")
+        assertTrue(
+            output.contains("GRADLE_RETRY_BASE_SLEEP_SECONDS"),
+            "Error message must name the invalid variable. Output:\n$output",
+        )
+        assertFalse(counterFile.exists(), "Command must not run when GRADLE_RETRY_BASE_SLEEP_SECONDS is invalid")
+    }
+
     /**
      * Writes a small POSIX sh stand-in for `./gradlew`. The retry wrapper forwards
      * its own arguments verbatim, so the fake receives: $1=failOutput, $2=finalOutput,
