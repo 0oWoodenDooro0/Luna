@@ -38,6 +38,7 @@ data class McpServerConfig(
     val portfolioDbPath: String = DEFAULT_PORTFOLIO_DB_PATH,
     val portfolioTimezone: String = DEFAULT_PORTFOLIO_TIMEZONE,
     val portfolioAllowedUserIds: Set<String> = emptySet(),
+    val internalProvisionSecret: String = DEFAULT_INTERNAL_PROVISION_SECRET,
 ) {
     val normalizedBaseUrl: String = publicBaseUrl.trimEnd('/')
 
@@ -62,6 +63,11 @@ data class McpServerConfig(
         } catch (e: DateTimeException) {
             throw ConfigValidationException(
                 "Invalid configuration for MCP_PORTFOLIO_TIMEZONE: '$portfolioTimezone' is not a valid IANA time zone",
+            )
+        }
+        if (internalProvisionSecret.isNotBlank() && internalProvisionSecret.length < MIN_INTERNAL_PROVISION_SECRET_CHARS) {
+            throw ConfigValidationException(
+                "Invalid configuration for MCP_INTERNAL_PROVISION_SECRET: must be at least $MIN_INTERNAL_PROVISION_SECRET_CHARS characters",
             )
         }
     }
@@ -91,6 +97,12 @@ data class McpServerConfig(
             "MCP_PORTFOLIO_DB_PATH" to portfolioDbPath,
             "MCP_PORTFOLIO_TIMEZONE" to portfolioTimezone,
             "MCP_PORTFOLIO_ALLOWED_USER_IDS" to portfolioAllowedUserIds.joinToString(","),
+            "MCP_INTERNAL_PROVISION_SECRET" to
+                if (internalProvisionSecret.isBlank()) {
+                    ""
+                } else {
+                    SecretMasker.maskValue("MCP_INTERNAL_PROVISION_SECRET", internalProvisionSecret)
+                },
         )
 
     /**
@@ -113,6 +125,8 @@ data class McpServerConfig(
         const val DEFAULT_PORTFOLIO_ENABLED = false
         const val DEFAULT_PORTFOLIO_DB_PATH = "./.data/portfolio.db"
         const val DEFAULT_PORTFOLIO_TIMEZONE = "Asia/Taipei"
+        const val DEFAULT_INTERNAL_PROVISION_SECRET = ""
+        const val MIN_INTERNAL_PROVISION_SECRET_CHARS = 32
 
         val SENSITIVE_EXPLICIT_KEYS: Set<String> get() = SecretMasker.SENSITIVE_EXPLICIT_KEYS
 
@@ -191,6 +205,7 @@ data class McpServerConfig(
                 portfolioDbPath = env.string("MCP_PORTFOLIO_DB_PATH", DEFAULT_PORTFOLIO_DB_PATH),
                 portfolioTimezone = env.string("MCP_PORTFOLIO_TIMEZONE", DEFAULT_PORTFOLIO_TIMEZONE),
                 portfolioAllowedUserIds = env.csv("MCP_PORTFOLIO_ALLOWED_USER_IDS").toSet(),
+                internalProvisionSecret = env.string("MCP_INTERNAL_PROVISION_SECRET", DEFAULT_INTERNAL_PROVISION_SECRET).trim(),
             )
         }
 
@@ -314,6 +329,7 @@ data class McpServerConfig(
                     "MCP_PORTFOLIO_DB_PATH" to DEFAULT_PORTFOLIO_DB_PATH,
                     "MCP_PORTFOLIO_TIMEZONE" to DEFAULT_PORTFOLIO_TIMEZONE,
                     "MCP_PORTFOLIO_ALLOWED_USER_IDS" to "",
+                    "MCP_INTERNAL_PROVISION_SECRET" to DEFAULT_INTERNAL_PROVISION_SECRET,
                 )
 
             val auditResult =

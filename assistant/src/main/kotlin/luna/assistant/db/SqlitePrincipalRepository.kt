@@ -65,11 +65,13 @@ class SqlitePrincipalRepository(
                     id = principalRow[AssistantPrincipalsTable.id],
                     createdAt = principalRow[AssistantPrincipalsTable.createdAt],
                     updatedAt = principalRow[AssistantPrincipalsTable.updatedAt],
+                    builtinMcpProvisioned = principalRow[AssistantPrincipalsTable.builtinMcpProvisioned],
                 )
             } else {
                 val principalId = UUID.randomUUID().toString()
                 AssistantPrincipalsTable.insert {
                     it[id] = principalId
+                    it[builtinMcpProvisioned] = false
                     it[createdAt] = now
                     it[updatedAt] = now
                 }
@@ -84,6 +86,7 @@ class SqlitePrincipalRepository(
                     id = principalId,
                     createdAt = now,
                     updatedAt = now,
+                    builtinMcpProvisioned = false,
                 )
             }
         }
@@ -102,6 +105,7 @@ class SqlitePrincipalRepository(
                         id = row[AssistantPrincipalsTable.id],
                         createdAt = row[AssistantPrincipalsTable.createdAt],
                         updatedAt = row[AssistantPrincipalsTable.updatedAt],
+                        builtinMcpProvisioned = row[AssistantPrincipalsTable.builtinMcpProvisioned],
                     )
                 }
         }
@@ -123,6 +127,20 @@ class SqlitePrincipalRepository(
                         createdAt = row[ChannelIdentitiesTable.createdAt],
                     )
                 }
+        }
+    }
+
+    override suspend fun markBuiltinMcpProvisioned(assistantUserId: String) {
+        val normalizedId = assistantUserId.trim()
+        if (normalizedId.isEmpty()) return
+        sqlite.write {
+            val now = System.currentTimeMillis()
+            AssistantPrincipalsTable.update(
+                where = { AssistantPrincipalsTable.id eq normalizedId },
+            ) {
+                it[builtinMcpProvisioned] = true
+                it[updatedAt] = now
+            }
         }
     }
 }

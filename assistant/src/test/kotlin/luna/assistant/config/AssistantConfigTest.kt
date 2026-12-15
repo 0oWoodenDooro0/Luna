@@ -140,4 +140,65 @@ class AssistantConfigTest {
             )
         assertEquals(listOf("mcp-server", "localhost", "127.0.0.1"), config.trustedMcpHosts)
     }
+
+    @Test
+    fun `fromEnv configures built-in MCP auto-provisioning when internal secret is set and validates boundaries`() {
+        val disabled = AssistantConfig.fromEnv(baseEnv())
+        assertEquals("", disabled.builtinMcpUrl)
+        assertEquals("luna", disabled.builtinMcpAlias)
+        assertEquals("", disabled.builtinMcpProvisionSecret)
+        assertEquals(false, disabled.isBuiltinMcpEnabled)
+
+        val secret = "0123456789abcdef0123456789abcdef"
+        val defaultUrlEnabled = AssistantConfig.fromEnv(baseEnv("MCP_INTERNAL_PROVISION_SECRET" to secret))
+        assertTrue(defaultUrlEnabled.isBuiltinMcpEnabled, "Built-in MCP must enable when internal secret is set")
+        assertEquals("http://mcp-server:8081/mcp", defaultUrlEnabled.builtinMcpUrl)
+        assertEquals("luna", defaultUrlEnabled.builtinMcpAlias)
+        assertTrue(
+            "mcp-server" in defaultUrlEnabled.effectiveTrustedMcpHosts(),
+            "Built-in MCP host must be auto-added to effectiveTrustedMcpHosts()",
+        )
+
+        val custom =
+            AssistantConfig.fromEnv(
+                baseEnv(
+                    "MCP_INTERNAL_PROVISION_SECRET" to secret,
+                    "ASSISTANT_BUILTIN_MCP_URL" to "http://internal-mcp.local:9000/mcp",
+                    "ASSISTANT_BUILTIN_MCP_ALIAS" to "ledger_builtin",
+                ),
+            )
+        assertEquals("http://internal-mcp.local:9000/mcp", custom.builtinMcpUrl)
+        assertEquals("ledger_builtin", custom.builtinMcpAlias)
+        assertTrue(
+            "internal-mcp.local" in custom.effectiveTrustedMcpHosts(),
+            "Custom built-in MCP host must be added to effectiveTrustedMcpHosts()",
+        )
+
+        // Short secret rejected
+        assertThrows<ConfigValidationException> {
+            AssistantConfig.fromEnv(baseEnv("MCP_INTERNAL_PROVISION_SECRET" to "short-secret"))
+        }
+        // Explicit URL without secret rejected
+        assertThrows<ConfigValidationException> {
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_BUILTIN_MCP_URL" to "http://mcp-server:8081/mcp"))
+        }
+        // Invalid alias rejected
+        assertThrows<ConfigValidationException> {
+            AssistantConfig.fromEnv(
+                baseEnv(
+                    "MCP_INTERNAL_PROVISION_SECRET" to secret,
+                    "ASSISTANT_BUILTIN_MCP_ALIAS" to "BAD ALIAS!",
+                ),
+            )
+        }
+        // Embedded credentials in built-in URL rejected
+        assertThrows<ConfigValidationException> {
+            AssistantConfig.fromEnv(
+                baseEnv(
+                    "MCP_INTERNAL_PROVISION_SECRET" to secret,
+                    "ASSISTANT_BUILTIN_MCP_URL" to "http://user:pass@mcp-server:8081/mcp",
+                ),
+            )
+        }
+    }
 }

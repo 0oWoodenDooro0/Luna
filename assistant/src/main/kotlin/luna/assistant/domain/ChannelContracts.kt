@@ -22,6 +22,7 @@ data class AssistantPrincipal(
     val id: String,
     val createdAt: Long,
     val updatedAt: Long,
+    val builtinMcpProvisioned: Boolean = false,
 )
 
 /**
@@ -103,4 +104,6 @@ interface PrincipalRepository {
     suspend fun findPrincipal(assistantUserId: String): AssistantPrincipal?
 
     suspend fun listIdentities(assistantUserId: String): List<ChannelIdentity>
+
+    suspend fun markBuiltinMcpProvisioned(assistantUserId: String)
 }

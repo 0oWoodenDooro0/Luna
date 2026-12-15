@@ -53,6 +53,7 @@ fun Application.mcpServerModule(
     oAuthProvider: McpOAuthProvider = McpOAuthProvider(authConfig, clientRepository),
     webhookRepository: McpWebhookRepository = broadcaster.repository,
     plugins: List<McpServerPlugin> = listOf(DiscordWebhookPlugin(broadcaster, webhookRepository)),
+    internalProvisionSecret: String = "",
 ) {
     if (clientRepository != null && oAuthProvider.clientRepository == null) {
         oAuthProvider.clientRepository = clientRepository
@@ -79,6 +80,11 @@ fun Application.mcpServerModule(
 
     routing {
         plugins.forEach { it.registerRoutes(this) }
+        registerInternalClientProvisionRoute(
+            internalProvisionSecret = internalProvisionSecret,
+            clientRepository = clientRepository,
+            oAuthProvider = oAuthProvider,
+        )
 
         get("/oauth/authorize") {
             val responseType = call.request.queryParameters["response_type"]?.trim()

@@ -416,4 +416,29 @@ class McpServerConfigTest {
             McpServerConfig.from(EnvReader.of("MCP_PORTFOLIO_TIMEZONE" to "Invalid/Timezone"))
         }
     }
+
+    @Test
+    fun `internal provision secret defaults blank validates min length and masks in audit map`() {
+        val defaults = McpServerConfig.from(EnvReader.of())
+        assertEquals("", defaults.internalProvisionSecret)
+
+        assertThrows<ConfigValidationException> {
+            McpServerConfig.from(EnvReader.of("MCP_INTERNAL_PROVISION_SECRET" to "too-short"))
+        }
+
+        val validSecret = "0123456789abcdef0123456789abcdef"
+        val custom = McpServerConfig.from(EnvReader.of("MCP_INTERNAL_PROVISION_SECRET" to validSecret))
+        assertEquals(validSecret, custom.internalProvisionSecret)
+        assertEquals(
+            "******",
+            custom.toMaskedMap()["MCP_INTERNAL_PROVISION_SECRET"],
+            "MCP_INTERNAL_PROVISION_SECRET must be masked in toMaskedMap()",
+        )
+
+        val drift = McpServerConfig.auditDrift(mapOf("MCP_INTERNAL_PROVISION_SECRET" to validSecret))
+        assertTrue(
+            drift.unknownKeys.isEmpty(),
+            "MCP_INTERNAL_PROVISION_SECRET must be recognized in .env.example schema, got: ${drift.unknownKeys}",
+        )
+    }
 }
