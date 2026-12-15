@@ -9,5 +9,5 @@
 ## Verification
 
 - Targeted tests: `./gradlew test --tests "luna.pkg.TargetTest" --console=plain -q`
-- Pre-commit: `./gradlew formatKotlin lintCodingStandards test --tests "luna.modified.*" --console=plain -q` (run `./gradlew tightenCodingStandardsBaselines --console=plain -q` if Rule 10/12 baselines shrink).
+- Pre-commit: `./gradlew formatKotlin lintCodingStandards :<modified-module>:test --console=plain -q` (or `test --tests "<modified-package>.*"` for root; run `./gradlew tightenCodingStandardsBaselines --console=plain -q` if Rule 10/12 baselines shrink).
 - Full check: `./gradlew formatKotlin check --console=plain -q` and `docker build -t luna:ci-test .`.
