@@ -115,17 +115,16 @@ class ContextAssembler(
                 }
 
                 index == currentIndex -> {
-                    val imageCost = if (turn.hasImage) TokenEstimator.IMAGE_TOKEN_COST else 0
-                    val fixedCost = imageCost + TokenEstimator.PER_MESSAGE_OVERHEAD_TOKENS
-                    if (fixedCost < remaining) {
-                        val contentBudget = remaining - fixedCost
-                        val truncated =
-                            turn.copy(
-                                content = truncateToTokenBudget(turn.content, contentBudget),
-                                calibratedTokens = null,
-                            )
-                        included.add(truncated)
-                        remaining -= fixedCost + TokenEstimator.estimateContent(truncated.content)
+                    val emptyTurn = turn.copy(content = "", calibratedTokens = null)
+                    val emptyCost = turnWindowCost(emptyTurn)
+                    if (emptyCost <= remaining) {
+                        val truncatedContent = truncateTurnContentToBudget(turn, remaining)
+                        val truncated = turn.copy(content = truncatedContent, calibratedTokens = null)
+                        val truncatedCost = turnWindowCost(truncated)
+                        if (truncatedCost <= remaining) {
+                            included.add(truncated)
+                            remaining -= truncatedCost
+                        }
                     }
                 }
                 // Oversized historical turns are skipped to keep message integrity.
@@ -153,24 +152,52 @@ class ContextAssembler(
         return tokenCalibration?.calibratedEstimate(raw) ?: raw
     }
 
+    private fun truncateTurnContentToBudget(
+        turn: ConversationRecord,
+        remainingBudget: Int,
+    ): String {
+        val text = turn.content
+        if (text.isEmpty() || remainingBudget <= 0) return ""
+        val probe = turn.copy(calibratedTokens = null)
+        if (turnWindowCost(probe) <= remainingBudget) return text
+        if (turnWindowCost(probe.copy(content = ELLIPSIS)) > remainingBudget) return ""
+        var low = 0
+        var high = text.length
+        while (low < high) {
+            val mid = (low + high + 1) / 2
+            val candidate = text.substring(0, mid) + ELLIPSIS
+            if (turnWindowCost(probe.copy(content = candidate)) <= remainingBudget) {
+                low = mid
+            } else {
+                high = mid - 1
+            }
+        }
+        var cut = low
+        val lastSpace = text.lastIndexOf(' ', cut)
+        if (lastSpace > 0 && lastSpace >= cut - (cut / 4).coerceAtLeast(1)) {
+            cut = lastSpace
+        }
+        return text.substring(0, cut).trimEnd() + ELLIPSIS
+    }
+
     /**
-     * Cuts [text] to at most [tokenBudget] tokens on a word boundary when possible, appending
-     * an ellipsis marker. Estimates are monotone in prefix length, so a binary search finds
-     * the largest fitting prefix exactly.
+     * Cuts [text] to at most [tokenBudget] calibrated tokens on a word boundary when possible,
+     * appending an ellipsis marker. Estimates are monotone in prefix length, so binary search
+     * finds the largest fitting prefix exactly.
      */
     private fun truncateToTokenBudget(
         text: String,
         tokenBudget: Int,
     ): String {
         if (text.isEmpty() || tokenBudget <= 0) return ""
-        if (TokenEstimator.estimateContent(text) <= tokenBudget) return text
-        if (tokenBudget <= ELLIPSIS_TOKEN_COST) return ""
-        val target = tokenBudget - ELLIPSIS_TOKEN_COST
+        if (calibratedContentEstimate(text) <= tokenBudget) return text
+        if (calibratedContentEstimate(ELLIPSIS) > tokenBudget) return ""
         var low = 0
         var high = text.length
         while (low < high) {
             val mid = (low + high + 1) / 2
-            if (TokenEstimator.estimateContent(text.substring(0, mid)) <= target) {
+            val candidate = text.substring(0, mid) + ELLIPSIS
+            if (calibratedContentEstimate(candidate) <= tokenBudget) {
                 low = mid
             } else {
                 high = mid - 1
@@ -198,6 +225,5 @@ class ContextAssembler(
         const val SUMMARY_QUOTA_TOKENS = 2_000
 
         private const val ELLIPSIS = "…"
-        private const val ELLIPSIS_TOKEN_COST = 1
     }
 }
