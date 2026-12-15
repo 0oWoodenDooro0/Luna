@@ -36,7 +36,7 @@ class AssistantConfigTest {
 
         assertEquals(8082, config.port)
         assertEquals(".data/assistant.db", config.dbPath)
-        assertEquals("", config.publicBaseUrl)
+        assertEquals(listOf("ledger_"), config.builtinMcpAllowedToolPrefixes)
         assertEquals(validMasterKey, config.masterKey)
         assertEquals("line-secret", config.lineChannelSecret)
         assertEquals("line-token", config.lineChannelAccessToken)
@@ -79,15 +79,30 @@ class AssistantConfigTest {
     }
 
     @Test
-    fun `fromEnv trims trailing slash from public base url and validates scheme`() {
-        val config = AssistantConfig.fromEnv(baseEnv("ASSISTANT_PUBLIC_BASE_URL" to "https://assistant.example.com///"))
-        assertEquals("https://assistant.example.com", config.publicBaseUrl)
+    fun `fromEnv parses builtin MCP allowed tool prefixes from csv and defaults to ledger_`() {
+        val defaultConfig = AssistantConfig.fromEnv(baseEnv())
+        assertEquals(listOf("ledger_"), defaultConfig.builtinMcpAllowedToolPrefixes)
 
+        val blankConfig = AssistantConfig.fromEnv(baseEnv("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES" to " , , "))
+        assertEquals(listOf("ledger_"), blankConfig.builtinMcpAllowedToolPrefixes)
+
+        val customConfig =
+            AssistantConfig.fromEnv(
+                baseEnv("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES" to " ledger_ , portfolio_ "),
+            )
+        assertEquals(listOf("ledger_", "portfolio_"), customConfig.builtinMcpAllowedToolPrefixes)
+    }
+
+    @Test
+    fun `fromEnv rejects invalid builtin MCP tool prefixes`() {
         assertThrows<ConfigValidationException> {
-            AssistantConfig.fromEnv(baseEnv("ASSISTANT_PUBLIC_BASE_URL" to "ftp://assistant.example.com"))
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES" to "ledger_,bad prefix!"))
         }
         assertThrows<ConfigValidationException> {
-            AssistantConfig.fromEnv(baseEnv("ASSISTANT_PUBLIC_BASE_URL" to "not-a-url"))
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES" to "ledger_*"))
+        }
+        assertThrows<ConfigValidationException> {
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES" to "ledger_:"))
         }
     }
 

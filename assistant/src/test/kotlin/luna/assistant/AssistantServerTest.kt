@@ -32,7 +32,6 @@ class AssistantServerTest {
         AssistantConfig(
             port = 8082,
             dbPath = tempDir.resolve("assistant-test.db").toString(),
-            publicBaseUrl = "https://assistant.example.com",
             masterKey = testMasterKey,
             lineChannelSecret = testSecret,
             lineChannelAccessToken = "test-line-access-token",
@@ -47,16 +46,13 @@ class AssistantServerTest {
     }
 
     @Test
-    fun `health endpoint returns ok JSON and bind route returns gone for invalid token`(
+    fun `health endpoint returns ok JSON and removed magic link bind route returns not found`(
         @TempDir tempDir: Path,
     ) = testApplication {
         val runtime = AssistantBootstrap.build(buildConfig(tempDir))
         try {
             application {
                 assistantServerModule(
-                    mcpBindingRepository = runtime.mcpBindingRepository,
-                    mcpUrlValidator = runtime.mcpUrlValidator,
-                    httpMcpClient = runtime.httpMcpClient,
                     lineSignatureVerifier = runtime.lineSignatureVerifier,
                     lineEventDispatcher = LineEventDispatcher { },
                 )
@@ -69,7 +65,7 @@ class AssistantServerTest {
             assertEquals("assistant", json["service"]?.jsonPrimitive?.content, "Health service should be 'assistant'")
 
             val bindResp = client.get("/bind/non-existent-token")
-            assertEquals(HttpStatusCode.Gone, bindResp.status, "Unknown Magic Link token should return 410 Gone")
+            assertEquals(HttpStatusCode.NotFound, bindResp.status, "Removed Magic Link bind route must return 404 Not Found")
         } finally {
             runtime.close()
         }
@@ -84,9 +80,6 @@ class AssistantServerTest {
         try {
             application {
                 assistantServerModule(
-                    mcpBindingRepository = runtime.mcpBindingRepository,
-                    mcpUrlValidator = runtime.mcpUrlValidator,
-                    httpMcpClient = runtime.httpMcpClient,
                     lineSignatureVerifier = runtime.lineSignatureVerifier,
                     lineEventDispatcher = LineEventDispatcher { captured += it },
                 )

@@ -2,6 +2,7 @@ package luna.assistant.engine
 
 import org.junit.jupiter.api.Test
 import java.time.ZoneId
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AssistantSystemPromptBuilderTest {
@@ -47,7 +48,7 @@ class AssistantSystemPromptBuilderTest {
     }
 
     @Test
-    fun `build explains conversation_history and current_user_message framing and guides unbound users to mcp add`() {
+    fun `build explains history framing and guides unbound users with a friendly unavailable message without slash commands`() {
         val builder =
             AssistantSystemPromptBuilder(
                 timezone = ZoneId.of("Asia/Taipei"),
@@ -59,15 +60,45 @@ class AssistantSystemPromptBuilderTest {
             unboundPrompt.contains("<conversation_history>") && unboundPrompt.contains("<current_user_message>"),
             "Prompt must explain history vs current user message tags",
         )
+        assertFalse(unboundPrompt.contains("/mcp"), "Unbound prompt must never mention /mcp")
+        assertFalse(unboundPrompt.contains("/help"), "Unbound prompt must never mention /help")
+        assertFalse(unboundPrompt.contains("/memory"), "Unbound prompt must never mention /memory")
+        assertFalse(unboundPrompt.contains("MCP"), "Unbound prompt must never expose MCP technical terms")
         assertTrue(
-            unboundPrompt.contains("/mcp add"),
-            "Prompt for unbound principal must mention /mcp add guidance",
+            unboundPrompt.contains("暫時無法使用"),
+            "Unbound prompt must instruct a friendly temporarily-unavailable message for accounting requests",
         )
+        assertTrue(
+            unboundPrompt.contains("memory_save") && unboundPrompt.contains("history_search"),
+            "Unbound prompt must still document built-in memory tools",
+        )
+    }
+
+    @Test
+    fun `build describes built-in ledger accounting tools and destructive confirmation when mcp tools exist`() {
+        val builder =
+            AssistantSystemPromptBuilder(
+                timezone = ZoneId.of("Asia/Taipei"),
+                clockMs = { 1_700_000_000_000L },
+            )
 
         val boundPrompt = builder.build(displayName = "Alice", hasMcpTools = true)
         assertTrue(
             boundPrompt.contains("<conversation_history>") && boundPrompt.contains("<current_user_message>"),
             "Prompt for bound principal must also explain history vs current user message tags",
+        )
+        assertTrue(boundPrompt.contains("mcp__*"), "Bound prompt must describe built-in mcp__* tools")
+        assertTrue(
+            boundPrompt.contains("記帳") && boundPrompt.contains("收入") && boundPrompt.contains("支出"),
+            "Bound prompt must cover recording, querying, updating and summarizing income/expense ledger operations",
+        )
+        assertTrue(
+            boundPrompt.contains("無需多餘確認"),
+            "Bound prompt must allow direct execution of ordinary adds and queries without extra confirmation",
+        )
+        assertTrue(
+            boundPrompt.contains("delete_") && boundPrompt.contains("remove_") && boundPrompt.contains("確認"),
+            "Bound prompt must keep the destructive-operation confirmation rule",
         )
     }
 }

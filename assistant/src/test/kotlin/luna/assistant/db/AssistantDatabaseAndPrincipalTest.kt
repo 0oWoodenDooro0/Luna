@@ -49,11 +49,14 @@ class AssistantDatabaseAndPrincipalTest {
                     "personal_memories",
                     "personal_memories_fts",
                     "mcp_bindings",
-                    "magic_link_tokens",
                 )
             for (expected in expectedTables) {
                 assertTrue(expected in tables, "Expected table '$expected' to exist in SQLite schema, found: $tables")
             }
+            assertFalse(
+                "magic_link_tokens" in tables,
+                "Magic Link token table must no longer be created, found: $tables",
+            )
         }
     }
 

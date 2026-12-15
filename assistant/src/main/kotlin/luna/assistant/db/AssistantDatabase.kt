@@ -57,7 +57,6 @@ class AssistantDatabase(
                     AssistantSummariesTable,
                     PersonalMemoriesTable,
                     McpBindingsTable,
-                    MagicLinkTokensTable,
                 )
 
                 val stmt = jdbcConnection().createStatement()

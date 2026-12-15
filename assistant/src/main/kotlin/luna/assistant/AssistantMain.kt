@@ -267,9 +267,6 @@ fun main() {
     val server =
         embeddedServer(ServerCIO, port = config.port, host = "0.0.0.0") {
             assistantServerModule(
-                mcpBindingRepository = runtime.mcpBindingRepository,
-                mcpUrlValidator = runtime.mcpUrlValidator,
-                httpMcpClient = runtime.httpMcpClient,
                 lineSignatureVerifier = runtime.lineSignatureVerifier,
                 lineEventDispatcher = runtime.lineChannelAdapter,
             )

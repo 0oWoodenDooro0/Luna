@@ -11,21 +11,16 @@ import kotlinx.serialization.json.put
 import luna.assistant.line.LineEventDispatcher
 import luna.assistant.line.LineSignatureVerifier
 import luna.assistant.line.registerLineWebhookRoutes
-import luna.assistant.mcp.HttpMcpClient
-import luna.assistant.mcp.McpBindingRepository
-import luna.assistant.mcp.McpUrlValidator
-import luna.assistant.mcp.registerMagicLinkRoutes
 
 /**
  * Configures the HTTP surface for the standalone Personal Assistant service:
  * - `GET /health` liveness probe
- * - `GET/POST /bind/{token}` out-of-band `Magic Link Binding` web flow
  * - `POST /webhook/line` LINE Messaging API webhook endpoint
+ *
+ * All user-facing interaction is conversational: there are no slash commands and no
+ * `Magic Link Binding` web routes, so unknown paths such as `/bind/{token}` return 404.
  */
 fun Application.assistantServerModule(
-    mcpBindingRepository: McpBindingRepository,
-    mcpUrlValidator: McpUrlValidator,
-    httpMcpClient: HttpMcpClient,
     lineSignatureVerifier: LineSignatureVerifier,
     lineEventDispatcher: LineEventDispatcher,
 ) {
@@ -38,11 +33,6 @@ fun Application.assistantServerModule(
                 }.toString()
             call.respondText(body, ContentType.Application.Json, HttpStatusCode.OK)
         }
-        registerMagicLinkRoutes(
-            repository = mcpBindingRepository,
-            urlValidator = mcpUrlValidator,
-            mcpClient = httpMcpClient,
-        )
         registerLineWebhookRoutes(
             signatureVerifier = lineSignatureVerifier,
             dispatcher = lineEventDispatcher,

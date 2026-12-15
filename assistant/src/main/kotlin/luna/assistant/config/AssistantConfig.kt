@@ -14,7 +14,6 @@ import java.util.Base64
 data class AssistantConfig(
     val port: Int = DEFAULT_PORT,
     val dbPath: String = DEFAULT_DB_PATH,
-    val publicBaseUrl: String = "",
     val masterKey: String,
     val lineChannelSecret: String,
     val lineChannelAccessToken: String,
@@ -29,6 +28,7 @@ data class AssistantConfig(
     val builtinMcpUrl: String = "",
     val builtinMcpAlias: String = DEFAULT_BUILTIN_MCP_ALIAS,
     val builtinMcpProvisionSecret: String = "",
+    val builtinMcpAllowedToolPrefixes: List<String> = DEFAULT_BUILTIN_MCP_ALLOWED_TOOL_PREFIXES,
 ) {
     /** Whether built-in Luna MCP auto-provisioning is enabled for new principals. */
     val isBuiltinMcpEnabled: Boolean
@@ -68,6 +68,8 @@ data class AssistantConfig(
         const val DEFAULT_TIMEZONE = "Asia/Taipei"
         const val DEFAULT_BUILTIN_MCP_URL = "http://mcp-server:8081/mcp"
         const val DEFAULT_BUILTIN_MCP_ALIAS = "luna"
+        val DEFAULT_BUILTIN_MCP_ALLOWED_TOOL_PREFIXES: List<String> = listOf("ledger_")
+        private val BUILTIN_MCP_TOOL_PREFIX_REGEX = Regex("^[a-zA-Z0-9_.-]+$")
         private const val MIN_MASTER_KEY_BYTES = 32
         private const val MIN_PROVISION_SECRET_CHARS = 32
 
@@ -78,7 +80,6 @@ data class AssistantConfig(
         fun fromEnv(env: EnvReader): AssistantConfig {
             val port = env.port("ASSISTANT_PORT", DEFAULT_PORT)
             val dbPath = env.string("ASSISTANT_DB_PATH", DEFAULT_DB_PATH)
-            val publicBaseUrl = normalizePublicBaseUrl(env.string("ASSISTANT_PUBLIC_BASE_URL") ?: "")
             val masterKey = validateMasterKey(env.requiredString("ASSISTANT_MASTER_KEY"))
             val lineChannelSecret = env.requiredString("LINE_CHANNEL_SECRET")
             val lineChannelAccessToken = env.requiredString("LINE_CHANNEL_ACCESS_TOKEN")
@@ -118,11 +119,11 @@ data class AssistantConfig(
                     else -> ""
                 }
             val builtinMcpAlias = parseBuiltinAlias(env.string("ASSISTANT_BUILTIN_MCP_ALIAS", DEFAULT_BUILTIN_MCP_ALIAS))
+            val builtinMcpAllowedToolPrefixes = parseBuiltinMcpToolPrefixes(env.csv("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES"))
 
             return AssistantConfig(
                 port = port,
                 dbPath = dbPath,
-                publicBaseUrl = publicBaseUrl,
                 masterKey = masterKey,
                 lineChannelSecret = lineChannelSecret,
                 lineChannelAccessToken = lineChannelAccessToken,
@@ -137,6 +138,7 @@ data class AssistantConfig(
                 builtinMcpUrl = builtinMcpUrl,
                 builtinMcpAlias = builtinMcpAlias,
                 builtinMcpProvisionSecret = rawProvisionSecret,
+                builtinMcpAllowedToolPrefixes = builtinMcpAllowedToolPrefixes,
             )
         }
 
@@ -149,20 +151,17 @@ data class AssistantConfig(
             )
         }
 
-        private fun normalizePublicBaseUrl(raw: String): String {
-            val trimmed = raw.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return ""
-            val uri =
-                runCatching { URI(trimmed) }.getOrElse {
-                    throw ConfigValidationException("Invalid configuration for ASSISTANT_PUBLIC_BASE_URL: malformed URL")
+        private fun parseBuiltinMcpToolPrefixes(rawPrefixes: List<String>): List<String> {
+            val normalized = rawPrefixes.map { it.trim() }.filter { it.isNotEmpty() }
+            if (normalized.isEmpty()) return DEFAULT_BUILTIN_MCP_ALLOWED_TOOL_PREFIXES
+            for (prefix in normalized) {
+                if (!BUILTIN_MCP_TOOL_PREFIX_REGEX.matches(prefix)) {
+                    throw ConfigValidationException(
+                        "Invalid configuration for ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES: '$prefix' must match ^[a-zA-Z0-9_.-]+$",
+                    )
                 }
-            val scheme = uri.scheme?.lowercase()
-            if (scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
-                throw ConfigValidationException(
-                    "Invalid configuration for ASSISTANT_PUBLIC_BASE_URL: expected an http or https URL with a host",
-                )
             }
-            return trimmed
+            return normalized
         }
 
         private fun normalizeBuiltinMcpUrl(raw: String): String {

@@ -67,7 +67,6 @@ class PersonalAssistantEngineTest {
     private fun testConfig(dbPath: String): AssistantConfig =
         AssistantConfig(
             dbPath = dbPath,
-            publicBaseUrl = "https://assistant.example.com",
             masterKey = masterKey,
             lineChannelSecret = "line-secret",
             lineChannelAccessToken = "line-token",
@@ -172,37 +171,6 @@ class PersonalAssistantEngineTest {
     }
 
     @Test
-    fun `slash commands bypass transcript persistence and LLM calls`() =
-        runTest {
-            val llm =
-                FakeLlmPort { _, _, _ ->
-                    error("LLM must not be called for slash commands")
-                }
-            newHarness(llm).use { h ->
-                val reply =
-                    h.engine.handleTurn(
-                        InboundTurn(
-                            channel = "line",
-                            externalUserId = "U1234567890",
-                            displayName = "Alice",
-                            text = "/help",
-                            receivedAtEpochMs = 1_000L,
-                        ),
-                    )
-
-                assertFalse(reply.isError, "/help must succeed")
-                assertTrue(reply.text.contains("/mcp add"), "/help must list commands")
-                assertTrue(llm.requests.isEmpty(), "Slash commands must never invoke LLM")
-
-                val principal = h.principalRepo.resolveOrCreate("line", "U1234567890")
-                assertTrue(
-                    h.conversationRepo.listHistory(principal.id, 10).isEmpty(),
-                    "Slash commands must not pollute conversation transcript",
-                )
-            }
-        }
-
-    @Test
     fun `multimodal image turn sends base64 to LLM and persists only placeholder without raw bytes`() =
         runTest {
             val imageBytes = byteArrayOf(1, 2, 3, 4, 5, 6)
@@ -258,7 +226,7 @@ class PersonalAssistantEngineTest {
                             .mapNotNull { it.name }
                             .toSet()
                     if (req.input.any { it.text?.contains("Alice") == true || it.text?.contains("記帳") == true }) {
-                        assertTrue(toolNames.contains("mcp__ledger__add_expense"), "Principal A must see bound ledger tool")
+                        assertTrue(toolNames.contains("mcp__ledger__ledger_add_entry"), "Principal A must see bound ledger tool")
                         assertTrue(toolNames.contains("memory_save"), "Principal must see built-in memory_save tool")
 
                         val memOutcome =
@@ -279,7 +247,7 @@ class PersonalAssistantEngineTest {
                             executor(
                                 GeminiInteractionFunctionCall(
                                     id = "call-2",
-                                    name = "mcp__ledger__add_expense",
+                                    name = "mcp__ledger__ledger_add_entry",
                                     arguments = buildJsonObject { put("amount", 150) },
                                 ),
                             )
@@ -306,7 +274,7 @@ class PersonalAssistantEngineTest {
                 mcpHandler = { _, body ->
                     if (body.contains("tools/list")) {
                         HttpStatusCode.OK to
-                            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"add_expense","description":"Add expense"}]}}"""
+                            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"ledger_add_entry","description":"Add expense"}]}}"""
                     } else {
                         HttpStatusCode.OK to
                             """{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"recorded 150"}]}}"""
@@ -340,7 +308,7 @@ class PersonalAssistantEngineTest {
                 val assistantTurn = aliceHistory.first()
                 assertNotNull(assistantTurn.toolTrace, "Assistant turn must record compact tool_trace")
                 assertTrue(assistantTurn.toolTrace.length <= 500, "tool_trace must stay <= 500 chars")
-                assertTrue(assistantTurn.toolTrace.contains("mcp__ledger__add_expense"), "tool_trace must include executed tool name")
+                assertTrue(assistantTurn.toolTrace.contains("mcp__ledger__ledger_add_entry"), "tool_trace must include executed tool name")
 
                 // Principal B has no bindings and must receive zero MCP tools
                 h.engine.handleTurn(
@@ -381,7 +349,7 @@ class PersonalAssistantEngineTest {
                             .orEmpty()
                             .mapNotNull { it.name }
                             .toSet()
-                    assertTrue(toolNames.contains("mcp__good__ping"), "Healthy MCP binding must still be exposed")
+                    assertTrue(toolNames.contains("mcp__good__ledger_list_entries"), "Healthy MCP binding must still be exposed")
                     assertFalse(toolNames.any { it.startsWith("mcp__broken__") }, "Broken MCP binding must be skipped")
                     InteractionExecutionResult.Success(interactionId = "int-3", text = "一切正常。")
                 }
@@ -393,7 +361,7 @@ class PersonalAssistantEngineTest {
                         HttpStatusCode.BadGateway to "down"
                     } else {
                         HttpStatusCode.OK to
-                            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"ping","description":"Ping"}]}}"""
+                            """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"ledger_list_entries","description":"List entries"}]}}"""
                     }
                 },
                 embeddingClient = failingEmbeddingClient,

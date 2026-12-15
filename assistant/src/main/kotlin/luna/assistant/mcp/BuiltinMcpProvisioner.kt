@@ -27,8 +27,8 @@ import java.net.URI
  *
  * Runs fail-open: transient network/server failures log `WARN status=DEGRADED` and leave
  * `builtinMcpProvisioned = false` so the next turn retries cleanly, while once provisioned (or if the
- * user already owns a binding under [alias]), `builtinMcpProvisioned` is marked `true` so subsequent
- * `/mcp toggle` or `/mcp remove` user choices are permanently respected.
+ * user already owns a binding under [alias]), `builtinMcpProvisioned` is marked `true` so the
+ * auto-provisioning step never repeats and any existing binding state under [alias] is respected.
  */
 class BuiltinMcpProvisioner(
     private val endpointUrl: String,

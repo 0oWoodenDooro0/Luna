@@ -53,11 +53,19 @@ object McpToolNamespace {
         return "$PREFIX${alias.trim()}$SEPARATOR$sanitizedTool"
     }
 
-    /** Builds a [McpToolCatalog] for a single principal from their active [bindings] and discovered tools. */
+    /**
+     * Builds a [McpToolCatalog] for a single principal from their active [bindings] and discovered tools.
+     *
+     * When [allowedToolPrefixes] contains at least one non-blank prefix, only discovered tools whose
+     * trimmed name starts with one of the prefixes are included; excluded tools appear in neither
+     * [McpToolCatalog.geminiTools] nor [McpToolCatalog.resolve]. An empty/blank list keeps all tools.
+     */
     fun buildCatalog(
         bindings: List<McpBindingRecord>,
         toolsByAlias: Map<String, List<McpDiscoveredTool>>,
+        allowedToolPrefixes: Collection<String> = emptyList(),
     ): McpToolCatalog {
+        val prefixes = allowedToolPrefixes.map { it.trim() }.filter { it.isNotEmpty() }
         val geminiTools = mutableListOf<GeminiInteractionTool>()
         val targets = LinkedHashMap<String, ResolvedMcpToolTarget>()
 
@@ -65,6 +73,8 @@ object McpToolNamespace {
             if (!binding.enabled) continue
             val discovered = toolsByAlias[binding.alias].orEmpty()
             for (tool in discovered) {
+                val trimmedToolName = tool.name.trim()
+                if (prefixes.isNotEmpty() && prefixes.none { trimmedToolName.startsWith(it) }) continue
                 val geminiName = toGeminiName(binding.alias, tool.name)
                 if (targets.containsKey(geminiName)) continue
                 val parameters = normalizeSchema(tool.inputSchema)

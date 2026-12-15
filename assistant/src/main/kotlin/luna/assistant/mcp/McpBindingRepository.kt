@@ -1,26 +1,20 @@
 package luna.assistant.mcp
 
 import luna.assistant.db.AssistantJson
-import luna.assistant.db.MagicLinkTokensTable
 import luna.assistant.db.McpBindingsTable
 import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.greater
-import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.Base64
 import java.util.UUID
 
 /**
- * Per-principal repository for encrypted [McpBindingRecord]s and single-use `Magic Link Binding` tokens.
+ * Per-principal repository for encrypted [McpBindingRecord]s.
  *
  * Every binding query and mutation is strictly scoped by `assistantUserId`.
  */
@@ -29,7 +23,6 @@ class McpBindingRepository(
     private val cipher: BindingSecretCipher,
     val maxBindings: Int = DEFAULT_MAX_BINDINGS,
     private val clockMs: () -> Long = System::currentTimeMillis,
-    private val secureRandom: SecureRandom = SecureRandom(),
 ) {
     /** Validates and persists (inserts or updates by `(assistantUserId, alias)`) an encrypted MCP binding. */
     suspend fun saveBinding(
@@ -209,79 +202,6 @@ class McpBindingRepository(
         }
     }
 
-    /** Issues a single-use magic link token for [assistantUserId] and persists only its SHA-256 hash. */
-    suspend fun issueMagicLinkToken(
-        assistantUserId: String,
-        ttlMs: Long = DEFAULT_MAGIC_LINK_TTL_MS,
-    ): String {
-        val principalId = requirePrincipalId(assistantUserId)
-        require(ttlMs > 0L) { "ttlMs must be positive" }
-
-        val tokenBytes = ByteArray(MAGIC_TOKEN_BYTES)
-        secureRandom.nextBytes(tokenBytes)
-        val rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
-        val tokenHash = sha256Hex(rawToken)
-
-        sqlite.write {
-            val now = clockMs()
-            MagicLinkTokensTable.insert {
-                it[MagicLinkTokensTable.tokenHash] = tokenHash
-                it[MagicLinkTokensTable.assistantUserId] = principalId
-                it[expiresAt] = now + ttlMs
-                it[consumedAt] = null
-                it[createdAt] = now
-            }
-        }
-        return rawToken
-    }
-
-    /** Returns the owning `assistantUserId` if [rawToken] is unexpired and unconsumed, without consuming it. */
-    suspend fun validateActiveToken(rawToken: String): String? {
-        val trimmed = rawToken.trim()
-        if (trimmed.isEmpty()) return null
-        val tokenHash = sha256Hex(trimmed)
-        return sqlite.read {
-            val now = clockMs()
-            MagicLinkTokensTable
-                .selectAll()
-                .where {
-                    (MagicLinkTokensTable.tokenHash eq tokenHash) and
-                        MagicLinkTokensTable.consumedAt.isNull() and
-                        (MagicLinkTokensTable.expiresAt greater now)
-                }.singleOrNull()
-                ?.get(MagicLinkTokensTable.assistantUserId)
-        }
-    }
-
-    /** Atomically marks [rawToken] as consumed if unexpired and unconsumed, returning its `assistantUserId`. */
-    suspend fun consumeToken(rawToken: String): String? {
-        val trimmed = rawToken.trim()
-        if (trimmed.isEmpty()) return null
-        val tokenHash = sha256Hex(trimmed)
-        return sqlite.write {
-            val now = clockMs()
-            val updated =
-                MagicLinkTokensTable.update(
-                    where = {
-                        (MagicLinkTokensTable.tokenHash eq tokenHash) and
-                            MagicLinkTokensTable.consumedAt.isNull() and
-                            (MagicLinkTokensTable.expiresAt greater now)
-                    },
-                ) {
-                    it[consumedAt] = now
-                }
-            if (updated == 1) {
-                MagicLinkTokensTable
-                    .selectAll()
-                    .where { MagicLinkTokensTable.tokenHash eq tokenHash }
-                    .singleOrNull()
-                    ?.get(MagicLinkTokensTable.assistantUserId)
-            } else {
-                null
-            }
-        }
-    }
-
     private fun rowToSummary(row: ResultRow): McpBindingSummary {
         val rawAuthType = row[McpBindingsTable.authType]
         val authType =
@@ -308,8 +228,6 @@ class McpBindingRepository(
 
     companion object {
         const val DEFAULT_MAX_BINDINGS = 5
-        const val DEFAULT_MAGIC_LINK_TTL_MS = 5 * 60_000L
-        private const val MAGIC_TOKEN_BYTES = 32
         private val ALIAS_REGEX = Regex("^[a-z0-9][a-z0-9_-]{0,31}$")
 
         /** Validates an MCP server alias against `^[a-z0-9][a-z0-9_-]{0,31}$`. */
@@ -325,11 +243,6 @@ class McpBindingRepository(
             val trimmed = assistantUserId.trim()
             require(trimmed.isNotEmpty()) { "assistantUserId must not be blank" }
             return trimmed
-        }
-
-        private fun sha256Hex(raw: String): String {
-            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-            return digest.joinToString("") { "%02x".format(it) }
         }
     }
 }
