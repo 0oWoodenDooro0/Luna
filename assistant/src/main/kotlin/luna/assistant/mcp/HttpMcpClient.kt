@@ -291,7 +291,8 @@ class HttpMcpClient(
             )
         }
 
-    private suspend fun evictToken(bindingId: String) {
+    /** Evicts any cached OAuth token for [bindingId] (e.g. after binding removal or 401). */
+    suspend fun evictToken(bindingId: String) {
         cacheMutex.withLock {
             tokenCache.remove(bindingId)
         }

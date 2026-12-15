@@ -92,6 +92,7 @@ data class GeminiInteractionInput(
     val type: String,
     val text: String? = null,
     val uri: String? = null,
+    val data: String? = null,
     @SerialName("mime_type")
     val mimeType: String? = null,
     val processing: String? = null,
@@ -119,6 +120,16 @@ data class GeminiInteractionInput(
             GeminiInteractionInput(
                 type = TYPE_IMAGE,
                 uri = uri,
+                mimeType = mimeType,
+            )
+
+        fun imageData(
+            data: String,
+            mimeType: String,
+        ): GeminiInteractionInput =
+            GeminiInteractionInput(
+                type = TYPE_IMAGE,
+                data = data,
                 mimeType = mimeType,
             )
 

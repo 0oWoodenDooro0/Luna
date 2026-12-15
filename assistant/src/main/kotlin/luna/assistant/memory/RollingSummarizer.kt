@@ -39,16 +39,20 @@ class RollingSummarizer(
      * new `Rolling Context Summary`, persists it, and marks the folded messages summarized.
      * Never throws: generator failures degrade to a no-op result with `performed = false`.
      */
-    suspend fun summarize(assistantUserId: String): SummarizationResult {
+    suspend fun summarize(
+        assistantUserId: String,
+        keepRecentTurns: Int = KEEP_RECENT_TURNS,
+    ): SummarizationResult {
         val normalizedUserId = assistantUserId.trim()
         require(normalizedUserId.isNotEmpty()) { "assistantUserId must not be blank" }
+        val safeKeep = keepRecentTurns.coerceAtLeast(0)
 
         val uncompressed = conversationRepository.getRecentUncompressed(normalizedUserId, limit = MAX_BACKLOG_SCAN)
-        if (uncompressed.size <= KEEP_RECENT_TURNS) {
+        if (uncompressed.size <= safeKeep) {
             return SummarizationResult(performed = false)
         }
 
-        val turnsToFold = uncompressed.take(uncompressed.size - KEEP_RECENT_TURNS)
+        val turnsToFold = uncompressed.take(uncompressed.size - safeKeep)
         val cursor = turnsToFold.last().id
         val previousSummary = conversationRepository.getLatestSummary(normalizedUserId)?.summaryText
 
