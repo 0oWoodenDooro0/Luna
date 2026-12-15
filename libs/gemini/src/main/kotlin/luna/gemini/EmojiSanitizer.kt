@@ -1,4 +1,4 @@
-package luna.core.ai
+package luna.gemini
 
 /**
  * Utility to detect and strip Unicode emojis and unverified Discord custom emoji tokens from text.

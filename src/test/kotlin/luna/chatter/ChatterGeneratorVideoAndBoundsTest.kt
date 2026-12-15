@@ -19,7 +19,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import luna.core.ai.ChatImageAttachment
+import luna.gemini.ChatImageAttachment
+import luna.gemini.GeminiInteractionClient
 import org.slf4j.LoggerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -368,7 +369,7 @@ class ChatterGeneratorVideoAndBoundsTest {
     @Test
     fun `logs error on unsafe url_context_result while preserving valid sanitized model reply`() =
         runTest {
-            val logger = LoggerFactory.getLogger(luna.core.ai.GeminiInteractionClient::class.java) as Logger
+            val logger = LoggerFactory.getLogger(luna.gemini.GeminiInteractionClient::class.java) as Logger
             val listAppender = ListAppender<ILoggingEvent>()
             listAppender.start()
             logger.addAppender(listAppender)

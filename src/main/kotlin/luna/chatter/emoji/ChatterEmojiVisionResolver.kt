@@ -18,12 +18,13 @@ import luna.chatter.ChatterConfig
 import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceTrigger
-import luna.core.ai.ChatImageAttachment
-import luna.core.ai.GeminiInteractionClient
-import luna.core.ai.GeminiInteractionGenerationConfig
-import luna.core.ai.GeminiInteractionRequest
-import luna.core.ai.InteractionExecutionResult
-import luna.core.ai.InteractionTraceContext
+import luna.core.ai.withDiscordTrace
+import luna.gemini.ChatImageAttachment
+import luna.gemini.GeminiInteractionClient
+import luna.gemini.GeminiInteractionGenerationConfig
+import luna.gemini.GeminiInteractionRequest
+import luna.gemini.InteractionExecutionResult
+import luna.gemini.InteractionTraceContext
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
@@ -320,10 +321,11 @@ internal class ChatterEmojiVisionResolver(
                 inputUrls = listOf(cdnUrl),
                 hasImages = true,
                 imageCount = 1,
-                stage = AiAttemptStage.CHATTER_GENERATE,
+                stage = AiAttemptStage.CHATTER_GENERATE.name,
+                stripOutputEmojis = true,
+            ).withDiscordTrace(
                 pipeline = AiTracePipeline.CHATTER,
                 trigger = AiTraceTrigger.AMBIENT,
-                stripOutputEmojis = true,
             )
 
         return when (val response = interactionClient.interact(baseUrl, apiKey, request, traceContext)) {

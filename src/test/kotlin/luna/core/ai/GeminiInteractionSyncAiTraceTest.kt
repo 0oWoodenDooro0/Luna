@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import luna.gemini.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -131,7 +132,7 @@ class GeminiInteractionSyncAiTraceTest {
             GeminiInteractionClient(
                 httpClient = createClient(engine),
                 pollingDelayMs = 1L,
-                traceRecorder = recorder,
+                traceSink = recorder.asGeminiTraceSink(),
             )
 
         val result =
@@ -230,7 +231,7 @@ class GeminiInteractionSyncAiTraceTest {
                 }
             }
 
-        val client = GeminiInteractionClient(httpClient = createClient(engine), pollingDelayMs = 1L, traceRecorder = recorder)
+        val client = GeminiInteractionClient(httpClient = createClient(engine), pollingDelayMs = 1L, traceSink = recorder.asGeminiTraceSink())
         val session =
             recorder.startSession(
                 pipeline = AiTracePipeline.SUMMARY,
@@ -255,17 +256,20 @@ class GeminiInteractionSyncAiTraceTest {
                 client.continueInteraction(
                     baseUrl = "https://generativelanguage.googleapis.com",
                     apiKey = "secret-interaction-key",
-                    model = "gemini-3.5-flash-lite",
-                    previousInteractionId = first.interactionId,
-                    functionResults =
-                        listOf(
-                            GeminiInteractionInput.functionResult(
-                                name = "fetch_earlier_messages",
-                                callId = first.functionCalls.single().id,
-                                result = "Earlier chat",
-                            ),
+                    options =
+                        InteractionContinuationOptions(
+                            model = "gemini-3.5-flash-lite",
+                            previousInteractionId = first.interactionId,
+                            functionResults =
+                                listOf(
+                                    GeminiInteractionInput.functionResult(
+                                        name = "fetch_earlier_messages",
+                                        callId = first.functionCalls.single().id,
+                                        result = "Earlier chat",
+                                    ),
+                                ),
+                            tools = listOf(GeminiInteractionTools.FETCH_EARLIER_MESSAGES),
                         ),
-                    tools = listOf(GeminiInteractionTools.FETCH_EARLIER_MESSAGES),
                 )
             assertIs<InteractionExecutionResult.Success>(second)
             session.complete(finalOutput = second.text, citations = second.citations)

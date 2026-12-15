@@ -1,4 +1,4 @@
-package luna.core.ai
+package luna.gemini
 
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
@@ -69,15 +69,27 @@ class GeminiInteractionWithToolsTest {
         )
 
     @Test
-    fun `interactWithTools chains continuations re-supplying config and recording AI Trace attempts`() =
+    fun `interactWithTools chains continuations re-supplying config and recording trace attempts`() =
         runTest {
-            val tempDir = Files.createTempDirectory("ai-trace-tools-test")
-            val fixedClock = Clock.fixed(Instant.parse("2026-11-24T00:00:00Z"), ZoneOffset.UTC)
-            val recorder =
-                JsonlAiTraceRecorder(
-                    traceDir = tempDir,
-                    clock = fixedClock,
-                )
+            val recordedAttempts = mutableListOf<GeminiTraceAttempt>()
+            val recordingSink =
+                object : GeminiTraceSink {
+                    override suspend fun withSession(
+                        metadata: Map<String, String>,
+                        secret: String?,
+                        block: suspend (session: GeminiTraceSession?, isStandalone: Boolean) -> InteractionExecutionResult,
+                    ): InteractionExecutionResult {
+                        val session =
+                            object : GeminiTraceSession {
+                                override val isEnabled: Boolean = true
+
+                                override fun recordAttempt(attempt: GeminiTraceAttempt) {
+                                    recordedAttempts.add(attempt)
+                                }
+                            }
+                        return block(session, true)
+                    }
+                }
 
             val recordedBodies = mutableListOf<JsonObject>()
             var callIndex = 0
@@ -115,7 +127,7 @@ class GeminiInteractionWithToolsTest {
                 GeminiInteractionClient(
                     httpClient = createClient(engine),
                     pollingDelayMs = 1L,
-                    traceRecorder = recorder,
+                    traceSink = recordingSink,
                 )
 
             val seenQueries = mutableListOf<String>()
@@ -126,12 +138,11 @@ class GeminiInteractionWithToolsTest {
                     request = baseRequest(),
                     traceContext =
                         InteractionTraceContext(
-                            stage = AiAttemptStage.CHATTER_GENERATE,
-                            pipeline = AiTracePipeline.CHATTER,
-                            trigger = AiTraceTrigger.MENTION,
+                            stage = "CHATTER_GENERATE",
+                            metadata = mapOf("pipeline" to "CHATTER", "trigger" to "MENTION"),
                         ),
                     maxTurns = 4,
-                    continuationStage = AiAttemptStage.CHATTER_TOOL_CONTINUATION,
+                    continuationStage = "CHATTER_TOOL_CONTINUATION",
                 ) { call ->
                     val q = call.arguments["q"]?.jsonPrimitive?.content ?: ""
                     seenQueries.add(q)
@@ -163,18 +174,10 @@ class GeminiInteractionWithToolsTest {
             assertEquals("c-1", contInputs[0].jsonObject["call_id"]?.jsonPrimitive?.content)
             assertEquals("c-2", contInputs[1].jsonObject["call_id"]?.jsonPrimitive?.content)
 
-            recorder.close()
-            val traceFiles = Files.list(tempDir).use { it.toList() }
-            assertEquals(1, traceFiles.size, "Expected one trace JSONL file")
-            val lines = Files.readAllLines(traceFiles.first())
-            assertEquals(1, lines.size, "Expected a single trace session for the multi-turn loop")
-            val sessionJson = json.parseToJsonElement(lines.first()).jsonObject
-            val attempts = sessionJson["attempts"]?.jsonArray ?: JsonArray(emptyList())
-            assertEquals(2, attempts.size)
-            assertEquals("CHATTER_GENERATE", attempts[0].jsonObject["stage"]?.jsonPrimitive?.content)
-            assertEquals("CHATTER_TOOL_CONTINUATION", attempts[1].jsonObject["stage"]?.jsonPrimitive?.content)
-            val fallbackPath = sessionJson["fallbackPath"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
-            assertEquals(listOf("CHATTER_GENERATE", "CHATTER_TOOL_CONTINUATION:lookup_context"), fallbackPath)
+            assertEquals(2, recordedAttempts.size)
+            assertEquals("CHATTER_GENERATE", recordedAttempts[0].stage)
+            assertEquals("CHATTER_TOOL_CONTINUATION", recordedAttempts[1].stage)
+            assertEquals("lookup_context", recordedAttempts[1].variant)
         }
 
     @Test

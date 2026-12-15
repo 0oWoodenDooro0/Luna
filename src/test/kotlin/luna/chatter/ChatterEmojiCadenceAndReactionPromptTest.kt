@@ -26,8 +26,8 @@ import luna.chatter.emoji.DefaultChatterEmojiService
 import luna.chatter.emoji.ReactionResolution
 import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceOutcome
-import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.gemini.GeminiInteractionClient
 import luna.plugin.DefaultPluginContext
 import luna.sqlite.SqliteConfig
 import luna.sqlite.SqliteRuntime

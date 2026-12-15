@@ -10,9 +10,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import luna.core.ai.AiAttemptStage
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.gemini.AiTraceFailureCategory
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path

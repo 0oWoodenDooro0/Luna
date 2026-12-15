@@ -1,5 +1,4 @@
 package luna.core.ai
-
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -8,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import luna.config.EnvReader
 import luna.config.SecretMasker
 import luna.core.SecretRedactor
+import luna.gemini.GroundingCitation
 
 /**
  * Scrubs API keys, sensitive headers, and configured secret values from AI Trace payloads

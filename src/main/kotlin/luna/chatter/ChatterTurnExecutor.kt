@@ -12,13 +12,13 @@ import luna.chatter.emoji.DefaultChatterEmojiService
 import luna.chatter.emoji.PreparedPromptEmojis
 import luna.chatter.schedule.CatchUpAction
 import luna.core.ai.AiTraceDiscordContext
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceSession
 import luna.core.ai.AiTraceTrigger
 import luna.core.ai.NoOpAiTraceRecorder
 import luna.core.ai.withAiTraceSession
+import luna.gemini.AiTraceFailureCategory
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import kotlin.random.Random

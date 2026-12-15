@@ -16,6 +16,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import luna.gemini.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
@@ -80,7 +81,7 @@ class GeminiInteractionAiTraceTest {
             httpClient = createClient(engine),
             pollingDelayMs = 1L,
             maxPollingAttempts = maxPollingAttempts,
-            traceRecorder = recorder,
+            traceSink = recorder.asGeminiTraceSink(),
         )
 
     private fun agenticVideoRequest(
@@ -162,7 +163,7 @@ class GeminiInteractionAiTraceTest {
                     traceContext =
                         InteractionTraceContext(
                             videoDurationSeconds = 1200L,
-                            stage = AiAttemptStage.AGENTIC_VIDEO,
+                            stage = AiAttemptStage.AGENTIC_VIDEO.name,
                         ),
                 )
             recorder.flushAndClose()
@@ -259,7 +260,7 @@ class GeminiInteractionAiTraceTest {
                 traceContext =
                     InteractionTraceContext(
                         videoDurationSeconds = 900L,
-                        stage = AiAttemptStage.AGENTIC_VIDEO,
+                        stage = AiAttemptStage.AGENTIC_VIDEO.name,
                     ),
             )
         recorder.flushAndClose()
@@ -498,7 +499,8 @@ class GeminiInteractionAiTraceTest {
                 request = agenticVideoRequest(videoUri = " ", promptText = " "),
                 traceContext =
                     InteractionTraceContext(
-                        stage = AiAttemptStage.AGENTIC_VIDEO,
+                        stage = AiAttemptStage.AGENTIC_VIDEO.name,
+                    ).withDiscordTrace(
                         pipeline = AiTracePipeline.CHATTER,
                         trigger = AiTraceTrigger.MENTION,
                     ),

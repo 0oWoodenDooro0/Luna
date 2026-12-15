@@ -4,7 +4,7 @@ import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import luna.core.ai.GeminiApiErrorDetails
+import luna.gemini.GeminiApiErrorDetails
 
 /**
  * Request payload for Google Gemini Decisions API (`POST /v1beta/decisions`).

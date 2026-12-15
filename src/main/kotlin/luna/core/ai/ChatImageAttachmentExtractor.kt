@@ -1,7 +1,7 @@
 package luna.core.ai
-
 import dev.kord.common.entity.Snowflake
 import dev.kord.core.entity.Message
+import luna.gemini.ChatImageAttachment
 import org.slf4j.LoggerFactory
 
 /**

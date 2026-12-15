@@ -6,9 +6,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import luna.chatter.emoji.ChatterEmojiTurn
 import luna.chatter.emoji.ReactionResolution
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTraceSession
+import luna.gemini.AiTraceFailureCategory
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 

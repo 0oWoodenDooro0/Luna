@@ -18,9 +18,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import luna.core.ai.ChatImageAttachment
-import luna.core.ai.GeminiInteractionTools
-import luna.core.ai.GroundingCitation
+import luna.gemini.ChatImageAttachment
+import luna.gemini.GeminiInteractionClient
+import luna.gemini.GeminiInteractionTools
+import luna.gemini.GroundingCitation
 import org.slf4j.LoggerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -420,7 +421,7 @@ class GeminiSummarizerMultimodalGroundingTest {
     @Test
     fun `summarize preserves valid model_output when url_context_result contains unsafe status logs error and excludes retrieved URLs`() =
         runTest {
-            val logger = LoggerFactory.getLogger(luna.core.ai.GeminiInteractionClient::class.java) as Logger
+            val logger = LoggerFactory.getLogger(luna.gemini.GeminiInteractionClient::class.java) as Logger
             val listAppender = ListAppender<ILoggingEvent>()
             listAppender.start()
             logger.addAppender(listAppender)

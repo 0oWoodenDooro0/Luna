@@ -27,7 +27,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import luna.chatter.GuildCustomEmoji
-import luna.core.ai.GeminiInteractionClient
+import luna.gemini.GeminiInteractionClient
 import luna.sqlite.SqliteConfig
 import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.AfterEach

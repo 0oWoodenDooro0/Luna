@@ -1,4 +1,4 @@
-package luna.core.ai
+package luna.gemini
 
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
@@ -117,9 +117,9 @@ class GeminiInteractionSyncAndToolsTest {
             val engine =
                 MockEngine { request ->
                     requestCount++
-                    assertFalse(request.headers.contains("Api-Revision"))
+                    assertFalse(request.headers.contains("Api-Revision"), "Must not send removed Api-Revision header")
                     assertEquals("POST", request.method.value)
-                    assertTrue(request.url.encodedPath.endsWith("/v1beta/interactions"))
+                    assertTrue(request.url.encodedPath.endsWith("/v1beta/interactions"), "Expected /v1beta/interactions path")
                     recordedBody = request.body.toByteArray().decodeToString()
                     respond(
                         content =
@@ -227,7 +227,7 @@ class GeminiInteractionSyncAndToolsTest {
             val inputs = payload["input"] as JsonArray
             assertEquals(3, inputs.size)
             assertEquals("video", ((inputs[0] as JsonObject)["type"] as JsonPrimitive).content)
-            assertFalse((inputs[0] as JsonObject).containsKey("mime_type"))
+            assertFalse((inputs[0] as JsonObject).containsKey("mime_type"), "YouTube video input must omit mime_type")
             assertEquals("image", ((inputs[1] as JsonObject)["type"] as JsonPrimitive).content)
             assertEquals("text", ((inputs[2] as JsonObject)["type"] as JsonPrimitive).content)
         }
@@ -304,19 +304,22 @@ class GeminiInteractionSyncAndToolsTest {
                 client.continueInteraction(
                     baseUrl = "https://generativelanguage.googleapis.com",
                     apiKey = "test-key",
-                    model = "gemini-3.5-flash-lite",
-                    previousInteractionId = firstResult.interactionId,
-                    functionResults =
-                        listOf(
-                            GeminiInteractionInput.functionResult(
-                                name = "fetch_earlier_messages",
-                                callId = firstResult.functionCalls[0].id,
-                                result = "Alice: Context message",
-                            ),
+                    options =
+                        InteractionContinuationOptions(
+                            model = "gemini-3.5-flash-lite",
+                            previousInteractionId = firstResult.interactionId,
+                            functionResults =
+                                listOf(
+                                    GeminiInteractionInput.functionResult(
+                                        name = "fetch_earlier_messages",
+                                        callId = firstResult.functionCalls[0].id,
+                                        result = "Alice: Context message",
+                                    ),
+                                ),
+                            systemInstruction = "Sys",
+                            tools = tools,
+                            maxOutputTokens = 1024,
                         ),
-                    systemInstruction = "Sys",
-                    tools = tools,
-                    maxOutputTokens = 1024,
                 )
 
             assertIs<InteractionExecutionResult.Success>(secondResult)
@@ -389,9 +392,9 @@ class GeminiInteractionSyncAndToolsTest {
                 val errorLogs = appender.list.filter { it.level == Level.ERROR }
                 assertTrue(errorLogs.isNotEmpty(), "Non-success url_context_result must emit logger.error")
                 val msg = errorLogs.joinToString("\n") { it.formattedMessage }
-                assertTrue(msg.contains("https://evil.example.com/phish"))
-                assertTrue(msg.contains("unsafe"))
-                assertTrue(msg.contains("int-unsafe-1"))
+                assertTrue(msg.contains("https://evil.example.com/phish"), "Log must include failing URL")
+                assertTrue(msg.contains("unsafe"), "Log must include retrieval status")
+                assertTrue(msg.contains("int-unsafe-1"), "Log must include interaction ID")
             } finally {
                 interactionLogger.detachAppender(appender)
             }
@@ -490,7 +493,7 @@ class GeminiInteractionSyncAndToolsTest {
             assertIs<InteractionExecutionResult.Success>(result)
             assertEquals("Async non-YouTube summary", result.text)
             assertEquals(1, pollCount)
-            assertFalse(hasApiRevision)
+            assertFalse(hasApiRevision, "Must not send removed Api-Revision header")
 
             val payload = Json.parseToJsonElement(assertNotNull(recordedPostBody)) as JsonObject
             assertEquals("true", payload["background"].toString())

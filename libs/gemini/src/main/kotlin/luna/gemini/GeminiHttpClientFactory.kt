@@ -1,4 +1,4 @@
-package luna.core.ai
+package luna.gemini
 
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
@@ -86,7 +86,7 @@ object GeminiHttpClientFactory {
     }
 }
 
-internal fun HttpRequestBuilder.applyGeminiTimeout(
+fun HttpRequestBuilder.applyGeminiTimeout(
     httpClient: HttpClient,
     requestTimeoutMs: Long? = null,
     connectTimeoutMs: Long? = null,

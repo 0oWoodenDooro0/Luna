@@ -1,10 +1,10 @@
 package luna.core.ai
-
 import dev.kord.common.entity.MessageStickerType
 import dev.kord.core.entity.Embed
 import dev.kord.core.entity.Message
 import dev.kord.core.entity.StickerItem
 import io.ktor.http.Url
+import luna.gemini.ChatImageAttachment
 import org.slf4j.LoggerFactory
 
 /**

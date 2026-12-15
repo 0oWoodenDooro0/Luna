@@ -15,11 +15,11 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import luna.core.ai.GeminiInteractionClient
-import luna.core.ai.GeminiInteractionInput
-import luna.core.ai.GeminiInteractionRequest
-import luna.core.ai.InteractionExecutionResult
-import luna.core.ai.InteractionTraceContext
+import luna.gemini.GeminiInteractionClient
+import luna.gemini.GeminiInteractionInput
+import luna.gemini.GeminiInteractionRequest
+import luna.gemini.InteractionExecutionResult
+import luna.gemini.InteractionTraceContext
 import org.junit.jupiter.api.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals

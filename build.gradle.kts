@@ -138,6 +138,7 @@ dependencies {
 
     // SocialPeek Social Post Resolver Library
     implementation(project(":libs:socialpeek"))
+    implementation(project(":libs:gemini"))
     implementation(project(":libs:config"))
     implementation(project(":libs:sqlite"))
     implementation(project(":libs:mcp-data"))

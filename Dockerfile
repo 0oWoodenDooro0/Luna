@@ -8,6 +8,7 @@ WORKDIR /app
 COPY gradlew gradlew.bat settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle ./gradle
 COPY libs/socialpeek/build.gradle.kts ./libs/socialpeek/
+COPY libs/gemini/build.gradle.kts ./libs/gemini/
 COPY libs/config/build.gradle.kts ./libs/config/
 COPY libs/sqlite/build.gradle.kts ./libs/sqlite/
 COPY libs/mcp-data/build.gradle.kts ./libs/mcp-data/

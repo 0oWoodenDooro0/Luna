@@ -1,4 +1,4 @@
-package luna.core.ai
+package luna.gemini
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json

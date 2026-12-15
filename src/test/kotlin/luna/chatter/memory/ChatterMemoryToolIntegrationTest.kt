@@ -27,8 +27,8 @@ import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceJson
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTraceRecord
-import luna.core.ai.GeminiEmbeddingClient
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.gemini.GeminiEmbeddingClient
 import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir

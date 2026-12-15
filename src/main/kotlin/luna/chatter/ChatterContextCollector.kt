@@ -3,13 +3,13 @@ package luna.chatter
 import dev.kord.common.entity.Snowflake
 import dev.kord.core.entity.Message
 import dev.socialpeek.model.PeekPost
-import luna.core.ai.ChatImageAttachment
 import luna.core.ai.ChatImageAttachmentExtractor
 import luna.core.ai.DialogueContextPolicy
 import luna.core.ai.DialogueSpeaker
 import luna.core.ai.DiscordDialogueContextEngine
 import luna.core.ai.FormattedDialogueResult
 import luna.core.ai.SocialPeekFactory
+import luna.gemini.ChatImageAttachment
 import kotlin.time.Duration.Companion.minutes
 
 /**

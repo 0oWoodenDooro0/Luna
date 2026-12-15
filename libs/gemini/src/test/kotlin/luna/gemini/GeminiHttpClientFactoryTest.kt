@@ -1,4 +1,4 @@
-package luna.core.ai
+package luna.gemini
 
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond

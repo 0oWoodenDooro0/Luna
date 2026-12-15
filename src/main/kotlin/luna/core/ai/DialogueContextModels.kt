@@ -1,6 +1,6 @@
 package luna.core.ai
-
 import dev.socialpeek.model.PeekPost
+import luna.gemini.ChatImageAttachment
 
 /**
  * Reason a Discord message was classified as dialogue noise by [DiscordDialogueContextEngine].
