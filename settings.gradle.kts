@@ -18,6 +18,7 @@ project(":libs:ledger").projectDir = file("libs/ledger")
 include(":libs:portfolio")
 project(":libs:portfolio").projectDir = file("libs/portfolio")
 include("mcp-server")
+include("assistant")
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)

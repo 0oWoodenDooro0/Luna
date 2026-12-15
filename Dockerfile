@@ -15,6 +15,7 @@ COPY libs/mcp-data/build.gradle.kts ./libs/mcp-data/
 COPY libs/ledger/build.gradle.kts ./libs/ledger/
 COPY libs/portfolio/build.gradle.kts ./libs/portfolio/
 COPY mcp-server/build.gradle.kts ./mcp-server/
+COPY assistant/build.gradle.kts ./assistant/
 
 # Make gradlew executable and download the Gradle distribution, retrying transient
 # CDN failures (timeouts / HTTP 504) so a single flaky download doesn't fail the build
@@ -33,6 +34,7 @@ RUN ./gradle/gradle-retry.sh ./gradlew dependencies --no-daemon || true
 COPY src ./src
 COPY libs ./libs
 COPY mcp-server ./mcp-server
+COPY assistant ./assistant
 COPY .env.example ./.env.example
 
 # Build the fat jar and mcp-server distribution (retrying transient 429 & 5xx failures)

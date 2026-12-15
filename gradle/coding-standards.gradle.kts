@@ -1429,6 +1429,50 @@ fun checkModuleDependencyBoundaries(projectRoot: File): List<String> {
         }
     }
 
+    val assistantBuild = File(projectRoot, "assistant/build.gradle.kts")
+    if (assistantBuild.isFile) {
+        val buildText = stripLineComments(assistantBuild.readText())
+        if (Regex("""\blibs\.kord\b|\bdev\.kord\b""").containsMatchIn(buildText)) {
+            violations.add(
+                "[Rule 19: module-dependency-boundaries] assistant/build.gradle.kts: " +
+                    "Decoupled ':assistant' must have zero compile-time or runtime Kord/Discord dependencies.",
+            )
+        }
+        val forbiddenProjects = Regex("""project\s*\(\s*["']:(mcp-server|libs:ledger|libs:portfolio|libs:mcp-data)["']\s*\)""")
+        forbiddenProjects.findAll(buildText).forEach { match ->
+            violations.add(
+                "[Rule 19: module-dependency-boundaries] assistant/build.gradle.kts: " +
+                    "Decoupled ':assistant' must not depend on ':${match.groupValues[1]}'.",
+            )
+        }
+    }
+    val assistantMain = File(projectRoot, "assistant/src/main/kotlin")
+    if (assistantMain.isDirectory) {
+        assistantMain.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+            file.useLines { lines ->
+                lines.forEachIndexed { idx, raw ->
+                    val trimmed = raw.trim()
+                    if (trimmed.startsWith("import dev.kord.")) {
+                        violations.add(
+                            "[Rule 19: module-dependency-boundaries] $relPath:${idx + 1}: " +
+                                "Decoupled ':assistant' must not import Kord ($trimmed).",
+                        )
+                    }
+                    if (trimmed.startsWith("import luna.mcp.") ||
+                        trimmed.startsWith("import luna.ledger.") ||
+                        trimmed.startsWith("import luna.portfolio.")
+                    ) {
+                        violations.add(
+                            "[Rule 19: module-dependency-boundaries] $relPath:${idx + 1}: " +
+                                "Decoupled ':assistant' must not import mcp-server/ledger/portfolio ($trimmed).",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     return violations
 }
 
