@@ -13,12 +13,12 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import luna.core.ai.AiAttemptOutcome
 import luna.core.ai.AiAttemptStage
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceTrigger
-import luna.core.ai.GroundingCitation
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.GroundingCitation
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files

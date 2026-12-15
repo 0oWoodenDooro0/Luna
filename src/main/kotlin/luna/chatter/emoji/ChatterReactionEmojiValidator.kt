@@ -2,7 +2,7 @@ package luna.chatter.emoji
 
 import dev.kord.core.entity.ReactionEmoji
 import luna.chatter.GuildCustomEmoji
-import luna.core.ai.EmojiSanitizer
+import luna.gemini.EmojiSanitizer
 
 /**
  * Internal validator normalizing LLM reaction-selection output into a single valid Unicode emoji

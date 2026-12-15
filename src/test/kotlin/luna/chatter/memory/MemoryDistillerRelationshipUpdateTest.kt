@@ -33,8 +33,9 @@ import luna.core.ai.AiTraceRecord
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceSession
 import luna.core.ai.AiTraceTrigger
-import luna.core.ai.GeminiEmbeddingClient
-import luna.core.ai.GeminiInteractionClient
+import luna.core.ai.asGeminiTraceSink
+import luna.gemini.GeminiEmbeddingClient
+import luna.gemini.GeminiInteractionClient
 import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
@@ -234,7 +235,7 @@ class MemoryDistillerRelationshipUpdateTest {
                 MemoryDistiller(
                     memoryStore = store,
                     embeddingClient = GeminiEmbeddingClient(httpClient = createMockEmbeddingHttp(), apiKey = "test-key"),
-                    interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceRecorder = traceRecorder),
+                    interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceSink = traceRecorder.asGeminiTraceSink()),
                     noiseFilter = ChatterNoiseFilter(),
                     config = ChatterMemoryConfig(),
                     apiKey = "test-key",
@@ -347,7 +348,7 @@ class MemoryDistillerRelationshipUpdateTest {
                     MemoryDistiller(
                         memoryStore = failingRelStore,
                         embeddingClient = GeminiEmbeddingClient(httpClient = createMockEmbeddingHttp(), apiKey = "test-key"),
-                        interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceRecorder = traceRecorder),
+                        interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceSink = traceRecorder.asGeminiTraceSink()),
                         noiseFilter = ChatterNoiseFilter(),
                         config = ChatterMemoryConfig(),
                         apiKey = "test-key",

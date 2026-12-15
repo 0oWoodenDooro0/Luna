@@ -16,7 +16,7 @@ import luna.chatter.ChatterConfig
 import luna.chatter.ChatterPromptBuilder
 import luna.chatter.GuildCustomEmoji
 import luna.chatter.toAvailableGuildCustomEmojis
-import luna.core.ai.GeminiInteractionClient
+import luna.gemini.GeminiInteractionClient
 import luna.sqlite.SqliteRuntime
 import org.slf4j.LoggerFactory
 import java.time.Clock

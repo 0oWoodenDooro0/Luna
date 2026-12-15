@@ -2,7 +2,7 @@ package luna.chatter
 
 import dev.kord.common.entity.Snowflake
 import dev.kord.core.entity.ReactionEmoji
-import luna.core.ai.ChatImageAttachment
+import luna.gemini.ChatImageAttachment
 
 /**
  * Snapshot of an available Discord guild custom emoji for Chatter reaction selection and custom emoji verification.

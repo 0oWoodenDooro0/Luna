@@ -31,7 +31,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import luna.core.LunaHost
-import luna.core.ai.GeminiEmbeddingClient
+import luna.gemini.GeminiEmbeddingClient
 import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir

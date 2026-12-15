@@ -1,5 +1,4 @@
 package luna.chatter
-
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.request.header
@@ -18,17 +17,17 @@ import luna.core.ai.AiAttemptOutcome
 import luna.core.ai.AiAttemptRequest
 import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceDiscordContext
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceSession
 import luna.core.ai.AiTraceTrigger
-import luna.core.ai.ChatImageAttachment
-import luna.core.ai.GeminiHttpClientFactory
 import luna.core.ai.NoOpAiTraceRecorder
-import luna.core.ai.applyGeminiTimeout
 import luna.core.ai.elapsedMillisFromNanos
 import luna.core.ai.withActiveOrStandaloneSession
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.ChatImageAttachment
+import luna.gemini.GeminiHttpClientFactory
+import luna.gemini.applyGeminiTimeout
 import org.slf4j.LoggerFactory
 import java.net.SocketTimeoutException
 

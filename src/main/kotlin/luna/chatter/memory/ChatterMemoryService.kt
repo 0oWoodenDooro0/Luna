@@ -10,9 +10,10 @@ import kotlinx.coroutines.flow.toList
 import luna.chatter.ChatterConfig
 import luna.chatter.ChatterNoiseFilter
 import luna.core.ai.AiTraceRecorder
-import luna.core.ai.GeminiEmbeddingClient
-import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.NoOpAiTraceRecorder
+import luna.core.ai.asGeminiTraceSink
+import luna.gemini.GeminiEmbeddingClient
+import luna.gemini.GeminiInteractionClient
 import luna.plugin.InteractionRegistrar
 import luna.sqlite.SqliteRuntime
 import org.slf4j.LoggerFactory
@@ -125,7 +126,7 @@ class ChatterMemoryService internal constructor(
                         interactionClient =
                             GeminiInteractionClient(
                                 httpClient = sharedHttpClient,
-                                traceRecorder = traceRecorder,
+                                traceSink = traceRecorder.asGeminiTraceSink(),
                             ),
                         noiseFilter = noiseFilter,
                         config = memoryConfig,

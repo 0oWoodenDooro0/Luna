@@ -20,8 +20,8 @@ import luna.chatter.ChatterInput
 import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceJson
 import luna.core.ai.AiTraceRecord
-import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.gemini.GeminiInteractionClient
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path

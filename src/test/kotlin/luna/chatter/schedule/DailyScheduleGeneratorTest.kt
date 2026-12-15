@@ -14,7 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import luna.core.ai.GeminiInteractionClient
+import luna.gemini.GeminiInteractionClient
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate

@@ -1,4 +1,4 @@
-package luna.core.ai
+package luna.gemini
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
@@ -40,7 +40,7 @@ internal class GeminiInteractionToolLoop(
         request: GeminiInteractionRequest,
         traceContext: InteractionTraceContext,
         maxTurns: Int,
-        continuationStage: AiAttemptStage,
+        continuationStage: String,
         toolExecutor: suspend (GeminiInteractionFunctionCall) -> ToolExecutionOutcome,
     ): InteractionExecutionResult {
         val effectiveMaxTurns = maxTurns.coerceAtLeast(1)
@@ -160,13 +160,16 @@ internal class GeminiInteractionToolLoop(
                 client.continueInteraction(
                     baseUrl = baseUrl,
                     apiKey = apiKey,
-                    model = request.model,
-                    previousInteractionId = currentResult.interactionId,
-                    functionResults = functionResults,
-                    systemInstruction = request.systemInstruction,
-                    tools = request.tools.orEmpty(),
-                    maxOutputTokens = request.generationConfig?.maxOutputTokens,
-                    background = request.background,
+                    options =
+                        InteractionContinuationOptions(
+                            model = request.model,
+                            previousInteractionId = currentResult.interactionId,
+                            functionResults = functionResults,
+                            systemInstruction = request.systemInstruction,
+                            tools = request.tools.orEmpty(),
+                            maxOutputTokens = request.generationConfig?.maxOutputTokens,
+                            background = request.background,
+                        ),
                     traceContext =
                         traceContext.copy(
                             stage = continuationStage,

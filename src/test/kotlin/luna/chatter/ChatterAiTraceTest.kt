@@ -12,13 +12,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import luna.core.ai.AiAttemptOutcome
 import luna.core.ai.AiAttemptStage
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceTrigger
-import luna.core.ai.ChatImageAttachment
-import luna.core.ai.GroundingCitation
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.ChatImageAttachment
+import luna.gemini.GroundingCitation
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path

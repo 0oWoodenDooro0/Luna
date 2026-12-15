@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import luna.gemini.GeminiInteractionClient
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
@@ -118,7 +119,7 @@ class ChatterScheduleToolHandlerTest {
             generator =
                 DailyScheduleGenerator(
                     interactionClient =
-                        luna.core.ai.GeminiInteractionClient(
+                        luna.gemini.GeminiInteractionClient(
                             httpClient =
                                 io.ktor.client.HttpClient(
                                     io.ktor.client.engine.mock
@@ -248,7 +249,7 @@ class ChatterScheduleToolHandlerTest {
                         generator =
                             DailyScheduleGenerator(
                                 interactionClient =
-                                    luna.core.ai.GeminiInteractionClient(
+                                    luna.gemini.GeminiInteractionClient(
                                         httpClient =
                                             io.ktor.client.HttpClient(
                                                 io.ktor.client.engine.mock

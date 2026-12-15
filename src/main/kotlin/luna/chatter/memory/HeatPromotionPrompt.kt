@@ -10,17 +10,18 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceDiscordContext
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceTrigger
-import luna.core.ai.GeminiInteractionClient
-import luna.core.ai.GeminiInteractionGenerationConfig
-import luna.core.ai.GeminiInteractionInput
-import luna.core.ai.GeminiInteractionRequest
-import luna.core.ai.InteractionExecutionResult
-import luna.core.ai.InteractionTraceContext
 import luna.core.ai.withAiTraceSession
+import luna.core.ai.withDiscordTrace
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.GeminiInteractionClient
+import luna.gemini.GeminiInteractionGenerationConfig
+import luna.gemini.GeminiInteractionInput
+import luna.gemini.GeminiInteractionRequest
+import luna.gemini.InteractionExecutionResult
+import luna.gemini.InteractionTraceContext
 import org.slf4j.LoggerFactory
 import java.time.Clock
 
@@ -211,11 +212,12 @@ internal object HeatPromotionPrompt {
                             request = request,
                             traceContext =
                                 InteractionTraceContext(
-                                    stage = AiAttemptStage.MEMORY_HEAT_PROMOTE,
-                                    pipeline = AiTracePipeline.CHATTER_MEMORY_DISTILL,
-                                    trigger = AiTraceTrigger.AMBIENT,
+                                    stage = AiAttemptStage.MEMORY_HEAT_PROMOTE.name,
                                     transcriptLength = prompt.length,
                                     stripOutputEmojis = false,
+                                ).withDiscordTrace(
+                                    pipeline = AiTracePipeline.CHATTER_MEMORY_DISTILL,
+                                    trigger = AiTraceTrigger.AMBIENT,
                                 ),
                         )
                     val responseText =

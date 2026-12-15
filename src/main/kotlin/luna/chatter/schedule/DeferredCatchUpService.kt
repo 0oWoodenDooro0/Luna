@@ -17,13 +17,13 @@ import luna.chatter.memory.AffinityTier
 import luna.chatter.memory.ChatterMemoryStore
 import luna.chatter.resolveAuthorId
 import luna.core.ai.AiTraceDiscordContext
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceTrigger
 import luna.core.ai.DiscordMentionResolver
 import luna.core.ai.ResolvedSliceMentions
 import luna.core.ai.withAiTraceSession
+import luna.gemini.AiTraceFailureCategory
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import kotlin.random.Random

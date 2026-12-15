@@ -26,7 +26,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import luna.chatter.emoji.ChatterEmojiService
 import luna.chatter.emoji.DefaultChatterEmojiService
 import luna.chatter.emoji.ReactionResolution
-import luna.core.ai.GeminiInteractionClient
+import luna.gemini.GeminiInteractionClient
 import luna.sqlite.SqliteConfig
 import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.AfterEach

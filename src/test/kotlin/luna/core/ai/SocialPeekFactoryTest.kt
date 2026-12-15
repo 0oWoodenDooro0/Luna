@@ -11,6 +11,7 @@ import dev.socialpeek.resolver.threads.ThreadsResolver
 import dev.socialpeek.resolver.x.XResolver
 import dev.socialpeek.resolver.youtube.YouTubeResolver
 import kotlinx.coroutines.test.runTest
+import luna.gemini.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

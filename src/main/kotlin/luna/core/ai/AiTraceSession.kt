@@ -1,6 +1,8 @@
 package luna.core.ai
-
 import luna.core.JsonLogger
+import luna.gemini.GeminiUsageMetadata
+import luna.gemini.GroundingCitation
+import luna.gemini.UrlContextResultEntry
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant

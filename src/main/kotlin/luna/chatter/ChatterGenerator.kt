@@ -9,20 +9,22 @@ import luna.chatter.memory.UnderstandingPreInjector
 import luna.chatter.schedule.ChatterScheduleToolHandler
 import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceDiscordContext
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceSession
 import luna.core.ai.AiTraceTrigger
 import luna.core.ai.ContextUrlClassifier
-import luna.core.ai.GeminiHttpClientFactory
-import luna.core.ai.GeminiInteractionClient
-import luna.core.ai.InteractionExecutionResult
-import luna.core.ai.InteractionTraceContext
 import luna.core.ai.NoOpAiTraceRecorder
-import luna.core.ai.ToolExecutionOutcome
-import luna.core.ai.VideoProcessingMode
+import luna.core.ai.asGeminiTraceSink
 import luna.core.ai.withActiveOrStandaloneSession
+import luna.core.ai.withDiscordTrace
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.GeminiHttpClientFactory
+import luna.gemini.GeminiInteractionClient
+import luna.gemini.InteractionExecutionResult
+import luna.gemini.InteractionTraceContext
+import luna.gemini.ToolExecutionOutcome
+import luna.gemini.VideoProcessingMode
 import org.slf4j.LoggerFactory
 
 /**
@@ -55,7 +57,7 @@ open class ChatterGenerator(
             httpClient = this.httpClient,
             pollingDelayMs = pollingDelayMs,
             maxPollingAttempts = maxPollingAttempts,
-            traceRecorder = traceRecorder,
+            traceSink = traceRecorder.asGeminiTraceSink(),
         )
     }
 
@@ -196,11 +198,12 @@ open class ChatterGenerator(
                 inputUrls = inputUrls,
                 videoDurationSeconds = duration,
                 transcriptLength = effectiveInput.transcript.length,
-                stage = stage,
+                stage = stage.name,
                 variant = null,
+                allowedCustomEmojiIds = allowedCustomEmojiIds,
+            ).withDiscordTrace(
                 pipeline = AiTracePipeline.CHATTER,
                 trigger = trigger,
-                allowedCustomEmojiIds = allowedCustomEmojiIds,
             )
 
         val result =
@@ -212,7 +215,7 @@ open class ChatterGenerator(
                     request = request,
                     traceContext = traceContext,
                     maxTurns = memoryConfig.maxTurns.coerceAtLeast(1),
-                    continuationStage = AiAttemptStage.CHATTER_TOOL_CONTINUATION,
+                    continuationStage = AiAttemptStage.CHATTER_TOOL_CONTINUATION.name,
                 ) { call ->
                     val toolOutput =
                         when (call.name) {
@@ -408,11 +411,12 @@ open class ChatterGenerator(
                         webUrlCount = 0,
                         inputUrls = emptyList(),
                         transcriptLength = input.transcript.length,
-                        stage = AiAttemptStage.REACTION_SELECT,
+                        stage = AiAttemptStage.REACTION_SELECT.name,
                         variant = null,
+                        stripOutputEmojis = false,
+                    ).withDiscordTrace(
                         pipeline = AiTracePipeline.CHATTER,
                         trigger = AiTraceTrigger.AMBIENT,
-                        stripOutputEmojis = false,
                     ),
             )
 

@@ -1,4 +1,4 @@
-package luna.core.ai
+package luna.gemini
 
 /**
  * Execution and AI-trace metadata supplied alongside a [GeminiInteractionRequest].
@@ -11,12 +11,24 @@ data class InteractionTraceContext(
     val hasVideo: Boolean? = null,
     val videoDurationSeconds: Long? = null,
     val transcriptLength: Int? = null,
-    val stage: AiAttemptStage? = null,
+    val stage: String? = null,
     val variant: String? = null,
-    val pipeline: AiTracePipeline = AiTracePipeline.SUMMARY,
-    val trigger: AiTraceTrigger = AiTraceTrigger.REACTION,
+    val metadata: Map<String, String> = emptyMap(),
     val stripOutputEmojis: Boolean = true,
     val allowedCustomEmojiIds: Set<String> = emptySet(),
+)
+
+/**
+ * Options for continuing a Gemini interaction with `previous_interaction_id` and `function_result` inputs.
+ */
+data class InteractionContinuationOptions(
+    val model: String,
+    val previousInteractionId: String,
+    val functionResults: List<GeminiInteractionInput>,
+    val systemInstruction: String? = null,
+    val tools: List<GeminiInteractionTool> = emptyList(),
+    val maxOutputTokens: Int? = null,
+    val background: Boolean = false,
 )
 
 /**

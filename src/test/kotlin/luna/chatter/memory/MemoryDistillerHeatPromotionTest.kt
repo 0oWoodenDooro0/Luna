@@ -23,8 +23,9 @@ import luna.core.ai.AiTraceRecord
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceSession
 import luna.core.ai.AiTraceTrigger
-import luna.core.ai.GeminiEmbeddingClient
-import luna.core.ai.GeminiInteractionClient
+import luna.core.ai.asGeminiTraceSink
+import luna.gemini.GeminiEmbeddingClient
+import luna.gemini.GeminiInteractionClient
 import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
@@ -137,7 +138,7 @@ class MemoryDistillerHeatPromotionTest {
         MemoryDistiller(
             memoryStore = store,
             embeddingClient = GeminiEmbeddingClient(httpClient = httpClient, apiKey = "k", baseUrl = "https://mock"),
-            interactionClient = GeminiInteractionClient(httpClient = httpClient, traceRecorder = traceRecorder),
+            interactionClient = GeminiInteractionClient(httpClient = httpClient, traceSink = traceRecorder.asGeminiTraceSink()),
             noiseFilter = ChatterNoiseFilter(),
             config = config,
             apiKey = "k",
