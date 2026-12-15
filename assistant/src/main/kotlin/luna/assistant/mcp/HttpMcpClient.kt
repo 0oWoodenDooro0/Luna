@@ -12,6 +12,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
@@ -28,6 +29,7 @@ import kotlinx.serialization.json.put
 import luna.assistant.db.AssistantJson
 import org.slf4j.LoggerFactory
 import java.net.URI
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 
 /** Exception raised when an HTTP MCP JSON-RPC or OAuth token request fails. */
@@ -50,8 +52,8 @@ class HttpMcpClient(
     private val requestIds = AtomicLong(1L)
     private val cacheMutex = Mutex()
     private val tokenCache =
-        object : LinkedHashMap<String, CachedOAuthToken>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedOAuthToken>?): Boolean = size > MAX_CACHED_TOKENS
+        object : LinkedHashMap<TokenCacheKey, CachedOAuthToken>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TokenCacheKey, CachedOAuthToken>?): Boolean = size > MAX_CACHED_TOKENS
         }
 
     /** Discovers available tools on the MCP server configured by [binding] via `tools/list`. */
@@ -151,17 +153,13 @@ class HttpMcpClient(
         accessToken: String,
         payload: String,
     ): HttpResponse =
-        try {
+        executeMcpHttp("MCP JSON-RPC") {
             httpClient.post(endpointUrl) {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
                 header(HttpHeaders.Accept, ContentType.Application.Json.toString())
                 contentType(ContentType.Application.Json)
                 setBody(payload)
             }
-        } catch (e: McpClientException) {
-            throw e
-        } catch (e: Throwable) {
-            throw McpClientException(statusCode = null, message = "MCP HTTP request failed: ${e.message}", cause = e)
         }
 
     private suspend fun resolveAccessToken(binding: McpBindingRecord): String =
@@ -178,7 +176,8 @@ class HttpMcpClient(
 
     private suspend fun getOrFetchOAuthToken(binding: McpBindingRecord): String {
         val now = clockMs()
-        val cached = cacheMutex.withLock { tokenCache[binding.id] }
+        val cacheKey = tokenCacheKey(binding)
+        val cached = cacheMutex.withLock { tokenCache[cacheKey] }
         if (cached != null && now + REFRESH_SKEW_MS < cached.expiresAtMs) {
             return cached.accessToken
         }
@@ -208,9 +207,26 @@ class HttpMcpClient(
                 expiresAtMs = clockMs() + (acquired.expiresIn ?: DEFAULT_EXPIRES_IN_SECONDS) * 1000L,
             )
         cacheMutex.withLock {
-            tokenCache[binding.id] = entry
+            tokenCache[cacheKey] = entry
         }
         return entry.accessToken
+    }
+
+    /**
+     * Builds the OAuth token cache key for [binding]. Keys are scoped by binding id, endpoint URL,
+     * and a credential fingerprint so a reused or shared id can never surface tokens fetched for a
+     * different endpoint or credential set (e.g. concurrent Magic Link probes).
+     */
+    private fun tokenCacheKey(binding: McpBindingRecord): TokenCacheKey =
+        TokenCacheKey(
+            bindingId = binding.id,
+            endpointUrl = binding.endpointUrl.trim(),
+            credentialFingerprint = credentialFingerprint(binding.credentials),
+        )
+
+    private fun credentialFingerprint(credentials: McpCredentials): String {
+        val raw = "${credentials.clientId}|${credentials.clientSecret}|${credentials.tokenUrl}"
+        return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
 
     private suspend fun tryRefreshToken(
@@ -271,13 +287,39 @@ class HttpMcpClient(
         tokenUrl: String,
         formParameters: Parameters,
     ): HttpResponse =
-        try {
+        executeMcpHttp("OAuth token endpoint") {
             httpClient.submitForm(url = tokenUrl, formParameters = formParameters)
-        } catch (e: McpClientException) {
-            throw e
-        } catch (e: Throwable) {
-            throw McpClientException(statusCode = null, message = "OAuth token request failed: ${e.message}", cause = e)
         }
+
+    /**
+     * Runs a single outbound MCP HTTP request (JSON-RPC or OAuth token form).
+     *
+     * - Rethrows [CancellationException] untouched so structured concurrency keeps working.
+     * - Rejects HTTP 3xx responses with [McpClientException] instead of following them: a validated
+     *   endpoint must not be able to redirect the client to an unvalidated target (SSRF guard).
+     */
+    private suspend fun executeMcpHttp(
+        label: String,
+        send: suspend () -> HttpResponse,
+    ): HttpResponse {
+        val response =
+            try {
+                send()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: McpClientException) {
+                throw e
+            } catch (e: Throwable) {
+                throw McpClientException(statusCode = null, message = "$label HTTP request failed: ${e.message}", cause = e)
+            }
+        if (response.status.value in 300..399) {
+            throw McpClientException(
+                statusCode = response.status.value,
+                message = "HTTP redirects are not allowed for MCP endpoints ($label received HTTP ${response.status.value})",
+            )
+        }
+        return response
+    }
 
     private fun parseTokenResponse(
         body: String,
@@ -291,10 +333,10 @@ class HttpMcpClient(
             )
         }
 
-    /** Evicts any cached OAuth token for [bindingId] (e.g. after binding removal or 401). */
+    /** Evicts every cached OAuth token for [bindingId] (e.g. after binding removal, rebind, or 401). */
     suspend fun evictToken(bindingId: String) {
         cacheMutex.withLock {
-            tokenCache.remove(bindingId)
+            tokenCache.keys.removeAll { it.bindingId == bindingId }
         }
     }
 
@@ -329,6 +371,12 @@ class HttpMcpClient(
         }
     }
 }
+
+private data class TokenCacheKey(
+    val bindingId: String,
+    val endpointUrl: String,
+    val credentialFingerprint: String,
+)
 
 private data class CachedOAuthToken(
     val accessToken: String,

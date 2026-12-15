@@ -11,6 +11,7 @@ class ContextAssemblerTest {
         content: String,
         role: MessageRole = MessageRole.USER,
         hasImage: Boolean = false,
+        calibratedTokens: Int? = null,
         createdAt: Long = id,
     ) = ConversationRecord(
         id = id,
@@ -19,7 +20,7 @@ class ContextAssemblerTest {
         toolTrace = null,
         hasImage = hasImage,
         estimatedTokens = TokenEstimator.estimateTurn(content, imageCount = if (hasImage) 1 else 0),
-        calibratedTokens = null,
+        calibratedTokens = calibratedTokens,
         summarized = false,
         sessionId = "session-1",
         createdAt = createdAt,
@@ -281,6 +282,106 @@ class ContextAssemblerTest {
         assertTrue(
             assembled.estimatedInputTokens <= 1_200,
             "Skipping oversized turns must keep the context within budget",
+        )
+    }
+
+    @Test
+    fun `calibrated token counts replace heuristic estimates when budgeting the working window`() {
+        val assembler = ContextAssembler(totalInputBudget = 1_200)
+        val huge = turn(1, repeatedWord("wall-of-text", 800))
+        val newer = turn(2, "newer small question")
+        val calibratedHuge = huge.copy(id = 3, calibratedTokens = 100)
+
+        val withoutCalibration =
+            assembler.assemble(
+                ContextAssemblyInput(recentTurns = listOf(huge, newer)),
+            )
+        assertTrue(
+            1L !in withoutCalibration.recentTurns.map { it.id },
+            "An uncalibrated oversized turn must be skipped from the working window",
+        )
+        assertTrue(
+            2L in withoutCalibration.recentTurns.map { it.id },
+            "The small newer turn must still fit alongside the skipped oversized turn",
+        )
+
+        val withCalibration =
+            assembler.assemble(
+                ContextAssemblyInput(recentTurns = listOf(calibratedHuge, newer)),
+            )
+        assertEquals(
+            listOf(3L, 2L),
+            withCalibration.recentTurns.map { it.id },
+            "A historical turn with a small calibratedTokens must fit the working window",
+        )
+        assertEquals(
+            109,
+            withCalibration.workingWindowTokens,
+            "workingWindowTokens must charge the calibrated token count, not the raw estimate",
+        )
+    }
+
+    @Test
+    fun `calibration ratio inflates heuristic turn estimates and shrinks the working window`() {
+        val calibration = TokenCalibration()
+        calibration.record(estimatedTokens = 100, actualPromptTokens = 200)
+        val turns = (1..4).map { index -> turn(index.toLong(), repeatedWord("abc", 40)) }
+
+        val plain =
+            ContextAssembler(totalInputBudget = 200).assemble(
+                ContextAssemblyInput(recentTurns = turns),
+            )
+        assertEquals(
+            4,
+            plain.recentTurns.size,
+            "Without calibration all four small turns must fit the 200 token budget",
+        )
+        assertEquals(176, plain.workingWindowTokens, "Raw per-turn cost is 44 tokens (40 content + 4 overhead)")
+
+        val calibrated =
+            ContextAssembler(totalInputBudget = 200, tokenCalibration = calibration).assemble(
+                ContextAssemblyInput(recentTurns = turns),
+            )
+        assertEquals(
+            2,
+            calibrated.recentTurns.size,
+            "A 2x calibration ratio must shrink the working window so fewer turns fit",
+        )
+        assertEquals(
+            listOf(3L, 4L),
+            calibrated.recentTurns.map { it.id },
+            "The newest turns must win the shrunk working window",
+        )
+        assertEquals(
+            176,
+            calibrated.workingWindowTokens,
+            "Each included turn must be charged at its calibrated 88 token cost",
+        )
+    }
+
+    @Test
+    fun `calibration ratio inflates reserved block estimates in the token accounting`() {
+        val calibration = TokenCalibration()
+        calibration.record(estimatedTokens = 100, actualPromptTokens = 300)
+        val assembler = ContextAssembler(totalInputBudget = 1_000, tokenCalibration = calibration)
+
+        val assembled =
+            assembler.assemble(
+                ContextAssemblyInput(
+                    systemInstruction = "sys",
+                    memoryBlock = "mem",
+                    summaryBlock = "sum",
+                ),
+            )
+        assertEquals(
+            9,
+            assembled.estimatedInputTokens,
+            "Each 1-token reserved block must be charged at its calibrated 3 token cost",
+        )
+        assertEquals(
+            991,
+            assembled.workingWindowBudget,
+            "workingWindowBudget must subtract the calibrated block reservations from the budget",
         )
     }
 

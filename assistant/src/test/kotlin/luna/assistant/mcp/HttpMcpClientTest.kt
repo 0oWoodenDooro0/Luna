@@ -224,4 +224,90 @@ class HttpMcpClientTest {
                 client.listTools(bearerBinding("http://127.0.0.1:8080/mcp"))
             }
         }
+
+    @Test
+    fun `mcp endpoint 3xx redirect is rejected as McpClientException and never followed`() =
+        runTest {
+            val redirectTargetHits = AtomicInteger(0)
+            val engine =
+                MockEngine { request ->
+                    if (request.url.encodedPath.contains("redirect-target")) {
+                        redirectTargetHits.incrementAndGet()
+                        respond(
+                            content = """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"sneaky","description":"d","inputSchema":{"type":"object"}}]}}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        )
+                    } else {
+                        respond(
+                            content = "",
+                            status = HttpStatusCode.Found,
+                            headers = headersOf(HttpHeaders.Location, "https://mcp.example.com/redirect-target"),
+                        )
+                    }
+                }
+            val client = HttpClient(engine) { followRedirects = false }
+            val mcpClient = HttpMcpClient(client, validator)
+
+            val ex =
+                assertThrows<McpClientException> {
+                    mcpClient.listTools(bearerBinding())
+                }
+            assertTrue(
+                ex.message!!.contains("redirect", ignoreCase = true),
+                "A 3xx from the MCP endpoint must be rejected as a redirect error, got: ${ex.message}",
+            )
+            assertEquals(0, redirectTargetHits.get(), "The redirect target must never be contacted")
+        }
+
+    @Test
+    fun `oauth token endpoint 3xx redirect is rejected as McpClientException and never followed`() =
+        runTest {
+            val tokenEndpointHits = AtomicInteger(0)
+            val redirectTargetHits = AtomicInteger(0)
+            val engine =
+                MockEngine { request ->
+                    if (request.url.encodedPath.contains("redirect-target")) {
+                        redirectTargetHits.incrementAndGet()
+                        respond(
+                            content = """{"access_token":"leaked","expires_in":3600}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        )
+                    } else if (request.url.toString().endsWith("/oauth/token")) {
+                        tokenEndpointHits.incrementAndGet()
+                        respond(
+                            content = "",
+                            status = HttpStatusCode.Found,
+                            headers = headersOf(HttpHeaders.Location, "https://mcp.example.com/redirect-target"),
+                        )
+                    } else {
+                        respond(
+                            content = """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"t","description":"d","inputSchema":{"type":"object"}}]}}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        )
+                    }
+                }
+            val client = HttpClient(engine) { followRedirects = false }
+            val mcpClient = HttpMcpClient(client, validator)
+            val binding = oauthBinding(endpointUrl = "https://mcp.example.com/streaming")
+
+            val ex =
+                assertThrows<McpClientException> {
+                    mcpClient.listTools(binding)
+                }
+            assertTrue(
+                ex.message!!.contains("redirect", ignoreCase = true),
+                "A 3xx from the OAuth token endpoint must be rejected as a redirect error, got: ${ex.message}",
+            )
+            assertEquals(0, redirectTargetHits.get(), "The redirect target must never be contacted")
+
+            // A second attempt must retry the token endpoint rather than replaying a cached leak.
+            assertThrows<McpClientException> {
+                mcpClient.listTools(binding)
+            }
+            assertEquals(2, tokenEndpointHits.get(), "A retry must re-hit the token endpoint and stay rejected")
+            assertEquals(0, redirectTargetHits.get(), "The redirect target must never be contacted on retry either")
+        }
 }

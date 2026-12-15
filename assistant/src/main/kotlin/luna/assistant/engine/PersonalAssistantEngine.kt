@@ -77,7 +77,7 @@ class PersonalAssistantEngine(
     private val llmPort: AssistantLlmPort,
     private val runtime: AssistantEngineRuntime = AssistantEngineRuntime(),
 ) : AssistantTurnHandler {
-    private val contextAssembler = ContextAssembler(config.contextTokenBudget)
+    private val contextAssembler = ContextAssembler(config.contextTokenBudget, runtime.tokenCalibration)
     private val systemPromptBuilder = AssistantSystemPromptBuilder(config.timezone, runtime.clockMs)
     private val memoryToolHandler =
         AssistantMemoryToolHandler(

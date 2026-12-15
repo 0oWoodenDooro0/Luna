@@ -130,6 +130,7 @@ class LineChannelAdapter(
                 messagingClient.sendReplyWithPushFallback(null, userId, IMAGE_REJECTED_NOTICE)
                 return
             }
+        messagingClient.showLoadingAnimation(userId)
         val turn =
             InboundTurn(
                 channel = channelName,

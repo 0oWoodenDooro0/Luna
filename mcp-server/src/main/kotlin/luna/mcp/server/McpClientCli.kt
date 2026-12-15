@@ -172,6 +172,12 @@ class McpClientCli(
             return EXIT_FAILURE
         }
 
+        val revoker = tokenRevoker
+        if (revoker != null) {
+            runCatching { revoker(clientId) }
+                .onFailure { err.println("Warning: secret reset but token revocation failed: ${it.message}") }
+        }
+
         out.println("MCP client secret reset for client_id '$clientId'.")
         out.println("client_id: $clientId")
         out.println("client_secret: $secret")

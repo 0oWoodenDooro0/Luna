@@ -41,6 +41,7 @@ data class AssembledContext(
  */
 class ContextAssembler(
     private val totalInputBudget: Int = DEFAULT_TOTAL_INPUT_BUDGET,
+    private val tokenCalibration: TokenCalibration? = null,
 ) {
     init {
         require(totalInputBudget > 0) { "totalInputBudget must be positive, got $totalInputBudget" }
@@ -56,17 +57,14 @@ class ContextAssembler(
         val memoryOut = truncateToTokenBudget(input.memoryBlock.trim(), memoryQuota)
         val summaryOut = truncateToTokenBudget(input.summaryBlock.trim(), summaryQuota)
         val reservedTokens =
-            TokenEstimator.estimateContent(systemOut) +
-                TokenEstimator.estimateContent(memoryOut) +
-                TokenEstimator.estimateContent(summaryOut)
+            calibratedContentEstimate(systemOut) +
+                calibratedContentEstimate(memoryOut) +
+                calibratedContentEstimate(summaryOut)
         val workingBudget = max(0, totalInputBudget - reservedTokens)
 
         val window = buildWindow(input)
         val included = fitTurns(window, workingBudget)
-        val workingTokens =
-            included.sumOf {
-                TokenEstimator.estimateTurn(it.content, imageCount = if (it.hasImage) 1 else 0)
-            }
+        val workingTokens = included.sumOf { turnWindowCost(it) }
 
         return AssembledContext(
             systemInstruction = systemOut,
@@ -109,25 +107,50 @@ class ContextAssembler(
         val currentIndex = window.lastIndex
         for (index in window.lastIndex downTo 0) {
             val turn = window[index]
-            val imageCost = if (turn.hasImage) TokenEstimator.IMAGE_TOKEN_COST else 0
-            val fixedCost = imageCost + TokenEstimator.PER_MESSAGE_OVERHEAD_TOKENS
-            val fullEstimate = fixedCost + TokenEstimator.estimateContent(turn.content)
+            val fullEstimate = turnWindowCost(turn)
             when {
                 fullEstimate <= remaining -> {
                     included.add(turn)
                     remaining -= fullEstimate
                 }
 
-                index == currentIndex && fixedCost < remaining -> {
-                    val contentBudget = remaining - fixedCost
-                    val truncated = turn.copy(content = truncateToTokenBudget(turn.content, contentBudget))
-                    included.add(truncated)
-                    remaining -= fixedCost + TokenEstimator.estimateContent(truncated.content)
+                index == currentIndex -> {
+                    val imageCost = if (turn.hasImage) TokenEstimator.IMAGE_TOKEN_COST else 0
+                    val fixedCost = imageCost + TokenEstimator.PER_MESSAGE_OVERHEAD_TOKENS
+                    if (fixedCost < remaining) {
+                        val contentBudget = remaining - fixedCost
+                        val truncated =
+                            turn.copy(
+                                content = truncateToTokenBudget(turn.content, contentBudget),
+                                calibratedTokens = null,
+                            )
+                        included.add(truncated)
+                        remaining -= fixedCost + TokenEstimator.estimateContent(truncated.content)
+                    }
                 }
                 // Oversized historical turns are skipped to keep message integrity.
             }
         }
         return included.reversed()
+    }
+
+    /**
+     * Heuristic content estimate for [text], refined by the running [TokenCalibration] ratio when
+     * calibration samples exist; falls back to the raw heuristic estimate otherwise.
+     */
+    private fun calibratedContentEstimate(text: String): Int {
+        val raw = TokenEstimator.estimateContent(text)
+        return tokenCalibration?.calibratedEstimate(raw) ?: raw
+    }
+
+    /**
+     * Working-window cost of a persisted turn: the calibrated Gemini token count recorded for it
+     * when available, otherwise the heuristic estimate refined by [tokenCalibration].
+     */
+    private fun turnWindowCost(turn: ConversationRecord): Int {
+        turn.calibratedTokens?.let { return it }
+        val raw = TokenEstimator.estimateTurn(turn.content, imageCount = if (turn.hasImage) 1 else 0)
+        return tokenCalibration?.calibratedEstimate(raw) ?: raw
     }
 
     /**

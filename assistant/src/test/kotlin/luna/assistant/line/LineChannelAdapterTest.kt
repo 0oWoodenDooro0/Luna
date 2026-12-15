@@ -297,7 +297,11 @@ class LineChannelAdapterTest {
             assertEquals("image/jpeg", turn.images[0].mimeType, "The downloaded MIME type must be preserved")
             assertTrue(byteArrayOf(1, 2, 3).contentEquals(turn.images[0].bytes), "The downloaded bytes must be forwarded unchanged")
             assertEquals("rtok", turn.replyContext["replyToken"], "Image turns must keep the reply context")
-            assertEquals("/v2/bot/message/reply", api.requests[1].path, "The engine reply must be delivered after the image turn")
+            assertEquals(
+                listOf("/v2/bot/message/msg-9/content", "/v2/bot/chat/loading/start", "/v2/bot/message/reply"),
+                api.requests.map { it.path },
+                "Image download, loading animation, and engine reply must be issued in order",
+            )
         }
 
     @Test

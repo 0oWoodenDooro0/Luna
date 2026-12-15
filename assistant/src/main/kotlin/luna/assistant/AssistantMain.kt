@@ -86,7 +86,7 @@ object AssistantBootstrap {
         try {
             val geminiHttpClient = GeminiHttpClientFactory.create()
             ownedCloseables += geminiHttpClient
-            val mcpHttpClientEngine = createServiceHttpClient()
+            val mcpHttpClientEngine = createServiceHttpClient(allowRedirects = false)
             ownedCloseables += mcpHttpClientEngine
             val lineHttpClient = createServiceHttpClient()
             ownedCloseables += lineHttpClient
@@ -213,8 +213,14 @@ object AssistantBootstrap {
         runCatching { runtime.close() }.onFailure { logger.warn("Error closing assistant runtime: {}", it.message) }
     }
 
-    private fun createServiceHttpClient(): HttpClient =
+    /**
+     * Builds a service [HttpClient]. The MCP engine must be built with `allowRedirects = false`:
+     * every MCP destination is SSRF-validated per request, and following redirects could bounce
+     * the client to an unvalidated target.
+     */
+    private fun createServiceHttpClient(allowRedirects: Boolean = true): HttpClient =
         HttpClient(ClientCIO) {
+            followRedirects = allowRedirects
             install(HttpTimeout) {
                 requestTimeoutMillis = DEFAULT_HTTP_TIMEOUT_MS
                 connectTimeoutMillis = DEFAULT_CONNECT_TIMEOUT_MS

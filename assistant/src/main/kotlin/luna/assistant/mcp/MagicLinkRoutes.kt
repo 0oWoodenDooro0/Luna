@@ -12,7 +12,9 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingCall
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
+import java.util.UUID
 
 private val magicLinkLogger = LoggerFactory.getLogger("luna.assistant.mcp.MagicLinkRoutes")
 
@@ -69,11 +71,12 @@ fun Route.registerMagicLinkRoutes(
         }
 
         val valid = parsed as SubmissionResult.Valid
+        val probeId = "magic-link-probe-${UUID.randomUUID()}"
         val tempRecord =
             McpBindingRecord(
                 summary =
                     McpBindingSummary(
-                        id = "magic-link-probe",
+                        id = probeId,
                         assistantUserId = principalId,
                         alias = valid.alias,
                         endpointUrl = valid.endpointUrl,
@@ -88,6 +91,8 @@ fun Route.registerMagicLinkRoutes(
         val discoveredTools =
             try {
                 mcpClient.listTools(tempRecord)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 magicLinkLogger.warn(
                     "Magic link live tools/list check failed for alias='{}': {}",
@@ -105,6 +110,8 @@ fun Route.registerMagicLinkRoutes(
                     ),
                 )
                 return@post
+            } finally {
+                mcpClient.evictToken(probeId)
             }
 
         val consumedPrincipal = repository.consumeToken(token)
@@ -113,13 +120,15 @@ fun Route.registerMagicLinkRoutes(
             return@post
         }
 
-        repository.saveBinding(
-            assistantUserId = consumedPrincipal,
-            alias = valid.alias,
-            endpointUrl = valid.endpointUrl,
-            credentials = valid.credentials,
-            enabled = true,
-        )
+        val saved =
+            repository.saveBinding(
+                assistantUserId = consumedPrincipal,
+                alias = valid.alias,
+                endpointUrl = valid.endpointUrl,
+                credentials = valid.credentials,
+                enabled = true,
+            )
+        mcpClient.evictToken(saved.id)
 
         call.respondHtml(
             HttpStatusCode.OK,

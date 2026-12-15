@@ -293,6 +293,50 @@ class McpClientCliTest {
         }
 
     @Test
+    fun `reset secret revokes tokens issued under the previous secret`() =
+        runTest {
+            runCli("create", "--user-id", "user-reset-revoke", "--name", "Reset Revoke Client")
+            val clientId = repository.findByUserId("user-reset-revoke")?.clientId
+            assertNotNull(clientId, "the seeded client should exist before reset")
+            val revoked = mutableListOf<String>()
+            val revoker: (suspend (String) -> Unit) = { revoked.add(it) }
+
+            val exit = runCli("reset-secret", "--client-id", clientId, tokenRevoker = revoker)
+
+            assertEquals(McpClientCli.EXIT_SUCCESS, exit, "reset-secret should exit 0 on success")
+            assertEquals(
+                listOf(clientId),
+                revoked,
+                "reset-secret should revoke tokens issued under the previous secret",
+            )
+        }
+
+    @Test
+    fun `reset secret warns but succeeds when token revocation fails`() =
+        runTest {
+            runCli("create", "--user-id", "user-reset-warn", "--name", "Reset Warn Client")
+            val clientId = repository.findByUserId("user-reset-warn")?.clientId
+            assertNotNull(clientId, "the seeded client should exist before reset")
+            val revoker: (suspend (String) -> Unit) = { throw IllegalStateException("revoker down") }
+
+            val exit = runCli("reset-secret", "--client-id", clientId, tokenRevoker = revoker)
+
+            assertEquals(
+                McpClientCli.EXIT_SUCCESS,
+                exit,
+                "reset-secret should still exit 0 when best-effort token revocation fails",
+            )
+            assertTrue(
+                outText().contains("client_secret"),
+                "reset-secret should still print the new secret on stdout",
+            )
+            assertTrue(
+                errText().contains("token revocation failed"),
+                "reset-secret should warn on stderr when token revocation fails",
+            )
+        }
+
+    @Test
     fun `revoke deletes the client record and revokes its tokens`() =
         runTest {
             runCli("create", "--user-id", "user-revoke", "--name", "Revoke Client")
