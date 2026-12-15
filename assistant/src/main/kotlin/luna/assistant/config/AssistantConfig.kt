@@ -38,7 +38,14 @@ data class AssistantConfig(
     fun effectiveTrustedMcpHosts(): List<String> {
         val builtinHost =
             if (isBuiltinMcpEnabled) {
-                runCatching { URI(builtinMcpUrl).host?.trim()?.lowercase() }.getOrNull()?.takeIf { it.isNotEmpty() }
+                runCatching {
+                    URI(builtinMcpUrl)
+                        .host
+                        ?.trim()
+                        ?.removePrefix("[")
+                        ?.removeSuffix("]")
+                        ?.lowercase()
+                }.getOrNull()?.takeIf { it.isNotEmpty() }
             } else {
                 null
             }

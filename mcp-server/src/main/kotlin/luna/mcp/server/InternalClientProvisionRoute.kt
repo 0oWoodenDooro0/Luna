@@ -90,25 +90,28 @@ fun Route.registerInternalClientProvisionRoute(
         call.response.headers.append(HttpHeaders.CacheControl, "no-store")
         call.response.headers.append(HttpHeaders.Pragma, "no-cache")
 
-        val authHeader = call.request.headers[HttpHeaders.Authorization]
-        if (!InternalClientProvisionDefaults.matchesSecret(authHeader, normalizedSecret)) {
+        suspend fun respondError(
+            status: HttpStatusCode,
+            error: String,
+            description: String,
+        ) {
             val errorJson =
                 buildJsonObject {
-                    put("error", "unauthorized")
-                    put("error_description", "Invalid or missing internal provision secret")
+                    put("error", error)
+                    put("error_description", description)
                 }.toString()
-            call.respondText(errorJson, ContentType.Application.Json, HttpStatusCode.Unauthorized)
+            call.respondText(errorJson, ContentType.Application.Json, status)
+        }
+
+        val authHeader = call.request.headers[HttpHeaders.Authorization]
+        if (!InternalClientProvisionDefaults.matchesSecret(authHeader, normalizedSecret)) {
+            respondError(HttpStatusCode.Unauthorized, "unauthorized", "Invalid or missing internal provision secret")
             return@post
         }
 
         val repo = clientRepository ?: oAuthProvider.clientRepository
         if (repo == null) {
-            val errorJson =
-                buildJsonObject {
-                    put("error", "service_unavailable")
-                    put("error_description", "MCP client repository is not configured")
-                }.toString()
-            call.respondText(errorJson, ContentType.Application.Json, HttpStatusCode.ServiceUnavailable)
+            respondError(HttpStatusCode.ServiceUnavailable, "service_unavailable", "MCP client repository is not configured")
             return@post
         }
 
@@ -116,26 +119,17 @@ fun Route.registerInternalClientProvisionRoute(
         val parsedObj =
             runCatching { json.parseToJsonElement(rawBody) as? JsonObject }.getOrNull()
                 ?: run {
-                    val errorJson =
-                        buildJsonObject {
-                            put("error", "invalid_request")
-                            put("error_description", "Request body must be a JSON object")
-                        }.toString()
-                    call.respondText(errorJson, ContentType.Application.Json, HttpStatusCode.BadRequest)
+                    respondError(HttpStatusCode.BadRequest, "invalid_request", "Request body must be a JSON object")
                     return@post
                 }
 
         val userId = (parsedObj["userId"] as? JsonPrimitive)?.content?.trim().orEmpty()
         if (userId.isEmpty() || userId.length > McpClientCli.MAX_USER_ID_LENGTH || userId.any { it.isISOControl() }) {
-            val errorJson =
-                buildJsonObject {
-                    put("error", "invalid_request")
-                    put(
-                        "error_description",
-                        "userId must be 1-${McpClientCli.MAX_USER_ID_LENGTH} printable characters",
-                    )
-                }.toString()
-            call.respondText(errorJson, ContentType.Application.Json, HttpStatusCode.BadRequest)
+            respondError(
+                HttpStatusCode.BadRequest,
+                "invalid_request",
+                "userId must be 1-${McpClientCli.MAX_USER_ID_LENGTH} printable characters",
+            )
             return@post
         }
 
@@ -190,12 +184,11 @@ fun Route.registerInternalClientProvisionRoute(
                     }.toString()
                 call.respondText(responseJson, ContentType.Application.Json, HttpStatusCode.OK)
             } else {
-                val errorJson =
-                    buildJsonObject {
-                        put("error", "conflict")
-                        put("error_description", "A manually managed MCP client already exists for this user_id")
-                    }.toString()
-                call.respondText(errorJson, ContentType.Application.Json, HttpStatusCode.Conflict)
+                respondError(
+                    HttpStatusCode.Conflict,
+                    "conflict",
+                    "A manually managed MCP client already exists for this user_id",
+                )
             }
         }
     }

@@ -174,6 +174,18 @@ class AssistantConfigTest {
             "Custom built-in MCP host must be added to effectiveTrustedMcpHosts()",
         )
 
+        val ipv6 =
+            AssistantConfig.fromEnv(
+                baseEnv(
+                    "MCP_INTERNAL_PROVISION_SECRET" to secret,
+                    "ASSISTANT_BUILTIN_MCP_URL" to "http://[::1]:8081/mcp",
+                ),
+            )
+        assertTrue(
+            "::1" in ipv6.effectiveTrustedMcpHosts(),
+            "IPv6 literal host must have brackets stripped to match McpUrlValidator",
+        )
+
         // Short secret rejected
         assertThrows<ConfigValidationException> {
             AssistantConfig.fromEnv(baseEnv("MCP_INTERNAL_PROVISION_SECRET" to "short-secret"))

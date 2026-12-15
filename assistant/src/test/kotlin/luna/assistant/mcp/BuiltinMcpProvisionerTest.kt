@@ -96,11 +96,11 @@ class BuiltinMcpProvisionerTest {
                 )
                 assertEquals(1, provisionCalls.get())
 
-                // If user removes the binding, it stays removed (never re-provisioned)
+                // If user removes the binding, it stays removed (never re-provisioned, even with a stale principal snapshot)
                 assertTrue(mcpRepo.deleteBinding(alice.id, "luna"), "Deleting built-in binding must succeed")
                 assertFalse(
-                    provisioner.ensureProvisioned(aliceReloaded, "line", "U-alice"),
-                    "Removed built-in binding must never be silently re-provisioned",
+                    provisioner.ensureProvisioned(alice, "line", "U-alice"),
+                    "Removed built-in binding must never be silently re-provisioned even if caller holds a stale principal snapshot",
                 )
                 assertNull(mcpRepo.getBinding(alice.id, "luna"))
                 assertEquals(1, provisionCalls.get())

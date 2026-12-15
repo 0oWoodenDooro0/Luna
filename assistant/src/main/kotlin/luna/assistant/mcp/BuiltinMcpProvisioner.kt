@@ -49,7 +49,8 @@ class BuiltinMcpProvisioner(
         channel: String,
         externalUserId: String,
     ): Boolean {
-        if (principal.builtinMcpProvisioned) return false
+        val latestPrincipal = principalRepository.findPrincipal(principal.id) ?: principal
+        if (latestPrincipal.builtinMcpProvisioned) return false
         if (endpointUrl.isBlank() || provisionSecret.isBlank()) return false
 
         val normalizedEndpoint =
