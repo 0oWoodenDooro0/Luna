@@ -1,5 +1,6 @@
 package luna.assistant.config
 
+import luna.assistant.mcp.McpBindingRepository
 import luna.config.ConfigValidationException
 import luna.config.EnvReader
 import java.net.URI
@@ -25,7 +26,34 @@ data class AssistantConfig(
     val maxMcpBindings: Int = DEFAULT_MAX_MCP_BINDINGS,
     val maxToolSteps: Int = DEFAULT_MAX_TOOL_STEPS,
     val timezone: ZoneId = ZoneId.of(DEFAULT_TIMEZONE),
+    val builtinMcpUrl: String = "",
+    val builtinMcpAlias: String = DEFAULT_BUILTIN_MCP_ALIAS,
+    val builtinMcpProvisionSecret: String = "",
 ) {
+    /** Whether built-in Luna MCP auto-provisioning is enabled for new principals. */
+    val isBuiltinMcpEnabled: Boolean
+        get() = builtinMcpUrl.isNotBlank() && builtinMcpProvisionSecret.isNotBlank()
+
+    /** Returns [trustedMcpHosts] augmented with the built-in MCP endpoint host when enabled. */
+    fun effectiveTrustedMcpHosts(): List<String> {
+        val builtinHost =
+            if (isBuiltinMcpEnabled) {
+                runCatching {
+                    URI(builtinMcpUrl)
+                        .host
+                        ?.trim()
+                        ?.removePrefix("[")
+                        ?.removeSuffix("]")
+                        ?.lowercase()
+                }.getOrNull()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        if (builtinHost == null) return trustedMcpHosts
+        val existingLower = trustedMcpHosts.map { it.trim().lowercase() }.toSet()
+        return if (builtinHost in existingLower) trustedMcpHosts else trustedMcpHosts + builtinHost
+    }
+
     companion object {
         const val DEFAULT_PORT = 8082
         const val DEFAULT_DB_PATH = ".data/assistant.db"
@@ -38,7 +66,10 @@ data class AssistantConfig(
         const val DEFAULT_MAX_TOOL_STEPS = 6
         const val MAX_TOOL_STEPS_LIMIT = 15
         const val DEFAULT_TIMEZONE = "Asia/Taipei"
+        const val DEFAULT_BUILTIN_MCP_URL = "http://mcp-server:8081/mcp"
+        const val DEFAULT_BUILTIN_MCP_ALIAS = "luna"
         private const val MIN_MASTER_KEY_BYTES = 32
+        private const val MIN_PROVISION_SECRET_CHARS = 32
 
         /** Loads and validates [AssistantConfig] from the default `.env` / environment sources. */
         fun load(): AssistantConfig = fromEnv(EnvReader.load())
@@ -68,6 +99,25 @@ data class AssistantConfig(
             val maxMcpBindings = env.int("ASSISTANT_MAX_MCP_BINDINGS", DEFAULT_MAX_MCP_BINDINGS, 1..MAX_MCP_BINDINGS_LIMIT)
             val maxToolSteps = env.int("ASSISTANT_MAX_TOOL_STEPS", DEFAULT_MAX_TOOL_STEPS, 1..MAX_TOOL_STEPS_LIMIT)
             val timezone = parseTimezone(env.string("ASSISTANT_TIMEZONE", DEFAULT_TIMEZONE))
+            val rawProvisionSecret = env.string("MCP_INTERNAL_PROVISION_SECRET")?.trim().orEmpty()
+            if (rawProvisionSecret.isNotEmpty() && rawProvisionSecret.length < MIN_PROVISION_SECRET_CHARS) {
+                throw ConfigValidationException(
+                    "Invalid configuration for MCP_INTERNAL_PROVISION_SECRET: must be at least $MIN_PROVISION_SECRET_CHARS characters",
+                )
+            }
+            val rawBuiltinUrl = env.string("ASSISTANT_BUILTIN_MCP_URL")?.trim().orEmpty()
+            if (rawBuiltinUrl.isNotEmpty() && rawProvisionSecret.isEmpty()) {
+                throw ConfigValidationException(
+                    "Invalid configuration for ASSISTANT_BUILTIN_MCP_URL: MCP_INTERNAL_PROVISION_SECRET must also be set",
+                )
+            }
+            val builtinMcpUrl =
+                when {
+                    rawBuiltinUrl.isNotEmpty() -> normalizeBuiltinMcpUrl(rawBuiltinUrl)
+                    rawProvisionSecret.isNotEmpty() -> DEFAULT_BUILTIN_MCP_URL
+                    else -> ""
+                }
+            val builtinMcpAlias = parseBuiltinAlias(env.string("ASSISTANT_BUILTIN_MCP_ALIAS", DEFAULT_BUILTIN_MCP_ALIAS))
 
             return AssistantConfig(
                 port = port,
@@ -84,6 +134,9 @@ data class AssistantConfig(
                 maxMcpBindings = maxMcpBindings,
                 maxToolSteps = maxToolSteps,
                 timezone = timezone,
+                builtinMcpUrl = builtinMcpUrl,
+                builtinMcpAlias = builtinMcpAlias,
+                builtinMcpProvisionSecret = rawProvisionSecret,
             )
         }
 
@@ -111,6 +164,33 @@ data class AssistantConfig(
             }
             return trimmed
         }
+
+        private fun normalizeBuiltinMcpUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            val uri =
+                runCatching { URI(trimmed) }.getOrElse {
+                    throw ConfigValidationException("Invalid configuration for ASSISTANT_BUILTIN_MCP_URL: malformed URL")
+                }
+            val scheme = uri.scheme?.lowercase()
+            if (scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+                throw ConfigValidationException(
+                    "Invalid configuration for ASSISTANT_BUILTIN_MCP_URL: expected an http or https URL with a host",
+                )
+            }
+            if (uri.userInfo != null || uri.rawUserInfo != null) {
+                throw ConfigValidationException(
+                    "Invalid configuration for ASSISTANT_BUILTIN_MCP_URL: must not contain embedded credentials",
+                )
+            }
+            return trimmed
+        }
+
+        private fun parseBuiltinAlias(raw: String): String =
+            try {
+                McpBindingRepository.validateAlias(raw)
+            } catch (e: IllegalArgumentException) {
+                throw ConfigValidationException("Invalid configuration for ASSISTANT_BUILTIN_MCP_ALIAS: ${e.message}", e)
+            }
 
         private fun parseTimezone(raw: String): ZoneId =
             try {

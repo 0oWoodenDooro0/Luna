@@ -84,6 +84,7 @@ object McpServerMain {
                     authConfig = authConfig,
                     clientRepository = clientRepository,
                     plugins = pluginsHandle.plugins,
+                    internalProvisionSecret = config.internalProvisionSecret,
                 )
             }
 

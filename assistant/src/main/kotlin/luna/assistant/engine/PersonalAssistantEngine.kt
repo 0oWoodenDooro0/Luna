@@ -13,6 +13,7 @@ import luna.assistant.domain.AssistantPrincipal
 import luna.assistant.domain.InboundTurn
 import luna.assistant.domain.OutboundReply
 import luna.assistant.domain.PrincipalRepository
+import luna.assistant.mcp.BuiltinMcpProvisioner
 import luna.assistant.mcp.HttpMcpClient
 import luna.assistant.mcp.McpBindingRepository
 import luna.assistant.mcp.McpDiscoveredTool
@@ -76,6 +77,7 @@ class PersonalAssistantEngine(
     private val memoryServices: AssistantMemoryServices,
     private val llmPort: AssistantLlmPort,
     private val runtime: AssistantEngineRuntime = AssistantEngineRuntime(),
+    private val builtinMcpProvisioner: BuiltinMcpProvisioner? = null,
 ) : AssistantTurnHandler {
     private val contextAssembler = ContextAssembler(config.contextTokenBudget, runtime.tokenCalibration)
     private val systemPromptBuilder = AssistantSystemPromptBuilder(config.timezone, runtime.clockMs)
@@ -133,8 +135,9 @@ class PersonalAssistantEngine(
         }
 
         val uncompressed = runPreTurnIdleSummarization(principal.id)
-        val assembled = assembleTurnContext(principal.id, turn, userText, uncompressed)
+        builtinMcpProvisioner?.ensureProvisioned(principal, turn.channel, turn.externalUserId)
         val mcpCatalog = discoverPrincipalMcpCatalog(principal.id)
+        val assembled = assembleTurnContext(principal.id, turn, userText, uncompressed, hasMcpTools = !mcpCatalog.isEmpty())
         val allTools = memoryToolHandler.toolDeclarations() + mcpCatalog.geminiTools
         val request = buildInteractionRequest(assembled, turn, userText, allTools)
 
@@ -206,6 +209,7 @@ class PersonalAssistantEngine(
         turn: InboundTurn,
         userText: String,
         uncompressed: List<ConversationRecord>,
+        hasMcpTools: Boolean,
     ): AssembledContext {
         val queryText = turn.text.trim()
         val memoryHits = retrieveTopMemories(principalId, queryText)
@@ -237,7 +241,7 @@ class PersonalAssistantEngine(
             )
         return contextAssembler.assemble(
             ContextAssemblyInput(
-                systemInstruction = systemPromptBuilder.build(turn.displayName),
+                systemInstruction = systemPromptBuilder.build(turn.displayName, hasMcpTools = hasMcpTools),
                 memoryBlock = memoryBlock,
                 summaryBlock = summaryBlock,
                 recentTurns = uncompressed,
@@ -314,27 +318,35 @@ class PersonalAssistantEngine(
             }
 
         val inputs = mutableListOf<GeminiInteractionInput>()
-        val historicalTurns = assembled.recentTurns.filter { it.id != CURRENT_TURN_SENTINEL_ID }
-        if (historicalTurns.isNotEmpty()) {
-            val historyTranscript =
-                historicalTurns.joinToString("\n") { record ->
-                    val prefix = if (record.hasImage) "[圖片] " else ""
-                    "${record.role.wireName}: $prefix${record.content}"
-                }
-            inputs.add(GeminiInteractionInput.text("過去對話紀錄：\n$historyTranscript"))
-        }
-
         for (image in turn.images) {
             val b64 = Base64.getEncoder().encodeToString(image.bytes)
             inputs.add(GeminiInteractionInput.imageData(data = b64, mimeType = image.mimeType))
         }
 
+        val historicalTurns = assembled.recentTurns.filter { it.id != CURRENT_TURN_SENTINEL_ID }
         val currentContent =
             assembled.recentTurns
                 .firstOrNull { it.id == CURRENT_TURN_SENTINEL_ID }
                 ?.content
                 ?: fallbackUserText
-        inputs.add(GeminiInteractionInput.text(currentContent))
+        val promptText =
+            if (historicalTurns.isEmpty()) {
+                currentContent
+            } else {
+                val historyTranscript =
+                    historicalTurns.joinToString("\n") { record ->
+                        val prefix = if (record.hasImage) "[圖片] " else ""
+                        "${record.role.wireName}: $prefix${record.content}"
+                    }
+                buildString {
+                    append("<conversation_history>\n")
+                    append(historyTranscript)
+                    append("\n</conversation_history>\n\n<current_user_message>\n")
+                    append(currentContent)
+                    append("\n</current_user_message>")
+                }
+            }
+        inputs.add(GeminiInteractionInput.text(promptText))
 
         return GeminiInteractionRequest(
             model = config.geminiModel,

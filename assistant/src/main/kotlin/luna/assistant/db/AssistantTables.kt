@@ -17,6 +17,7 @@ object AssistantJson {
 
 object AssistantPrincipalsTable : Table("assistant_principals") {
     val id = varchar("id", 36)
+    val builtinMcpProvisioned = bool("builtin_mcp_provisioned").default(false)
     val createdAt = long("created_at")
     val updatedAt = long("updated_at")
 

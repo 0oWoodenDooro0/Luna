@@ -19,6 +19,7 @@ import luna.assistant.line.LineChannelAdapter
 import luna.assistant.line.LineMessagingClient
 import luna.assistant.line.LineSignatureVerifier
 import luna.assistant.mcp.BindingSecretCipher
+import luna.assistant.mcp.BuiltinMcpProvisioner
 import luna.assistant.mcp.HttpMcpClient
 import luna.assistant.mcp.McpBindingRepository
 import luna.assistant.mcp.McpUrlValidator
@@ -93,7 +94,7 @@ object AssistantBootstrap {
 
             val principalRepository = SqlitePrincipalRepository(database.sqlite)
             val cipher = BindingSecretCipher(config.masterKey)
-            val mcpUrlValidator = McpUrlValidator(trustedHosts = config.trustedMcpHosts)
+            val mcpUrlValidator = McpUrlValidator(trustedHosts = config.effectiveTrustedMcpHosts())
             val mcpBindingRepository =
                 McpBindingRepository(
                     sqlite = database.sqlite,
@@ -105,6 +106,21 @@ object AssistantBootstrap {
                     httpClient = mcpHttpClientEngine,
                     urlValidator = mcpUrlValidator,
                 )
+            val builtinMcpProvisioner =
+                if (config.isBuiltinMcpEnabled) {
+                    BuiltinMcpProvisioner(
+                        endpointUrl = config.builtinMcpUrl,
+                        alias = config.builtinMcpAlias,
+                        provisionSecret = config.builtinMcpProvisionSecret,
+                        httpClient = mcpHttpClientEngine,
+                        urlValidator = mcpUrlValidator,
+                        principalRepository = principalRepository,
+                        mcpBindingRepository = mcpBindingRepository,
+                        httpMcpClient = httpMcpClient,
+                    )
+                } else {
+                    null
+                }
 
             val geminiClient = GeminiInteractionClient(httpClient = geminiHttpClient)
             val embeddingClient =
@@ -170,6 +186,7 @@ object AssistantBootstrap {
                             tokenCalibration = TokenCalibration(),
                             turnLock = PrincipalTurnLock(),
                         ),
+                    builtinMcpProvisioner = builtinMcpProvisioner,
                 )
 
             val lineMessagingClient =

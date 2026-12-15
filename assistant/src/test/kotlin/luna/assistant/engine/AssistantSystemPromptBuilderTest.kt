@@ -45,4 +45,29 @@ class AssistantSystemPromptBuilderTest {
         assertTrue(prompt.contains("UTC"), "Prompt must include UTC timezone")
         assertTrue(prompt.contains("繁體中文"), "Prompt must instruct Traditional Chinese responses")
     }
+
+    @Test
+    fun `build explains conversation_history and current_user_message framing and guides unbound users to mcp add`() {
+        val builder =
+            AssistantSystemPromptBuilder(
+                timezone = ZoneId.of("Asia/Taipei"),
+                clockMs = { 1_700_000_000_000L },
+            )
+
+        val unboundPrompt = builder.build(displayName = "Alice", hasMcpTools = false)
+        assertTrue(
+            unboundPrompt.contains("<conversation_history>") && unboundPrompt.contains("<current_user_message>"),
+            "Prompt must explain history vs current user message tags",
+        )
+        assertTrue(
+            unboundPrompt.contains("/mcp add"),
+            "Prompt for unbound principal must mention /mcp add guidance",
+        )
+
+        val boundPrompt = builder.build(displayName = "Alice", hasMcpTools = true)
+        assertTrue(
+            boundPrompt.contains("<conversation_history>") && boundPrompt.contains("<current_user_message>"),
+            "Prompt for bound principal must also explain history vs current user message tags",
+        )
+    }
 }
