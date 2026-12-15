@@ -348,5 +348,42 @@ _Avoid_: Superuser, guild admin, root user, bot owner
 The durable host-level persistence record of which discovered `Luna Plugin` modules are enabled or disabled across restarts, serving as the single source of truth with all plugins defaulting to disabled until explicitly enabled by a `Bot Operator`.
 _Avoid_: Plugin config file, env toggle cache, feature flag store
 
+**Personal Assistant**:
+The standalone, channel-agnostic Gemini-powered assistant service that executes per-user isolated MCP tools and manages personal conversation history and memory, decoupled from both `Luna Host` and `Decoupled MCP Server`.
+_Avoid_: Line bot, AI chatbot, Discord assistant
+
+**Assistant Principal**:
+The platform-independent internal user identity that owns a user's personal transcript, `Rolling Context Summary`, `Personal Memory`, and `MCP Server Binding` records across messaging channels.
+_Avoid_: Line user, chat account, tenant
+
+**Channel Identity**:
+A mapping linking an external messaging platform user identifier (such as a LINE user ID or future Discord user ID) to an `Assistant Principal`, allowing the same person to share or isolate state across `Channel Adapter` entrypoints.
+_Avoid_: External account, platform ID, login binding
+
+**Channel Adapter**:
+The thin ingress and egress boundary translating a specific messaging platform's webhook events, media downloads, and reply or push delivery semantics into `Personal Assistant` turns.
+_Avoid_: Bot controller, webhook router, chat frontend
+
+**MCP Server Binding**:
+A per-`Assistant Principal` encrypted connection record targeting an HTTP MCP server with its own alias and credentials (OAuth `client_credentials` or Bearer token), strictly isolated per principal with zero cross-user sharing.
+_Avoid_: Global MCP config, shared token, tool preset
+
+**Magic Link Binding**:
+A short-lived, single-use HTTPS form URL issued by `Personal Assistant` so a user can submit `MCP Server Binding` credentials out-of-band without leaving plaintext secrets in messaging chat history.
+_Avoid_: Chat credential command, inline token setup, OAuth callback
+
+**Token-Budgeted Context Assembly**:
+The client-owned per-turn prompt builder in `Personal Assistant` that allocates bounded input token quotas across system instructions, retrieved `Personal Memory`, `Rolling Context Summary`, and recent uncompressed transcript turns, calibrated by actual Gemini token usage.
+_Avoid_: Infinite chat history, server-side session chain, raw transcript dump
+
+**Rolling Context Summary**:
+The incrementally compressed narrative of older `Personal Assistant` turns generated when uncompressed turns exceed token, turn-count, or inactivity thresholds, preserving continuity without replaying raw tool payloads.
+_Avoid_: Full chat log, permanent memory, static prompt
+
+**Personal Memory**:
+The `Assistant Principal`-scoped durable store of personal preferences, facts, and notes populated via background distillation and explicit memory tools and queried via hybrid FTS5 and vector retrieval, distinct from guild-scoped `Chatter Pipeline` `Long-Term Memory`.
+_Avoid_: Guild memory, chatter facts, global knowledge base
+
+
 
 
