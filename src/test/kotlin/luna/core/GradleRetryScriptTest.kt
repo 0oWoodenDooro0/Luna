@@ -45,7 +45,7 @@ class GradleRetryScriptTest {
             "Dockerfile must wrap the dependency resolution step with gradle-retry.sh",
         )
         assertTrue(
-            dockerfileText.contains("RUN ./gradle/gradle-retry.sh ./gradlew jar :mcp-server:installDist --no-daemon"),
+            dockerfileText.contains("RUN ./gradle/gradle-retry.sh ./gradlew jar :mcp-server:installDist :assistant:installDist --no-daemon"),
             "Dockerfile must wrap the jar and installDist build step with gradle-retry.sh",
         )
     }
