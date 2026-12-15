@@ -93,13 +93,3 @@ object McpBindingsTable : Table("mcp_bindings") {
         uniqueIndex(assistantUserId, alias)
     }
 }
-
-object MagicLinkTokensTable : Table("magic_link_tokens") {
-    val tokenHash = varchar("token_hash", 128)
-    val assistantUserId = varchar("assistant_user_id", 36).index()
-    val expiresAt = long("expires_at")
-    val consumedAt = long("consumed_at").nullable()
-    val createdAt = long("created_at")
-
-    override val primaryKey = PrimaryKey(tokenHash)
-}

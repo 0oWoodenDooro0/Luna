@@ -37,7 +37,7 @@ interface ConversationRepository {
 
     /**
      * Returns up to [limit] most recent turns (summarized or not) in reverse-chronological order
-     * for `/history` inspection.
+     * for `history_search` tool retrieval.
      */
     suspend fun listHistory(
         assistantUserId: String,

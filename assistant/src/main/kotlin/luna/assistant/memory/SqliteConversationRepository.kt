@@ -19,7 +19,7 @@ import java.util.UUID
 /**
  * SQLite-backed [ConversationRepository] persisting `Personal Assistant` transcripts and
  * `Rolling Context Summary` records, strictly partitioned by `assistantUserId` and kept in sync
- * with `assistant_messages_fts` for full-text `/history` search.
+ * with `assistant_messages_fts` for full-text `history_search` tool retrieval.
  */
 class SqliteConversationRepository(
     private val sqlite: SqliteRuntime,

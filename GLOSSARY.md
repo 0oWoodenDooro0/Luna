@@ -368,10 +368,6 @@ _Avoid_: Bot controller, webhook router, chat frontend
 A per-`Assistant Principal` encrypted connection record targeting an HTTP MCP server with its own alias and credentials (OAuth `client_credentials` or Bearer token), strictly isolated per principal with zero cross-user sharing.
 _Avoid_: Global MCP config, shared token, tool preset
 
-**Magic Link Binding**:
-A short-lived, single-use HTTPS form URL issued by `Personal Assistant` so a user can submit `MCP Server Binding` credentials out-of-band without leaving plaintext secrets in messaging chat history.
-_Avoid_: Chat credential command, inline token setup, OAuth callback
-
 **Token-Budgeted Context Assembly**:
 The client-owned per-turn prompt builder in `Personal Assistant` that allocates bounded input token quotas across system instructions, retrieved `Personal Memory`, `Rolling Context Summary`, and recent uncompressed transcript turns, calibrated by actual Gemini token usage.
 _Avoid_: Infinite chat history, server-side session chain, raw transcript dump

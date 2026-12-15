@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -142,35 +141,6 @@ class McpBindingRepositoryTest {
                         credentials = McpCredentials(authType = McpAuthType.BEARER, bearerToken = "tok3"),
                     )
                 }
-            }
-        }
-
-    @Test
-    fun `magic link tokens are single-use and expire after ttl`() =
-        runTest {
-            val dbPath = tempDir.resolve("magic-links.db").toString()
-            val db = AssistantDatabase.connect(dbPath = dbPath, vecExtensionPath = null)
-            db.use {
-                val now = AtomicLong(1_000_000L)
-                val principalRepo = SqlitePrincipalRepository(db.sqlite)
-                val alice = principalRepo.resolveOrCreate("line", "U_ALICE_MAGIC")
-                val repo = McpBindingRepository(db.sqlite, cipher, clockMs = { now.get() })
-
-                val rawToken = repo.issueMagicLinkToken(alice.id, ttlMs = 300_000L)
-                assertTrue(rawToken.length >= 32, "Magic link token should have high entropy")
-
-                assertEquals(alice.id, repo.validateActiveToken(rawToken))
-                assertEquals(alice.id, repo.consumeToken(rawToken))
-
-                // Second use fails
-                assertNull(repo.validateActiveToken(rawToken), "Consumed token must not validate as active")
-                assertNull(repo.consumeToken(rawToken), "Consumed token must not be usable a second time")
-
-                // Expiry check
-                val expiringToken = repo.issueMagicLinkToken(alice.id, ttlMs = 60_000L)
-                now.addAndGet(60_001L)
-                assertNull(repo.validateActiveToken(expiringToken), "Expired token must not validate as active")
-                assertNull(repo.consumeToken(expiringToken), "Expired token must not be consumable")
             }
         }
 }

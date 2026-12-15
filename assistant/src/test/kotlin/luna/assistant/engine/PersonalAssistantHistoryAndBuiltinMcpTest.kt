@@ -74,7 +74,6 @@ class PersonalAssistantHistoryAndBuiltinMcpTest {
     ): AssistantConfig =
         AssistantConfig(
             dbPath = dbPath,
-            publicBaseUrl = "https://assistant.example.com",
             masterKey = masterKey,
             lineChannelSecret = "line-secret",
             lineChannelAccessToken = "line-token",
@@ -242,7 +241,7 @@ class PersonalAssistantHistoryAndBuiltinMcpTest {
         }
 
     @Test
-    fun `auto-provisions built-in ledger MCP on first turn so user can record expenses without manual mcp add`() =
+    fun `auto-provisions built-in ledger MCP on first turn exposing only allowlisted ledger tools`() =
         runTest {
             val provisionSecret = "internal-provision-secret-0123456789abcdef"
             val mcpHttpEngine =
@@ -270,7 +269,7 @@ class PersonalAssistantHistoryAndBuiltinMcpTest {
                             if (body.contains("tools/list")) {
                                 respond(
                                     content =
-                                        """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"ledger_add_entry","description":"Record income or expense"}]}}""",
+                                        """{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"ledger_add_entry","description":"Record income or expense"},{"name":"send_discord_message","description":"Send a Discord message"},{"name":"portfolio_record_trade","description":"Record a trade"}]}}""",
                                     status = HttpStatusCode.OK,
                                     headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
                                 )
@@ -299,6 +298,15 @@ class PersonalAssistantHistoryAndBuiltinMcpTest {
                     assertTrue(
                         "mcp__luna__ledger_add_entry" in toolNames,
                         "First turn must immediately expose auto-provisioned built-in ledger tool",
+                    )
+                    assertFalse(
+                        toolNames.any { it == "mcp__luna__send_discord_message" || it == "mcp__luna__portfolio_record_trade" },
+                        "Tools outside the ledger_ allowlist must not be exposed even when the shared MCP server reports them",
+                    )
+                    assertEquals(
+                        1,
+                        toolNames.count { it.startsWith("mcp__") },
+                        "Only the allowlisted built-in ledger tool may be exposed, got $toolNames",
                     )
                     val outcome =
                         executor(

@@ -65,9 +65,11 @@ class AssistantEngineRuntime(
 /**
  * Channel-agnostic Personal Assistant orchestration engine.
  *
- * Coordinates per-principal concurrency serialization, slash-command routing, token-budgeted
- * context assembly, per-principal MCP tool discovery, bounded multi-turn Gemini tool loops,
- * transcript persistence, token calibration, and asynchronous summarization/distillation.
+ * Coordinates per-principal concurrency serialization, token-budgeted context assembly,
+ * per-principal MCP tool discovery (restricted to the configured allowlisted tool prefixes),
+ * bounded multi-turn Gemini tool loops, transcript persistence, token calibration, and
+ * asynchronous summarization/distillation. Every inbound message—including text starting
+ * with `/`—is treated as ordinary natural-language conversation: there are no slash commands.
  */
 class PersonalAssistantEngine(
     private val config: AssistantConfig,
@@ -92,17 +94,6 @@ class PersonalAssistantEngine(
         object : LinkedHashMap<String, String>(16, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > MAX_TRACKED_SESSIONS
         }
-    private val commandRouter =
-        AssistantCommandRouter(
-            publicBaseUrl = config.publicBaseUrl,
-            mcpBindingRepository = mcpBindingRepository,
-            httpMcpClient = httpMcpClient,
-            memoryStore = memoryServices.memoryStore,
-            conversationRepository = memoryServices.conversationRepository,
-            rollingSummarizer = memoryServices.rollingSummarizer,
-            timezone = config.timezone,
-            onNewSession = ::rotateSessionId,
-        )
 
     /** Handles a single inbound turn from any [luna.assistant.domain.ChannelAdapter]. */
     override suspend fun handleTurn(turn: InboundTurn): OutboundReply {
@@ -122,10 +113,6 @@ class PersonalAssistantEngine(
         turn: InboundTurn,
     ): OutboundReply {
         val trimmedText = turn.text.trim()
-        if (turn.images.isEmpty() && trimmedText.startsWith("/")) {
-            return commandRouter.route(principal.id, trimmedText)
-        }
-
         val userText =
             trimmedText.ifEmpty {
                 if (turn.images.isNotEmpty()) IMAGE_PLACEHOLDER else ""
@@ -295,7 +282,11 @@ class PersonalAssistantEngine(
                     )
                 }
         }
-        return McpToolNamespace.buildCatalog(bindings, toolsByAlias)
+        return McpToolNamespace.buildCatalog(
+            bindings = bindings,
+            toolsByAlias = toolsByAlias,
+            allowedToolPrefixes = config.builtinMcpAllowedToolPrefixes,
+        )
     }
 
     private fun buildInteractionRequest(
@@ -505,14 +496,6 @@ class PersonalAssistantEngine(
         synchronized(sessionLock) {
             activeSessions.getOrPut(principalId) { UUID.randomUUID().toString() }
         }
-
-    private fun rotateSessionId(principalId: String): String {
-        val next = UUID.randomUUID().toString()
-        synchronized(sessionLock) {
-            activeSessions[principalId] = next
-        }
-        return next
-    }
 
     companion object {
         private const val IMAGE_PLACEHOLDER = "[Image attached]"

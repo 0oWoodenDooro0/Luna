@@ -8,7 +8,9 @@ import java.time.format.DateTimeFormatter
 /**
  * Builds the system instruction for `PersonalAssistantEngine` in Traditional Chinese,
  * grounding current local date/time in [timezone], documenting built-in memory/history tools,
- * and requiring explicit user confirmation before destructive MCP tool invocations.
+ * describing built-in ledger MCP tools when available (or a friendly non-technical
+ * temporarily-unavailable fallback when not), and requiring explicit user confirmation
+ * before destructive tool invocations.
  */
 class AssistantSystemPromptBuilder(
     private val timezone: ZoneId,
@@ -42,12 +44,15 @@ class AssistantSystemPromptBuilder(
             append("`memory_search`（查詢個人記憶）、`memory_forget`（刪除指定記憶）")
             append("與 `history_search`（搜尋過去對話紀錄）。\n")
             if (hasMcpTools) {
-                append("- 個人 MCP 工具：可直接使用本次對話提供給你的 `mcp__*` 工具協助使用者查詢或記錄資料（一般新增與查詢可直接執行，無需多餘確認）。\n")
+                append("- 個人記帳工具：可使用本次對話提供給你的 `mcp__*` 內建記帳工具，")
+                append("協助使用者記錄（新增）、查詢、更新與摘要個人收入與支出帳目；")
+                append("一般新增與查詢可直接執行，無需多餘確認。\n")
             } else {
-                append("- 個人 MCP 工具：目前尚未綁定任何個人 MCP 工具。若使用者要求記帳、投資組合等外部工具操作，")
-                append("請明確告知目前尚未綁定工具，並引導對方輸入 `/mcp add` 進行綁定（或聯繫管理員啟用內建 MCP 自動串接）。\n")
+                append("- 記帳功能：目前記帳功能暫時無法使用。若使用者要求記錄、查詢、更新或摘要帳目等記帳相關操作，")
+                append("請以自然繁體中文禮貌地告知使用者記帳功能暫時無法使用，並建議稍後再試；")
+                append("切勿向使用者提及任何指令、綁定連結或技術術語。\n")
             }
-            append("- 破壞性或不可逆操作安全規範：在呼叫任何具有刪除、移除或不可逆性質的 MCP 工具")
+            append("- 破壞性或不可逆操作安全規範：在呼叫任何具有刪除、移除或不可逆性質的工具")
             append("（例如 `delete_*`、`remove_*` 或其他不可復原的異動）之前，")
             append("必須先向使用者清楚說明將執行的動作與對象，並取得使用者的明確口頭確認後才可執行。")
         }
