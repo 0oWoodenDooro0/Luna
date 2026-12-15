@@ -1,7 +1,15 @@
 package luna.assistant
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import luna.assistant.line.LineMessageChunker
 import luna.assistant.mcp.BindingSecretCipher
+import luna.assistant.mcp.McpAuthType
+import luna.assistant.mcp.McpBindingRecord
+import luna.assistant.mcp.McpBindingSummary
+import luna.assistant.mcp.McpCredentials
+import luna.assistant.mcp.McpDiscoveredTool
+import luna.assistant.mcp.McpToolNamespace
 import luna.assistant.mcp.McpUrlValidationResult
 import luna.assistant.mcp.McpUrlValidator
 import luna.assistant.memory.ContextAssembler
@@ -15,6 +23,8 @@ import java.net.InetAddress
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -24,6 +34,7 @@ import kotlin.test.assertTrue
  * 2. `BindingSecretCipher` AEAD round-trip, IV uniqueness, and tamper rejection
  * 3. `McpUrlValidator` SSRF IP/scheme/userinfo rejection vs trusted host allowlist
  * 4. `LineMessageChunker` chunk length, batch cap, and content preservation
+ * 5. `McpToolNamespace.buildCatalog` allowlist prefix & enabled-binding permission boundary
  */
 class AssistantSecurityAndBudgetPropertyTest {
     @Test
@@ -238,6 +249,110 @@ class AssistantSecurityAndBudgetPropertyTest {
                 chunkedNonWs,
                 "Iteration $iteration: chunking must preserve every non-whitespace character without data loss",
             )
+        }
+    }
+
+    @Test
+    fun `property - McpToolNamespace allowlist never exposes or resolves disallowed or disabled tools`() {
+        val rng = Random(seed = 20261218)
+        val prefixPool = listOf("ledger_", "portfolio_", "notes_", "cal_")
+        val candidateToolNames =
+            listOf(
+                "ledger_add_entry",
+                "ledger_list_entries",
+                "ledger_delete_entry",
+                "  ledger_get_summary  ",
+                "LEDGER_add_entry",
+                "my_ledger_add_entry",
+                "portfolio_record_trade",
+                "portfolio_get_summary",
+                "send_discord_message",
+                "list_targets",
+                "notes_create",
+                "cal_list_events",
+                "admin_drop_all",
+            )
+        val schema = buildJsonObject { put("type", "object") }
+
+        repeat(200) { iteration ->
+            val selectedPrefixes =
+                prefixPool.filter { rng.nextBoolean() }.ifEmpty { listOf("ledger_") }
+            val bindings =
+                (1..rng.nextInt(1, 5)).map { idx ->
+                    val alias = "srv_$idx"
+                    McpBindingRecord(
+                        summary =
+                            McpBindingSummary(
+                                id = "b-$iteration-$idx",
+                                assistantUserId = "principal-$iteration",
+                                alias = alias,
+                                endpointUrl = "https://$alias.example.com/mcp",
+                                authType = McpAuthType.BEARER,
+                                enabled = rng.nextBoolean(),
+                                createdAt = idx.toLong(),
+                                updatedAt = idx.toLong(),
+                            ),
+                        credentials = McpCredentials(authType = McpAuthType.BEARER, bearerToken = "tok-$idx"),
+                    )
+                }
+            val toolsByAlias =
+                bindings.associate { b ->
+                    val tools =
+                        candidateToolNames
+                            .filter { rng.nextInt(3) != 0 }
+                            .map { McpDiscoveredTool(name = it, description = "desc $it", inputSchema = schema) }
+                    b.alias to tools
+                }
+
+            val catalog =
+                McpToolNamespace.buildCatalog(
+                    bindings = bindings,
+                    toolsByAlias = toolsByAlias,
+                    allowedToolPrefixes = selectedPrefixes,
+                )
+
+            val exposedNames = catalog.geminiTools.mapNotNull { it.name }.toSet()
+            assertEquals(
+                catalog.geminiTools.size,
+                exposedNames.size,
+                "Iteration $iteration: catalog must not contain duplicate Gemini tool names",
+            )
+
+            for (name in exposedNames) {
+                val resolved = catalog.resolve(name)
+                assertNotNull(resolved, "Iteration $iteration: every exposed tool '$name' must resolve")
+                assertTrue(
+                    resolved.binding.enabled,
+                    "Iteration $iteration: resolved tool '$name' must belong to an enabled binding",
+                )
+                assertTrue(
+                    selectedPrefixes.any { resolved.originalToolName.trim().startsWith(it) },
+                    "Iteration $iteration: resolved tool '${resolved.originalToolName}' violated prefixes $selectedPrefixes",
+                )
+            }
+
+            for (binding in bindings) {
+                for (tool in toolsByAlias[binding.alias].orEmpty()) {
+                    val geminiName = McpToolNamespace.toGeminiName(binding.alias, tool.name)
+                    val shouldAllow =
+                        binding.enabled && selectedPrefixes.any { tool.name.trim().startsWith(it) }
+                    if (shouldAllow) {
+                        assertTrue(
+                            geminiName in exposedNames && catalog.resolve(geminiName) != null,
+                            "Iteration $iteration: permitted tool '$geminiName' must be exposed and resolvable",
+                        )
+                    } else {
+                        assertTrue(
+                            geminiName !in exposedNames,
+                            "Iteration $iteration: disallowed/disabled tool '$geminiName' must not be exposed",
+                        )
+                        assertNull(
+                            catalog.resolve(geminiName),
+                            "Iteration $iteration: disallowed/disabled tool '$geminiName' must never resolve",
+                        )
+                    }
+                }
+            }
         }
     }
 

@@ -45,9 +45,6 @@ import io.ktor.server.cio.CIO as ServerCIO
 class AssistantRuntime(
     val config: AssistantConfig,
     val database: AssistantDatabase,
-    val mcpBindingRepository: McpBindingRepository,
-    val mcpUrlValidator: McpUrlValidator,
-    val httpMcpClient: HttpMcpClient,
     val lineSignatureVerifier: LineSignatureVerifier,
     val lineChannelAdapter: LineChannelAdapter,
     val engine: PersonalAssistantEngine,
@@ -205,9 +202,6 @@ object AssistantBootstrap {
             return AssistantRuntime(
                 config = config,
                 database = database,
-                mcpBindingRepository = mcpBindingRepository,
-                mcpUrlValidator = mcpUrlValidator,
-                httpMcpClient = httpMcpClient,
                 lineSignatureVerifier = lineSignatureVerifier,
                 lineChannelAdapter = lineChannelAdapter,
                 engine = engine,
