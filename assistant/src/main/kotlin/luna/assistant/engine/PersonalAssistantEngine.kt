@@ -76,7 +76,7 @@ class PersonalAssistantEngine(
     private val memoryServices: AssistantMemoryServices,
     private val llmPort: AssistantLlmPort,
     private val runtime: AssistantEngineRuntime = AssistantEngineRuntime(),
-) {
+) : AssistantTurnHandler {
     private val contextAssembler = ContextAssembler(config.contextTokenBudget)
     private val systemPromptBuilder = AssistantSystemPromptBuilder(config.timezone, runtime.clockMs)
     private val memoryToolHandler =
@@ -103,7 +103,7 @@ class PersonalAssistantEngine(
         )
 
     /** Handles a single inbound turn from any [luna.assistant.domain.ChannelAdapter]. */
-    suspend fun handleTurn(turn: InboundTurn): OutboundReply {
+    override suspend fun handleTurn(turn: InboundTurn): OutboundReply {
         val principal =
             principalRepository.resolveOrCreate(
                 channel = turn.channel,

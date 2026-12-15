@@ -37,8 +37,8 @@ COPY mcp-server ./mcp-server
 COPY assistant ./assistant
 COPY .env.example ./.env.example
 
-# Build the fat jar and mcp-server distribution (retrying transient 429 & 5xx failures)
-RUN ./gradle/gradle-retry.sh ./gradlew jar :mcp-server:installDist --no-daemon
+# Build the fat jar, mcp-server, and assistant distributions (retrying transient 429 & 5xx failures)
+RUN ./gradle/gradle-retry.sh ./gradlew jar :mcp-server:installDist :assistant:installDist --no-daemon
 
 # Stage 2: Runtime stage
 FROM eclipse-temurin:17-jre-jammy
@@ -64,9 +64,10 @@ RUN set -eux; \
     rm -f /tmp/sqlite-vec.tar.gz; \
     chown -R luna:luna /app/lib && chmod 0755 /app/lib && chmod 0644 /app/lib/vec0.so
 
-# Copy fat jar and mcp-server from builder stage
+# Copy fat jar, mcp-server, and assistant from builder stage
 COPY --from=builder --chown=luna:luna /app/build/libs/Luna-*.jar /app/Luna.jar
 COPY --from=builder --chown=luna:luna /app/mcp-server/build/install/mcp-server /app/mcp-server
+COPY --from=builder --chown=luna:luna /app/assistant/build/install/assistant /app/assistant
 COPY --chown=luna:luna .env.example /app/.env.example
 COPY --chown=luna:luna scripts/ /app/scripts/
 
@@ -77,8 +78,8 @@ ENV SQLITE_VEC_EXTENSION_PATH="/app/lib/vec0.so"
 
 USER luna
 
-# Expose default HTTP ports
-EXPOSE 8080 8081
+# Expose default HTTP ports (Luna: 8080, MCP Server: 8081, Personal Assistant: 8082)
+EXPOSE 8080 8081 8082
 
 # Expose volume for persistent SQLite database and logs
 VOLUME ["/app/.data", "/app/data"]
