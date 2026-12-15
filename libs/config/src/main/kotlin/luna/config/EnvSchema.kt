@@ -242,7 +242,7 @@ object EnvSchemaAuditor {
             EnvVarSchema("LINE_CHANNEL_SECRET", isRequired = false, section = 6),
             EnvVarSchema("LINE_CHANNEL_ACCESS_TOKEN", isRequired = false, section = 6),
             EnvVarSchema("ASSISTANT_GEMINI_API_KEY", isRequired = false, section = 6),
-            EnvVarSchema("ASSISTANT_GEMINI_MODEL", isRequired = false, defaultValue = "gemini-2.5-flash", section = 6),
+            EnvVarSchema("ASSISTANT_GEMINI_MODEL", isRequired = false, defaultValue = "gemini-3.5-flash-lite", section = 6),
             EnvVarSchema("ASSISTANT_EMBEDDING_MODEL", isRequired = false, defaultValue = "gemini-embedding-001", section = 6),
             EnvVarSchema("ASSISTANT_CONTEXT_TOKEN_BUDGET", isRequired = false, defaultValue = "24000", section = 6),
             EnvVarSchema("ASSISTANT_TRUSTED_MCP_HOSTS", isRequired = false, section = 6),

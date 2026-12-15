@@ -41,7 +41,7 @@ class AssistantConfigTest {
         assertEquals("line-secret", config.lineChannelSecret)
         assertEquals("line-token", config.lineChannelAccessToken)
         assertEquals("gemini-key", config.geminiApiKey)
-        assertEquals("gemini-2.5-flash", config.geminiModel)
+        assertEquals("gemini-3.5-flash-lite", config.geminiModel)
         assertEquals("gemini-embedding-001", config.embeddingModel)
         assertEquals(24_000, config.contextTokenBudget)
         assertTrue(config.trustedMcpHosts.isEmpty(), "Expected trustedMcpHosts to default to empty list")

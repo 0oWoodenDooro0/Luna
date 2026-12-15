@@ -29,7 +29,7 @@ data class AssistantConfig(
     companion object {
         const val DEFAULT_PORT = 8082
         const val DEFAULT_DB_PATH = ".data/assistant.db"
-        const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
         const val DEFAULT_CONTEXT_TOKEN_BUDGET = 24_000
         const val MIN_CONTEXT_TOKEN_BUDGET = 2_000

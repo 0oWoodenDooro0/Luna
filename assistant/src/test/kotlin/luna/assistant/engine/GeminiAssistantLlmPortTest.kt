@@ -77,7 +77,7 @@ class GeminiAssistantLlmPortTest {
                 llmPort.interactWithTools(
                     request =
                         GeminiInteractionRequest(
-                            model = "gemini-2.5-flash",
+                            model = "gemini-3.5-flash-lite",
                             input = listOf(GeminiInteractionInput.text("記住我喜歡喝茶")),
                             tools = tools,
                             background = false,
@@ -93,7 +93,7 @@ class GeminiAssistantLlmPortTest {
                 llmPort.interactWithTools(
                     request =
                         GeminiInteractionRequest(
-                            model = "gemini-2.5-flash",
+                            model = "gemini-3.5-flash-lite",
                             input = listOf(GeminiInteractionInput.text("我剛說什麼？")),
                             tools = tools,
                             background = false,

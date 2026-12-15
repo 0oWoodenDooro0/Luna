@@ -55,7 +55,7 @@ class GeminiSummaryGenerator(
 
     companion object {
         /** Aligns with `AssistantConfig.geminiModel`. */
-        const val DEFAULT_SUMMARY_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_SUMMARY_MODEL = "gemini-3.5-flash-lite"
 
         private const val SYSTEM_INSTRUCTION =
             "You are the memory compaction component of a Personal Assistant. " +
