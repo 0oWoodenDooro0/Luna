@@ -13,13 +13,13 @@ import luna.core.JsonLogger
 import luna.core.SummaryMessageRegistry
 import luna.core.SummaryRegistry
 import luna.core.ai.AiTraceDiscordContext
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceTrigger
-import luna.core.ai.EmojiSanitizer
 import luna.core.ai.NoOpAiTraceRecorder
 import luna.core.ai.withAiTraceSession
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.EmojiSanitizer
 import org.slf4j.LoggerFactory
 import java.util.Collections
 import java.util.LinkedHashMap

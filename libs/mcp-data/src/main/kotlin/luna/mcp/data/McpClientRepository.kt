@@ -47,6 +47,14 @@ class McpClientRepository(
                 ?.let { rowToClient(it) }
         }
 
+    suspend fun listAllClients(): List<McpClientRecord> =
+        sqlite.read {
+            McpClientsTable
+                .selectAll()
+                .orderBy(McpClientsTable.createdAt)
+                .map { rowToClient(it) }
+        }
+
     suspend fun updateSecret(
         clientId: String,
         newHash: String,

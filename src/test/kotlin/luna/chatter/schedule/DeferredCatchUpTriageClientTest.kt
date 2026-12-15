@@ -19,7 +19,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import luna.chatter.memory.AffinityTier
-import luna.core.ai.GeminiInteractionClient
+import luna.gemini.GeminiInteractionClient
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import kotlin.test.assertEquals

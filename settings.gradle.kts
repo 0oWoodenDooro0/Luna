@@ -5,6 +5,8 @@ rootProject.name = "Luna"
 
 include(":libs:socialpeek")
 project(":libs:socialpeek").projectDir = file("libs/socialpeek")
+include(":libs:gemini")
+project(":libs:gemini").projectDir = file("libs/gemini")
 include(":libs:config")
 project(":libs:config").projectDir = file("libs/config")
 include(":libs:sqlite")
@@ -16,6 +18,7 @@ project(":libs:ledger").projectDir = file("libs/ledger")
 include(":libs:portfolio")
 project(":libs:portfolio").projectDir = file("libs/portfolio")
 include("mcp-server")
+include("assistant")
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)

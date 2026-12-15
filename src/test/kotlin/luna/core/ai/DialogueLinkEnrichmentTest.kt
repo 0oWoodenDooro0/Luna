@@ -16,6 +16,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import luna.core.BoundedSummaryRegistry
 import luna.core.LunaWebhookRegistry
+import luna.gemini.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.slf4j.LoggerFactory

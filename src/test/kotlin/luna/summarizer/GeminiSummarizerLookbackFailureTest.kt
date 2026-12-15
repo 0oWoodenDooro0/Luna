@@ -15,8 +15,8 @@ import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import luna.core.ai.AiTraceFailureCategory
-import luna.core.ai.GeminiInteractionTools
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.GeminiInteractionTools
 import org.slf4j.LoggerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals

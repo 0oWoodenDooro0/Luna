@@ -14,6 +14,4 @@ src/main/kotlin/luna/chatter/memory/SqliteChatterMemoryStore.kt#updateMemoryInte
 src/main/kotlin/luna/chatter/memory/SqliteSocialUnderstandingHelper.kt#insert=9
 src/main/kotlin/luna/chatter/schedule/DailyScheduleCoordinator.kt#upsertCommitment=9
 src/main/kotlin/luna/core/ai/AiTraceSession.kt#recordAttempt=18
-src/main/kotlin/luna/core/ai/GeminiInteractionClient.kt#continueInteraction=10
-src/main/kotlin/luna/core/ai/GeminiInteractionClient.kt#handleSubmissionResponse=9
 src/main/kotlin/luna/summarizer/ConversationSliceCollector.kt#ConversationSliceCollector=13

@@ -1,9 +1,9 @@
 package luna.summarizer
 
-import luna.core.ai.AiTraceFailureCategory
-import luna.core.ai.ChatImageAttachment
-import luna.core.ai.GeminiInteractionTool
-import luna.core.ai.GroundingCitation
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.ChatImageAttachment
+import luna.gemini.GeminiInteractionTool
+import luna.gemini.GroundingCitation
 
 /**
  * Input content provided for AI summarization.

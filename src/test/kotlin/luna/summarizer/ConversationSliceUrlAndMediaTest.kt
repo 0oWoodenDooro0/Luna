@@ -10,7 +10,7 @@ import dev.socialpeek.model.Comment
 import dev.socialpeek.model.PeekPost
 import dev.socialpeek.model.Platform
 import kotlinx.coroutines.test.runTest
-import luna.core.ai.VideoProcessingMode
+import luna.gemini.VideoProcessingMode
 import luna.summarizer.ConversationSliceTestSupport.createMockAttachment
 import luna.summarizer.ConversationSliceTestSupport.createMockMessage
 import org.junit.jupiter.api.BeforeEach

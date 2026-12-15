@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import luna.chatter.ChatterConfig
 import luna.chatter.ChatterGenerator
 import luna.chatter.GeminiDecisionClient
+import luna.gemini.*
 import luna.summarizer.GeminiConfig
 import luna.summarizer.GeminiSummarizer
 import kotlin.test.Test

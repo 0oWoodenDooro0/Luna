@@ -12,6 +12,7 @@ import dev.kord.core.entity.Message
 import dev.kord.core.entity.StickerItem
 import io.mockk.every
 import io.mockk.mockk
+import luna.gemini.*
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import kotlin.test.assertEquals

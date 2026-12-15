@@ -6,23 +6,25 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.serialization.SerializationException
 import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceDiscordContext
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceRedactor
 import luna.core.ai.AiTraceTrigger
 import luna.core.ai.ContextUrlClassifier
-import luna.core.ai.GeminiHttpClientFactory
-import luna.core.ai.GeminiInteractionClient
-import luna.core.ai.GeminiInteractionInput
-import luna.core.ai.GeminiInteractionTool
-import luna.core.ai.GeminiInteractionTools
-import luna.core.ai.GeminiTools
-import luna.core.ai.InteractionExecutionResult
-import luna.core.ai.InteractionTraceContext
 import luna.core.ai.NoOpAiTraceRecorder
-import luna.core.ai.VideoProcessingMode
+import luna.core.ai.asGeminiTraceSink
 import luna.core.ai.withActiveOrStandaloneSession
+import luna.core.ai.withDiscordTrace
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.GeminiHttpClientFactory
+import luna.gemini.GeminiInteractionClient
+import luna.gemini.GeminiInteractionInput
+import luna.gemini.GeminiInteractionTool
+import luna.gemini.GeminiInteractionTools
+import luna.gemini.GeminiTools
+import luna.gemini.InteractionExecutionResult
+import luna.gemini.InteractionTraceContext
+import luna.gemini.VideoProcessingMode
 import org.slf4j.LoggerFactory
 import java.net.SocketTimeoutException
 
@@ -47,7 +49,7 @@ open class GeminiSummarizer(
             httpClient = this.httpClient,
             pollingDelayMs = pollingDelayMs,
             maxPollingAttempts = maxPollingAttempts,
-            traceRecorder = traceRecorder,
+            traceSink = traceRecorder.asGeminiTraceSink(),
         )
 
     private fun resolveVariant(tools: List<GeminiInteractionTool>): String {
@@ -207,8 +209,9 @@ open class GeminiSummarizer(
                 hasVideo = !input.videoUri.isNullOrBlank(),
                 videoDurationSeconds = input.videoDurationSeconds,
                 transcriptLength = input.content.length,
-                stage = AiAttemptStage.SUMMARY_GENERATE,
+                stage = AiAttemptStage.SUMMARY_GENERATE.name,
                 variant = variant,
+            ).withDiscordTrace(
                 pipeline = AiTracePipeline.SUMMARY,
                 trigger = AiTraceTrigger.REACTION,
             )
@@ -219,10 +222,10 @@ open class GeminiSummarizer(
                 request = request,
                 traceContext = traceContext,
                 maxTurns = 2,
-                continuationStage = AiAttemptStage.SUMMARY_TOOL_CONTINUATION,
+                continuationStage = AiAttemptStage.SUMMARY_TOOL_CONTINUATION.name,
             ) { call ->
                 if (call.name != GeminiTools.FETCH_EARLIER_MESSAGES) {
-                    return@interactWithTools luna.core.ai.ToolExecutionOutcome.Abort(
+                    return@interactWithTools luna.gemini.ToolExecutionOutcome.Abort(
                         message = "Unhandled tool call: ${call.name}",
                         failureCategory = AiTraceFailureCategory.PARSE_ERROR,
                     )
@@ -230,7 +233,7 @@ open class GeminiSummarizer(
                 val reason = call.argumentsAsStrings()["reason"]
                 if (reason.isNullOrBlank()) {
                     logger.error("Gemini tool call '{}' missing required 'reason' argument", call.name)
-                    return@interactWithTools luna.core.ai.ToolExecutionOutcome.Abort(
+                    return@interactWithTools luna.gemini.ToolExecutionOutcome.Abort(
                         message = "Malformed tool call: missing required 'reason' parameter for ${call.name}",
                         failureCategory = AiTraceFailureCategory.PARSE_ERROR,
                     )
@@ -243,13 +246,13 @@ open class GeminiSummarizer(
                         throw e
                     } catch (e: Exception) {
                         logger.error("Lookback provider threw exception while fetching earlier messages", e)
-                        return@interactWithTools luna.core.ai.ToolExecutionOutcome.Abort(
+                        return@interactWithTools luna.gemini.ToolExecutionOutcome.Abort(
                             message = "Lookback provider failed: ${e.message}",
                             failureCategory = AiTraceFailureCategory.CONTEXT_ERROR,
                             cause = e,
                         )
                     }
-                luna.core.ai.ToolExecutionOutcome
+                luna.gemini.ToolExecutionOutcome
                     .Result(kotlinx.serialization.json.JsonPrimitive(earlierContext))
             }
         return mapInteractionResult(result)
@@ -304,8 +307,9 @@ open class GeminiSummarizer(
                         webUrlCount = input.webUrls.size,
                         inputUrls = collectInputUrls(input),
                         videoDurationSeconds = input.videoDurationSeconds,
-                        stage = stage,
+                        stage = stage.name,
                         variant = variant,
+                    ).withDiscordTrace(
                         pipeline = AiTracePipeline.SUMMARY,
                         trigger = AiTraceTrigger.REACTION,
                     ),

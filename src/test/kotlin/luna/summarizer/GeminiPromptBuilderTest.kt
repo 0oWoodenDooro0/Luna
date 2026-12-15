@@ -2,9 +2,9 @@ package luna.summarizer
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import luna.core.ai.ChatImageAttachment
-import luna.core.ai.GroundingCitation
-import luna.core.ai.VideoProcessingMode
+import luna.gemini.ChatImageAttachment
+import luna.gemini.GroundingCitation
+import luna.gemini.VideoProcessingMode
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals

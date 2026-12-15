@@ -1,5 +1,6 @@
 package luna.core.ai
 
+import luna.gemini.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

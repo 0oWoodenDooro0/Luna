@@ -31,7 +31,7 @@ import kotlinx.serialization.json.put
 import luna.chatter.ChatterPlugin
 import luna.config.EnvReader
 import luna.core.LunaHost
-import luna.core.ai.GeminiHttpClientFactory
+import luna.gemini.GeminiHttpClientFactory
 import luna.plugin.DefaultPluginContext
 import luna.plugin.InteractionRouter
 import luna.sqlite.SqliteRuntime

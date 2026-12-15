@@ -19,9 +19,10 @@ import luna.chatter.schedule.KordSchedulePresencePort
 import luna.chatter.schedule.ScheduleBlock
 import luna.chatter.schedule.ScheduleCommand
 import luna.chatter.schedule.SqliteDailyScheduleStore
-import luna.core.ai.GeminiHttpClientFactory
-import luna.core.ai.GeminiInteractionClient
 import luna.core.ai.SocialPeekFactory
+import luna.core.ai.asGeminiTraceSink
+import luna.gemini.GeminiHttpClientFactory
+import luna.gemini.GeminiInteractionClient
 import luna.plugin.InteractionRegistrar
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
@@ -174,7 +175,7 @@ class ChatterPlugin(
                         interactionClient =
                             GeminiInteractionClient(
                                 httpClient = httpClient,
-                                traceRecorder = traceRecorder,
+                                traceSink = traceRecorder.asGeminiTraceSink(),
                             ),
                         model = chatterConfig.cleanModel,
                         apiKey = chatterConfig.apiKey,
@@ -250,7 +251,7 @@ class ChatterPlugin(
                     visionModel?.let {
                         GeminiInteractionClient(
                             httpClient = httpClient,
-                            traceRecorder = traceRecorder,
+                            traceSink = traceRecorder.asGeminiTraceSink(),
                             requestTimeoutMs = ChatterEmojiVisionResolver.DEFAULT_HTTP_REQUEST_TIMEOUT_MS,
                             connectTimeoutMs = ChatterEmojiVisionResolver.DEFAULT_HTTP_CONNECT_TIMEOUT_MS,
                             socketTimeoutMs = ChatterEmojiVisionResolver.DEFAULT_HTTP_SOCKET_TIMEOUT_MS,
@@ -301,7 +302,7 @@ class ChatterPlugin(
                     interactionClient =
                         GeminiInteractionClient(
                             httpClient = httpClient,
-                            traceRecorder = traceRecorder,
+                            traceSink = traceRecorder.asGeminiTraceSink(),
                         ),
                     model = chatterConfig.cleanModel,
                     apiKey = chatterConfig.apiKey,

@@ -7,8 +7,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import luna.core.ai.AiAttemptOutcome
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTraceOutcome
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.ChatImageAttachment
 import luna.summarizer.SummaryAiTraceTestSupport.createRecorder
 import luna.summarizer.SummaryAiTraceTestSupport.createTestClient
 import luna.summarizer.SummaryAiTraceTestSupport.readTraces
@@ -106,8 +107,8 @@ class SummaryAiTraceFailureTest {
                 content = "Discussion with two screenshots",
                 imageAttachments =
                     listOf(
-                        luna.core.ai.ChatImageAttachment("https://cdn.discordapp.com/a.png", "image/png", "a.png"),
-                        luna.core.ai.ChatImageAttachment("https://cdn.discordapp.com/b.jpg", "image/jpeg", "b.jpg"),
+                        luna.gemini.ChatImageAttachment("https://cdn.discordapp.com/a.png", "image/png", "a.png"),
+                        luna.gemini.ChatImageAttachment("https://cdn.discordapp.com/b.jpg", "image/jpeg", "b.jpg"),
                     ),
             )
         val result = summarizer.summarize(input)

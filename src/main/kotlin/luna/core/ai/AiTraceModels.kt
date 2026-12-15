@@ -5,6 +5,11 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import luna.gemini.GeminiUsageMetadata
+import luna.gemini.GroundingCitation
+import luna.gemini.UrlContextResultEntry
+
+typealias AiTraceFailureCategory = luna.gemini.AiTraceFailureCategory
 
 @Serializable
 enum class AiTracePipeline {
@@ -29,20 +34,6 @@ enum class AiTraceOutcome {
     DEGRADED_SUCCESS,
     SKIPPED,
     FAILED,
-}
-
-@Serializable
-enum class AiTraceFailureCategory {
-    RATE_LIMIT,
-    TIMEOUT,
-    HTTP_ERROR,
-    SAFETY_BLOCK,
-    PARSE_ERROR,
-    EMPTY_OUTPUT,
-    NOT_CONFIGURED,
-    DURATION_EXCEEDED,
-    CONTEXT_ERROR,
-    UNEXPECTED_ERROR,
 }
 
 @Serializable

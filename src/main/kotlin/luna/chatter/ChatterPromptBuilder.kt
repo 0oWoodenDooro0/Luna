@@ -6,13 +6,13 @@ import luna.chatter.schedule.ChatterScheduleToolHandler
 import luna.chatter.schedule.DailySchedule
 import luna.chatter.schedule.ScheduleBlock
 import luna.chatter.schedule.ScheduleCommitment
-import luna.core.ai.EmojiSanitizer
-import luna.core.ai.GeminiInteractionClient
-import luna.core.ai.GeminiInteractionGenerationConfig
-import luna.core.ai.GeminiInteractionRequest
-import luna.core.ai.GeminiInteractionTool
-import luna.core.ai.GeminiInteractionTools
-import luna.core.ai.VideoProcessingMode
+import luna.gemini.EmojiSanitizer
+import luna.gemini.GeminiInteractionClient
+import luna.gemini.GeminiInteractionGenerationConfig
+import luna.gemini.GeminiInteractionRequest
+import luna.gemini.GeminiInteractionTool
+import luna.gemini.GeminiInteractionTools
+import luna.gemini.VideoProcessingMode
 
 /**
  * Builds system persona instructions, user prompts, and Interactions API request payloads for [ChatterGenerator],

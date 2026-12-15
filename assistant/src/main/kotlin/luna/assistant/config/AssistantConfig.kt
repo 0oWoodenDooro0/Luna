@@ -1,0 +1,122 @@
+package luna.assistant.config
+
+import luna.config.ConfigValidationException
+import luna.config.EnvReader
+import java.net.URI
+import java.time.DateTimeException
+import java.time.ZoneId
+import java.util.Base64
+
+/**
+ * Validated configuration for the standalone Personal Assistant service.
+ */
+data class AssistantConfig(
+    val port: Int = DEFAULT_PORT,
+    val dbPath: String = DEFAULT_DB_PATH,
+    val publicBaseUrl: String = "",
+    val masterKey: String,
+    val lineChannelSecret: String,
+    val lineChannelAccessToken: String,
+    val geminiApiKey: String,
+    val geminiModel: String = DEFAULT_GEMINI_MODEL,
+    val embeddingModel: String = DEFAULT_EMBEDDING_MODEL,
+    val contextTokenBudget: Int = DEFAULT_CONTEXT_TOKEN_BUDGET,
+    val trustedMcpHosts: List<String> = emptyList(),
+    val maxMcpBindings: Int = DEFAULT_MAX_MCP_BINDINGS,
+    val maxToolSteps: Int = DEFAULT_MAX_TOOL_STEPS,
+    val timezone: ZoneId = ZoneId.of(DEFAULT_TIMEZONE),
+) {
+    companion object {
+        const val DEFAULT_PORT = 8082
+        const val DEFAULT_DB_PATH = ".data/assistant.db"
+        const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
+        const val DEFAULT_CONTEXT_TOKEN_BUDGET = 24_000
+        const val MIN_CONTEXT_TOKEN_BUDGET = 2_000
+        const val DEFAULT_MAX_MCP_BINDINGS = 5
+        const val MAX_MCP_BINDINGS_LIMIT = 20
+        const val DEFAULT_MAX_TOOL_STEPS = 6
+        const val MAX_TOOL_STEPS_LIMIT = 15
+        const val DEFAULT_TIMEZONE = "Asia/Taipei"
+        private const val MIN_MASTER_KEY_BYTES = 32
+
+        /** Loads and validates [AssistantConfig] from the default `.env` / environment sources. */
+        fun load(): AssistantConfig = fromEnv(EnvReader.load())
+
+        /** Parses and validates [AssistantConfig] from [env]. */
+        fun fromEnv(env: EnvReader): AssistantConfig {
+            val port = env.port("ASSISTANT_PORT", DEFAULT_PORT)
+            val dbPath = env.string("ASSISTANT_DB_PATH", DEFAULT_DB_PATH)
+            val publicBaseUrl = normalizePublicBaseUrl(env.string("ASSISTANT_PUBLIC_BASE_URL") ?: "")
+            val masterKey = validateMasterKey(env.requiredString("ASSISTANT_MASTER_KEY"))
+            val lineChannelSecret = env.requiredString("LINE_CHANNEL_SECRET")
+            val lineChannelAccessToken = env.requiredString("LINE_CHANNEL_ACCESS_TOKEN")
+            val geminiApiKey =
+                env.firstString("ASSISTANT_GEMINI_API_KEY", "GEMINI_API_KEY")
+                    ?: throw ConfigValidationException(
+                        "Missing required configuration: ASSISTANT_GEMINI_API_KEY (or GEMINI_API_KEY) must not be blank",
+                    )
+            val geminiModel = env.string("ASSISTANT_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+            val embeddingModel = env.string("ASSISTANT_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+            val contextTokenBudget =
+                env.int(
+                    "ASSISTANT_CONTEXT_TOKEN_BUDGET",
+                    DEFAULT_CONTEXT_TOKEN_BUDGET,
+                    MIN_CONTEXT_TOKEN_BUDGET..Int.MAX_VALUE,
+                )
+            val trustedMcpHosts = env.csv("ASSISTANT_TRUSTED_MCP_HOSTS")
+            val maxMcpBindings = env.int("ASSISTANT_MAX_MCP_BINDINGS", DEFAULT_MAX_MCP_BINDINGS, 1..MAX_MCP_BINDINGS_LIMIT)
+            val maxToolSteps = env.int("ASSISTANT_MAX_TOOL_STEPS", DEFAULT_MAX_TOOL_STEPS, 1..MAX_TOOL_STEPS_LIMIT)
+            val timezone = parseTimezone(env.string("ASSISTANT_TIMEZONE", DEFAULT_TIMEZONE))
+
+            return AssistantConfig(
+                port = port,
+                dbPath = dbPath,
+                publicBaseUrl = publicBaseUrl,
+                masterKey = masterKey,
+                lineChannelSecret = lineChannelSecret,
+                lineChannelAccessToken = lineChannelAccessToken,
+                geminiApiKey = geminiApiKey,
+                geminiModel = geminiModel,
+                embeddingModel = embeddingModel,
+                contextTokenBudget = contextTokenBudget,
+                trustedMcpHosts = trustedMcpHosts,
+                maxMcpBindings = maxMcpBindings,
+                maxToolSteps = maxToolSteps,
+                timezone = timezone,
+            )
+        }
+
+        private fun validateMasterKey(raw: String): String {
+            if (raw.length >= MIN_MASTER_KEY_BYTES) return raw
+            val decoded = runCatching { Base64.getDecoder().decode(raw) }.getOrNull()
+            if (decoded != null && decoded.size >= MIN_MASTER_KEY_BYTES) return raw
+            throw ConfigValidationException(
+                "Invalid configuration for ASSISTANT_MASTER_KEY: must be at least $MIN_MASTER_KEY_BYTES characters or a base64-encoded $MIN_MASTER_KEY_BYTES-byte key",
+            )
+        }
+
+        private fun normalizePublicBaseUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return ""
+            val uri =
+                runCatching { URI(trimmed) }.getOrElse {
+                    throw ConfigValidationException("Invalid configuration for ASSISTANT_PUBLIC_BASE_URL: malformed URL")
+                }
+            val scheme = uri.scheme?.lowercase()
+            if (scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+                throw ConfigValidationException(
+                    "Invalid configuration for ASSISTANT_PUBLIC_BASE_URL: expected an http or https URL with a host",
+                )
+            }
+            return trimmed
+        }
+
+        private fun parseTimezone(raw: String): ZoneId =
+            try {
+                ZoneId.of(raw)
+            } catch (e: DateTimeException) {
+                throw ConfigValidationException("Invalid configuration for ASSISTANT_TIMEZONE: unknown ZoneId '$raw'", e)
+            }
+    }
+}

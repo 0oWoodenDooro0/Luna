@@ -1,11 +1,11 @@
 package luna.summarizer
 
-import luna.core.ai.GeminiInteractionClient
-import luna.core.ai.GeminiInteractionGenerationConfig
-import luna.core.ai.GeminiInteractionRequest
-import luna.core.ai.GeminiInteractionTool
-import luna.core.ai.GroundingCitation
-import luna.core.ai.VideoProcessingMode
+import luna.gemini.GeminiInteractionClient
+import luna.gemini.GeminiInteractionGenerationConfig
+import luna.gemini.GeminiInteractionRequest
+import luna.gemini.GeminiInteractionTool
+import luna.gemini.GroundingCitation
+import luna.gemini.VideoProcessingMode
 
 /**
  * Builds system instructions, prompts, and REST request payloads for Google Gemini API.

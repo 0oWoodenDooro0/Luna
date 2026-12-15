@@ -16,6 +16,7 @@ import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceTrigger
+import luna.gemini.GeminiInteractionClient
 import luna.summarizer.SummaryAiTraceTestSupport.createRecorder
 import luna.summarizer.SummaryAiTraceTestSupport.createTestClient
 import luna.summarizer.SummaryAiTraceTestSupport.readTraces
@@ -382,7 +383,7 @@ class SummaryAiTraceTest {
         @TempDir tempDir: Path,
     ) = runTest {
         val (recorder, traceFile) = createRecorder(tempDir)
-        val logger = LoggerFactory.getLogger(luna.core.ai.GeminiInteractionClient::class.java) as Logger
+        val logger = LoggerFactory.getLogger(luna.gemini.GeminiInteractionClient::class.java) as Logger
         val listAppender = ListAppender<ILoggingEvent>()
         listAppender.start()
         logger.addAppender(listAppender)

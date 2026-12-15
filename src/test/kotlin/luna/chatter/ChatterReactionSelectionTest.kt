@@ -27,10 +27,10 @@ import luna.chatter.emoji.DefaultChatterEmojiService
 import luna.chatter.emoji.ReactionResolution
 import luna.core.ai.AiAttemptOutcome
 import luna.core.ai.AiAttemptStage
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTraceOutcome
-import luna.core.ai.ChatImageAttachment
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.gemini.AiTraceFailureCategory
+import luna.gemini.ChatImageAttachment
 import luna.plugin.DefaultPluginContext
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.junit.jupiter.api.Test

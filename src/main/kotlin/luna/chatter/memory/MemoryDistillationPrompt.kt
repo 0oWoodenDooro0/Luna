@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import luna.core.ai.GeminiEmbeddingClient
+import luna.gemini.GeminiEmbeddingClient
 import java.time.Clock
 import java.time.ZoneId
 

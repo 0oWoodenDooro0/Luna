@@ -4,10 +4,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import luna.config.ConfigValidationException
 import luna.config.EnvReader
-import luna.core.ai.ChatImageAttachment
-import luna.core.ai.EmojiSanitizer
-import luna.core.ai.GeminiInteractionTools
-import luna.core.ai.VideoProcessingMode
+import luna.gemini.ChatImageAttachment
+import luna.gemini.EmojiSanitizer
+import luna.gemini.GeminiInteractionTools
+import luna.gemini.VideoProcessingMode
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals

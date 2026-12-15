@@ -179,6 +179,143 @@ class McpClientRepositoryTest {
         }
 
     @Test
+    fun `createClient persists a 33-char LINE user id and findByUserId round-trips it`() =
+        runTest {
+            val lineUserId = "U0123456789abcdef0123456789abcdef"
+            assertEquals(33, lineUserId.length, "LINE user id fixture must be 33 characters long")
+            val now = System.currentTimeMillis()
+            repository.createClient(
+                McpClientRecord(
+                    clientId = "client-line-33",
+                    userId = lineUserId,
+                    clientName = "LINE Client",
+                    secretHash = "hash-line",
+                    secretSalt = "salt-line",
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+
+            val found = repository.findByUserId(lineUserId)
+            assertNotNull(found, "createClient should persist a 33-char LINE user id")
+            assertEquals(lineUserId, found.userId, "findByUserId should round-trip the full 33-char LINE user id")
+        }
+
+    @Test
+    fun `createClient persists a 36-char UUID user id and findByUserId round-trips it`() =
+        runTest {
+            val uuidUserId = UUID.randomUUID().toString()
+            assertEquals(36, uuidUserId.length, "UUID fixture must be 36 characters long")
+            val now = System.currentTimeMillis()
+            repository.createClient(
+                McpClientRecord(
+                    clientId = "client-uuid-36",
+                    userId = uuidUserId,
+                    clientName = "UUID Client",
+                    secretHash = "hash-uuid",
+                    secretSalt = "salt-uuid",
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+
+            val found = repository.findByUserId(uuidUserId)
+            assertNotNull(found, "createClient should persist a 36-char UUID user id")
+            assertEquals(uuidUserId, found.userId, "findByUserId should round-trip the full 36-char UUID user id")
+        }
+
+    @Test
+    fun `listAllClients returns every client ordered by createdAt`() =
+        runTest {
+            val base = System.currentTimeMillis()
+            repository.createClient(
+                McpClientRecord(
+                    clientId = "client-list-b",
+                    userId = "user-list-b",
+                    clientName = "Second Client",
+                    secretHash = "hash-b",
+                    secretSalt = "salt-b",
+                    createdAt = base + 100,
+                    updatedAt = base + 100,
+                ),
+            )
+            repository.createClient(
+                McpClientRecord(
+                    clientId = "client-list-a",
+                    userId = "user-list-a",
+                    clientName = "First Client",
+                    secretHash = "hash-a",
+                    secretSalt = "salt-a",
+                    createdAt = base,
+                    updatedAt = base,
+                ),
+            )
+
+            val clients = repository.listAllClients()
+            assertEquals(2, clients.size, "listAllClients should return every inserted client")
+            assertEquals(
+                listOf("client-list-a", "client-list-b"),
+                clients.map { it.clientId },
+                "listAllClients should order clients by createdAt ascending",
+            )
+        }
+
+    @Test
+    fun `listAllClients returns an empty list when no clients exist`() =
+        runTest {
+            val clients = repository.listAllClients()
+            assertTrue(clients.isEmpty(), "listAllClients should return an empty list for a fresh database")
+        }
+
+    @Test
+    fun `legacy sqlite database with varchar 32 user_id still accepts a 33-char LINE user id`() =
+        runTest {
+            val tempFile = File.createTempFile("mcp_legacy_user_id_", ".db")
+            val sqlite = SqliteRuntime.open(dbPath = tempFile.absolutePath)
+            try {
+                sqlite.writeBlocking {
+                    exec(
+                        """
+                        CREATE TABLE mcp_clients (
+                            client_id VARCHAR(64) NOT NULL PRIMARY KEY,
+                            user_id VARCHAR(32),
+                            client_name VARCHAR(64),
+                            secret_hash VARCHAR(128),
+                            secret_salt VARCHAR(64),
+                            created_at BIGINT NOT NULL,
+                            updated_at BIGINT NOT NULL
+                        )
+                        """.trimIndent(),
+                    )
+                    exec("CREATE UNIQUE INDEX uq_mcp_clients_user_id ON mcp_clients (user_id)")
+                }
+                val legacyRepository = McpClientRepository(sqlite)
+                val lineUserId = "U0123456789abcdef0123456789abcdef"
+                val now = System.currentTimeMillis()
+                legacyRepository.createClient(
+                    McpClientRecord(
+                        clientId = "client-legacy",
+                        userId = lineUserId,
+                        clientName = "Legacy Client",
+                        secretHash = "hash-legacy",
+                        secretSalt = "salt-legacy",
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                )
+
+                val found = legacyRepository.findByUserId(lineUserId)
+                assertNotNull(found, "a legacy varchar(32) database should still accept a 33-char LINE user id")
+                assertEquals(lineUserId, found.userId, "legacy database should round-trip the full 33-char LINE user id")
+            } finally {
+                sqlite.shutdown()
+                tempFile.delete()
+                File("${tempFile.absolutePath}-wal").delete()
+                File("${tempFile.absolutePath}-shm").delete()
+            }
+        }
+
+    @Test
     fun `create factory method connects to sqlite database file`() =
         runTest {
             val tempFile = File.createTempFile("mcp_client_test_", ".db")

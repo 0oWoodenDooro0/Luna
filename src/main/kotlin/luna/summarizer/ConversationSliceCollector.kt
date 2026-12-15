@@ -4,11 +4,11 @@ import dev.kord.common.entity.Snowflake
 import dev.kord.core.entity.Message
 import dev.socialpeek.model.PeekPost
 import kotlinx.coroutines.flow.toList
-import luna.core.ai.ChatImageAttachment
 import luna.core.ai.ChatImageAttachmentExtractor
 import luna.core.ai.DialogueContextPolicy
 import luna.core.ai.DiscordDialogueContextEngine
 import luna.core.ai.SocialPeekFactory
+import luna.gemini.ChatImageAttachment
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes

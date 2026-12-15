@@ -4,7 +4,7 @@ import org.jetbrains.exposed.v1.core.Table
 
 internal object McpClientsTable : Table("mcp_clients") {
     val clientId = varchar("client_id", 64)
-    val userId = varchar("user_id", 32).uniqueIndex()
+    val userId = varchar("user_id", 128).uniqueIndex()
     val clientName = varchar("client_name", 64)
     val secretHash = varchar("secret_hash", 128)
     val secretSalt = varchar("secret_salt", 64)

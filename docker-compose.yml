@@ -34,3 +34,21 @@ services:
       - ./data:/app/data
     depends_on:
       - luna
+
+  assistant:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ghcr.io/0owoodendooro0/luna:latest
+    container_name: luna-assistant
+    restart: unless-stopped
+    entrypoint: ["/app/assistant/bin/assistant"]
+    ports:
+      - "${ASSISTANT_PORT:-8082}:8082"
+    env_file:
+      - .env
+    volumes:
+      - ./.data:/app/.data
+      - ./data:/app/data
+    depends_on:
+      - mcp-server

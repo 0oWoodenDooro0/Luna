@@ -2,6 +2,7 @@ package luna.mcp.server
 
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
+import kotlinx.coroutines.runBlocking
 import luna.ledger.LedgerDatabase
 import luna.ledger.LedgerRepository
 import luna.ledger.LedgerService
@@ -15,6 +16,7 @@ import luna.sqlite.SqliteRuntime
 import org.slf4j.LoggerFactory
 import java.io.Closeable
 import java.time.ZoneId
+import kotlin.system.exitProcess
 
 object McpServerMain {
     private val logger = LoggerFactory.getLogger(McpServerMain::class.java)
@@ -32,6 +34,18 @@ object McpServerMain {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        if (args.firstOrNull() == "client") {
+            val exitCode =
+                try {
+                    val config = McpServerConfig.load()
+                    runClientCli(args, config.dbPath)
+                } catch (t: Throwable) {
+                    logger.error("Failed to run MCP client CLI: {}", t.message, t)
+                    McpClientCli.EXIT_FAILURE
+                }
+            exitProcess(exitCode)
+        }
+
         val config =
             try {
                 McpServerConfig.load()
@@ -86,6 +100,24 @@ object McpServerMain {
         )
 
         server.start(wait = true)
+    }
+
+    internal fun runClientCli(
+        args: Array<String>,
+        dbPath: String,
+    ): Int {
+        val sqlite = McpDatabase.connect(dbPath)
+        try {
+            val clientRepository = McpClientRepository(sqlite)
+            val tokenProvider = McpOAuthProvider(clientRepository = clientRepository)
+            val cli =
+                McpClientCli(clientRepository) { clientId ->
+                    tokenProvider.revokeClientTokens(clientId)
+                }
+            return runBlocking { cli.execute(args.drop(1).toList(), System.out, System.err) }
+        } finally {
+            sqlite.shutdown()
+        }
     }
 
     internal fun shutdownServer(

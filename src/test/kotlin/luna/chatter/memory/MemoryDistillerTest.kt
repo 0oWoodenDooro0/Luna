@@ -25,8 +25,9 @@ import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecord
 import luna.core.ai.AiTraceRecorder
-import luna.core.ai.GeminiEmbeddingClient
-import luna.core.ai.GeminiInteractionClient
+import luna.core.ai.asGeminiTraceSink
+import luna.gemini.GeminiEmbeddingClient
+import luna.gemini.GeminiInteractionClient
 import luna.sqlite.SqliteRuntime
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
@@ -250,7 +251,7 @@ class MemoryDistillerTest {
                 MemoryDistiller(
                     memoryStore = store,
                     embeddingClient = GeminiEmbeddingClient(httpClient = embeddingHttp, apiKey = "test-key"),
-                    interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceRecorder = traceRecorder),
+                    interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceSink = traceRecorder.asGeminiTraceSink()),
                     noiseFilter = ChatterNoiseFilter(),
                     config = ChatterMemoryConfig(),
                     apiKey = "test-key",
@@ -358,7 +359,7 @@ class MemoryDistillerTest {
                 MemoryDistiller(
                     memoryStore = store,
                     embeddingClient = GeminiEmbeddingClient(httpClient = embeddingHttp, apiKey = "test-key"),
-                    interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceRecorder = traceRecorder),
+                    interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceSink = traceRecorder.asGeminiTraceSink()),
                     noiseFilter = ChatterNoiseFilter(),
                     config = ChatterMemoryConfig(),
                     apiKey = "test-key",
@@ -427,7 +428,7 @@ class MemoryDistillerTest {
                 MemoryDistiller(
                     memoryStore = store,
                     embeddingClient = GeminiEmbeddingClient(httpClient = embeddingHttp, apiKey = "test-key"),
-                    interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceRecorder = traceRecorder),
+                    interactionClient = GeminiInteractionClient(httpClient = interactionHttp, traceSink = traceRecorder.asGeminiTraceSink()),
                     noiseFilter = ChatterNoiseFilter(),
                     config = ChatterMemoryConfig(),
                     apiKey = "test-key",

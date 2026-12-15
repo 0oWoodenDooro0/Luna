@@ -12,6 +12,7 @@ import io.mockk.every
 import io.mockk.mockk
 import luna.core.BoundedSummaryRegistry
 import luna.core.LunaWebhookRegistry
+import luna.gemini.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import kotlin.test.Test

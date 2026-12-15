@@ -15,13 +15,13 @@ import luna.chatter.schedule.AvailabilityState
 import luna.chatter.schedule.CatchUpAction
 import luna.chatter.schedule.CatchUpTriageSelection
 import luna.chatter.schedule.ScheduleBlock
-import luna.core.ai.AiTraceFailureCategory
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.AiTracePipeline
 import luna.core.ai.AiTraceRecord
 import luna.core.ai.AiTraceRecorder
 import luna.core.ai.AiTraceSession
 import luna.core.ai.AiTraceTrigger
+import luna.gemini.AiTraceFailureCategory
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test

@@ -5,6 +5,7 @@ import dev.kord.core.entity.Attachment
 import dev.kord.core.entity.Message
 import io.mockk.every
 import io.mockk.mockk
+import luna.gemini.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

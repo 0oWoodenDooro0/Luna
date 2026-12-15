@@ -26,8 +26,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import luna.chatter.ChatterNoiseFilter
 import luna.core.LunaHost
-import luna.core.ai.GeminiEmbeddingClient
-import luna.core.ai.GeminiInteractionClient
+import luna.gemini.GeminiEmbeddingClient
+import luna.gemini.GeminiInteractionClient
 import luna.sqlite.SqliteRuntime
 import luna.sqlite.jdbcConnection
 import org.junit.jupiter.api.AfterEach

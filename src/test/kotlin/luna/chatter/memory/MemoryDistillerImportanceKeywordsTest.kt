@@ -11,7 +11,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
-import luna.core.ai.GeminiEmbeddingClient
+import luna.gemini.GeminiEmbeddingClient
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
