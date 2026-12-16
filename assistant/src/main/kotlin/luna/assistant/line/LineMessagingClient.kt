@@ -1,10 +1,12 @@
 package luna.assistant.line
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -13,6 +15,7 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -52,18 +55,13 @@ class LineMessagingClient(
                 put("chatId", chatId)
                 put("loadingSeconds", loadingSeconds)
             }.toString()
-        runCatching {
-            val response =
-                httpClient.post("$baseUrl/v2/bot/chat/loading/start") {
-                    authorization()
-                    contentType(ContentType.Application.Json)
-                    setBody(body)
-                }
-            if (!response.status.isSuccess()) {
-                log.warn("LINE loading animation rejected status=DEGRADED status={} err={}", response.status.value, chatId)
+        val response =
+            postJson("/v2/bot/chat/loading/start", body).getOrElse { cause ->
+                log.warn("LINE loading animation failed status=DEGRADED err={}", cause.message, cause)
+                return
             }
-        }.onFailure { cause ->
-            log.warn("LINE loading animation failed status=DEGRADED err={}", cause.message, cause)
+        if (!response.status.isSuccess()) {
+            log.warn("LINE loading animation rejected status=DEGRADED status={} err={}", response.status.value, chatId)
         }
     }
 
@@ -110,7 +108,7 @@ class LineMessagingClient(
      */
     suspend fun downloadImage(messageId: String): InboundImage {
         val response =
-            runCatching {
+            executeRequest {
                 httpClient
                     .prepareGet("$dataBaseUrl/v2/bot/message/$messageId/content") {
                         authorization()
@@ -153,13 +151,7 @@ class LineMessagingClient(
                 put("messages", messagePayloads(batch))
             }.toString()
         val response =
-            runCatching {
-                httpClient.post("$baseUrl/v2/bot/message/reply") {
-                    authorization()
-                    contentType(ContentType.Application.Json)
-                    setBody(body)
-                }
-            }.getOrElse { cause ->
+            postJson("/v2/bot/message/reply", body).getOrElse { cause ->
                 log.warn("LINE reply transport failure status=DEGRADED err={}", cause.message, cause)
                 return false
             }
@@ -239,22 +231,38 @@ class LineMessagingClient(
                 put("messages", messagePayloads(messages))
             }.toString()
         val response =
-            runCatching {
-                httpClient.post("$baseUrl/v2/bot/message/push") {
-                    authorization()
-                    contentType(ContentType.Application.Json)
-                    setBody(body)
-                }
-            }.getOrElse { cause ->
+            postJson("/v2/bot/message/push", body).getOrElse { cause ->
                 return PushFailure(status = null, transport = true, body = null, cause = cause)
             }
         if (response.status.isSuccess()) return null
         return PushFailure(response.status.value, transport = false, body = response.bodyAsTextOrNull(), cause = null)
     }
 
+    private suspend fun postJson(
+        path: String,
+        body: String,
+    ): Result<HttpResponse> =
+        executeRequest {
+            httpClient.post("$baseUrl$path") {
+                authorization()
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+        }
+
+    /** Executes an outbound LINE HTTP call, isolating transport errors while preserving coroutine cancellation. */
+    private suspend inline fun <T> executeRequest(block: () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (cause: CancellationException) {
+            throw cause
+        } catch (cause: Throwable) {
+            Result.failure(cause)
+        }
+
     private fun messagePayloads(messages: List<LineOutboundMessage>): JsonArray = JsonArray(messages.map { it.toLinePayload() })
 
-    private fun io.ktor.client.request.HttpRequestBuilder.authorization() {
+    private fun HttpRequestBuilder.authorization() {
         header(HttpHeaders.Authorization, "Bearer $channelAccessToken")
     }
 
@@ -307,7 +315,7 @@ class LineMessagingClient(
             else -> "bin"
         }
 
-    private suspend fun io.ktor.client.statement.HttpResponse.bodyAsTextOrNull(): String? = runCatching { bodyAsText() }.getOrNull()
+    private suspend fun HttpResponse.bodyAsTextOrNull(): String? = executeRequest { bodyAsText() }.getOrNull()
 
     companion object {
         const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
