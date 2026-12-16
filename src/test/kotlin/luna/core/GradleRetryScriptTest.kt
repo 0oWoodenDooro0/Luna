@@ -45,8 +45,46 @@ class GradleRetryScriptTest {
             "Dockerfile must wrap the dependency resolution step with gradle-retry.sh",
         )
         assertTrue(
-            dockerfileText.contains("RUN ./gradle/gradle-retry.sh ./gradlew jar :mcp-server:installDist :assistant:installDist --no-daemon"),
-            "Dockerfile must wrap the jar and installDist build step with gradle-retry.sh",
+            hasWrappedJarBuildStep(dockerfileText),
+            "Dockerfile must wrap the jar and installDist build step with gradle-retry.sh " +
+                "(including :mcp-server:installDist and --no-daemon)",
+        )
+    }
+
+    @Test
+    fun `jar build step check accepts future installDist modules and rejects unwrapped or incomplete commands`() {
+        assertTrue(
+            hasWrappedJarBuildStep(
+                "RUN ./gradle/gradle-retry.sh ./gradlew jar :mcp-server:installDist :assistant:installDist :worker:installDist --no-daemon",
+            ),
+            "Adding future :module:installDist tasks must stay compatible with the Dockerfile check",
+        )
+        assertTrue(
+            hasWrappedJarBuildStep(
+                "RUN ./gradle/gradle-retry.sh ./gradlew jar :apps:notifier:installDist :mcp-server:installDist --no-daemon",
+            ),
+            "Nested subproject installDist tasks and task reordering must stay compatible",
+        )
+        assertFalse(
+            hasWrappedJarBuildStep("RUN ./gradlew jar :mcp-server:installDist :assistant:installDist --no-daemon"),
+            "Unwrapped ./gradlew jar command must be rejected",
+        )
+        assertFalse(
+            hasWrappedJarBuildStep("RUN ./gradle/gradle-retry.sh ./gradlew jar :assistant:installDist --no-daemon"),
+            "Build step missing :mcp-server:installDist must be rejected",
+        )
+        assertFalse(
+            hasWrappedJarBuildStep("RUN ./gradle/gradle-retry.sh ./gradlew jar :mcp-server:installDist :assistant:installDist"),
+            "Build step missing --no-daemon must be rejected",
+        )
+        assertFalse(
+            hasWrappedJarBuildStep(
+                """
+                RUN ./gradle/gradle-retry.sh ./gradlew dependencies --no-daemon || true
+                RUN ./gradle/gradle-retry.sh ./gradlew jar :mcp-server:installDist
+                """.trimIndent(),
+            ),
+            "--no-daemon on another RUN line must not satisfy the jar build step check",
         )
     }
 
@@ -272,5 +310,20 @@ class GradleRetryScriptTest {
     private fun attemptCount(): Int {
         assertTrue(counterFile.exists(), "Attempt counter file must exist after invoking the fake Gradle command")
         return counterFile.readText().trim().toInt()
+    }
+
+    private fun hasWrappedJarBuildStep(dockerfileText: String): Boolean =
+        dockerfileText
+            .lineSequence()
+            .map(String::trim)
+            .any { line ->
+                JAR_BUILD_STEP_REGEX.matches(line) &&
+                    ":mcp-server:installDist" in line.split(WHITESPACE_REGEX)
+            }
+
+    private companion object {
+        val JAR_BUILD_STEP_REGEX =
+            Regex("""^RUN \./gradle/gradle-retry\.sh \./gradlew jar(?:\s+:[A-Za-z0-9:_-]+:installDist)+\s+--no-daemon$""")
+        val WHITESPACE_REGEX = Regex("""\s+""")
     }
 }
