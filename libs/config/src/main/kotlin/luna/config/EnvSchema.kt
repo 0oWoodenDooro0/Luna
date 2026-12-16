@@ -254,7 +254,7 @@ object EnvSchemaAuditor {
             EnvVarSchema("ASSISTANT_TRUSTED_MCP_HOSTS", isRequired = false, section = 6),
             EnvVarSchema("ASSISTANT_BUILTIN_MCP_URL", isRequired = false, section = 6),
             EnvVarSchema("ASSISTANT_BUILTIN_MCP_ALIAS", isRequired = false, defaultValue = "luna", section = 6),
-            EnvVarSchema("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES", isRequired = false, defaultValue = "ledger_", section = 6),
+            EnvVarSchema("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES", isRequired = false, defaultValue = "ledger_,gmail_", section = 6),
             EnvVarSchema("ASSISTANT_MAX_MCP_BINDINGS", isRequired = false, defaultValue = "5", section = 6),
             EnvVarSchema("ASSISTANT_MAX_TOOL_STEPS", isRequired = false, defaultValue = "6", section = 6),
             EnvVarSchema("ASSISTANT_TIMEZONE", isRequired = false, defaultValue = "Asia/Taipei", section = 6),

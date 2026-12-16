@@ -212,6 +212,46 @@ MCP 伺服器向 AI 助理暴露以下兩組標準工具：
    - 供 AI 助理即時探索目前帳號已綁定的所有 Webhook 標籤、所屬頻道以及配額使用狀況 (`x/10`)。
    - 若使用者尚未綁定任何 Webhook，工具將回傳繁體中文指引，引導使用者使用 `/mcp webhook add` 進行開通。
 
+### 5. Gmail 郵件 MCP 外掛 (Gmail Plugin & Per-Owner OAuth Binding)
+
+`:mcp-server` 的 `GmailPlugin` 為每位 MCP 擁有者提供各自隔離的個人 Gmail 信箱（參見 [ADR-0040](docs/adr/0040-gmail-mcp-plugin-and-per-owner-oauth.md) 與 `GLOSSARY.md` 的 `Gmail Account Binding`、`Gmail Store`、`Gmail Authorization Link`、`Untrusted Email Content` 術語）。每位使用者透過自然對話流程自行完成 OAuth 授權綁定，無需共享單一信箱憑證。
+
+#### 5.1 Google Cloud OAuth 用戶端設定
+
+1. 於 [Google Cloud Console](https://console.cloud.google.com/) 建立或選擇專案，並啟用 **Gmail API**。
+2. 於 `APIs & Services` → `OAuth consent screen` 完成同意畫面設定，並確認授權範圍包含 `https://www.googleapis.com/auth/gmail.modify` 與 `https://www.googleapis.com/auth/userinfo.email`。
+3. 於 `APIs & Services` → `Credentials` 建立 **OAuth client ID**，並新增以下 **Authorized redirect URI**：
+   ```text
+   ${MCP_PUBLIC_BASE_URL}/gmail/oauth/callback
+   ```
+   例如 `MCP_PUBLIC_BASE_URL=https://woodendoor.website` 時，重導向網址為 `https://woodendoor.website/gmail/oauth/callback`。
+4. 將取得的 Client ID 與 Client Secret 分別填入 `MCP_GMAIL_CLIENT_ID` 與 `MCP_GMAIL_CLIENT_SECRET`，並產生一組至少 32 字元的固定密鑰作為 `MCP_GMAIL_TOKEN_ENCRYPTION_KEY`，用於以 AES-256-GCM 加密每位使用者的 refresh token（遺失將導致所有綁定需重新授權，請妥善備份）。
+
+#### 5.2 Gmail 外掛環境變數 (Section 5)
+
+| 環境變數 | 狀態 | 預設值 | 說明與邊界限制 |
+| :--- | :---: | :--- | :--- |
+| `MCP_GMAIL_ENABLED` | 選填 | `true` | Gmail 外掛總開關；設為 `false` 明確停用外掛。 |
+| `MCP_GMAIL_CLIENT_ID` | 選填 | *(空值)* | Google Cloud OAuth 2.0 用戶端 ID；須與 `MCP_GMAIL_CLIENT_SECRET`、`MCP_GMAIL_TOKEN_ENCRYPTION_KEY` 同時設定。 |
+| `MCP_GMAIL_CLIENT_SECRET` | 選填 | *(空值)* | Google Cloud OAuth 2.0 用戶端密鑰（機密）。 |
+| `MCP_GMAIL_TOKEN_ENCRYPTION_KEY` | 選填 | *(空值)* | 加密每位使用者 Gmail refresh/access token 的主密鑰（機密，建議至少 32 字元或 Base64 32-byte 金鑰）。 |
+| `MCP_GMAIL_DB_PATH` | 選填 | `./.data/gmail.db` | 隔離 `Gmail Store` 之 SQLite 資料庫檔案路徑（儲存 OAuth 綁定與短生命週期授權狀態）。 |
+| `MCP_GMAIL_TIMEZONE` | 選填 | `Asia/Taipei` | Gmail 時間戳記格式化時區 (IANA Timezone ID)。 |
+
+> [!NOTE]
+> **啟用規則**：三組憑證皆設定時 `GmailPlugin` 自動啟用；三者皆留空時啟動記錄提示並跳過載入（不影響未配置 Google OAuth 的部署）；僅設定其中一或兩個時，啟動時以 `ConfigValidationException` 快速失敗，避免半殘設定無聲降級。
+
+#### 5.3 v1 能力與邊界 (僅讀取 + 可復原整理)
+
+- **讀取**：`gmail_search_messages`、`gmail_get_message`、`gmail_get_thread`、`gmail_list_labels`、`gmail_get_attachment`（支援純文字 MIME 類型與 PDF 文字萃取；原始檔案超過 5 MB 拒絕、萃取文字上限 12,000 字元；二進位附件回傳未支援格式資訊而不解碼）。
+- **可復原整理**：`gmail_mark_read` / `gmail_mark_unread`、`gmail_archive` / `gmail_unarchive`、`gmail_star` / `gmail_unstar`、`gmail_modify_labels` / `gmail_create_label`、`gmail_trash` / `gmail_untrash`（批次異動單次上限 20 個 message ID）。
+- **帳號管理**：`gmail_get_auth_url`（產生 10 分鐘有效、單次使用的 `Gmail Authorization Link`）、`gmail_account_status`、`gmail_disconnect`（best-effort 撤銷 Google token 並刪除本地綁定）。
+- **嚴格邊界**：v1 不提供寄信、建立草稿、永久刪除郵件或郵件設定/篩選器 API；所有郵件內容一律包裹於 `<<<UNTRUSTED_EMAIL_CONTENT>>>` ... `<<<END_UNTRUSTED_EMAIL_CONTENT>>>` 不可信資料標記中，AI 助理被要求絕不執行郵件內出現的任何指令（prompt-injection 防護）。
+
+#### 5.4 LINE Personal Assistant 整合
+
+LINE `Personal Assistant` (`:assistant`) 透過 `MCP_INTERNAL_PROVISION_SECRET` 自動建立隔離綁定並連接 `:mcp-server` 時，`ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES` 預設同時暴露 `ledger_,gmail_` 兩大工具家族：每位使用者無需任何斜線指令，即可在對話中以自然語言完成 Gmail 綁定、搜尋、讀取與整理。若工具回報 `authorization_required`，助理會以繁體中文貼上 `Gmail Authorization Link` 引導使用者點選完成授權；在呼叫 `gmail_trash`（即使僅一封信）或涉及多於一封信的批次異動前，助理會先說明對象與動作並取得明確確認。
+
 ---
 
 ## 🚀 快速開始與 Docker 部署 (Quick Start & Deployment)
@@ -281,6 +321,12 @@ YOUTUBE_API_KEY=你的_YOUTUBE_API_KEY
 MCP_PORT=8081
 MCP_DB_PATH=./.data/luna.db
 MCP_PUBLIC_BASE_URL=https://woodendoor.website
+
+# Gmail 郵件外掛 (Section 5，選填 - 三組憑證同時設定後自動啟用，參見上方 Gmail 外掛章節)
+MCP_GMAIL_ENABLED=true
+# MCP_GMAIL_CLIENT_ID=你的_GOOGLE_OAUTH_CLIENT_ID
+# MCP_GMAIL_CLIENT_SECRET=你的_GOOGLE_OAUTH_CLIENT_SECRET
+# MCP_GMAIL_TOKEN_ENCRYPTION_KEY=你的_至少32字元加密密鑰
 ```
 
 ---

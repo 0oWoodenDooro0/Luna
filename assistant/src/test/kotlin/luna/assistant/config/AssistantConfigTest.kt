@@ -36,7 +36,7 @@ class AssistantConfigTest {
 
         assertEquals(8082, config.port)
         assertEquals(".data/assistant.db", config.dbPath)
-        assertEquals(listOf("ledger_"), config.builtinMcpAllowedToolPrefixes)
+        assertEquals(listOf("ledger_", "gmail_"), config.builtinMcpAllowedToolPrefixes)
         assertEquals(validMasterKey, config.masterKey)
         assertEquals("line-secret", config.lineChannelSecret)
         assertEquals("line-token", config.lineChannelAccessToken)
@@ -79,12 +79,12 @@ class AssistantConfigTest {
     }
 
     @Test
-    fun `fromEnv parses builtin MCP allowed tool prefixes from csv and defaults to ledger_`() {
+    fun `fromEnv parses builtin MCP allowed tool prefixes from csv and defaults to ledger_ and gmail_`() {
         val defaultConfig = AssistantConfig.fromEnv(baseEnv())
-        assertEquals(listOf("ledger_"), defaultConfig.builtinMcpAllowedToolPrefixes)
+        assertEquals(listOf("ledger_", "gmail_"), defaultConfig.builtinMcpAllowedToolPrefixes)
 
         val blankConfig = AssistantConfig.fromEnv(baseEnv("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES" to " , , "))
-        assertEquals(listOf("ledger_"), blankConfig.builtinMcpAllowedToolPrefixes)
+        assertEquals(listOf("ledger_", "gmail_"), blankConfig.builtinMcpAllowedToolPrefixes)
 
         val customConfig =
             AssistantConfig.fromEnv(

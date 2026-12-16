@@ -68,7 +68,7 @@ data class AssistantConfig(
         const val DEFAULT_TIMEZONE = "Asia/Taipei"
         const val DEFAULT_BUILTIN_MCP_URL = "http://mcp-server:8081/mcp"
         const val DEFAULT_BUILTIN_MCP_ALIAS = "luna"
-        val DEFAULT_BUILTIN_MCP_ALLOWED_TOOL_PREFIXES: List<String> = listOf("ledger_")
+        val DEFAULT_BUILTIN_MCP_ALLOWED_TOOL_PREFIXES: List<String> = listOf("ledger_", "gmail_")
         private val BUILTIN_MCP_TOOL_PREFIX_REGEX = Regex("^[a-zA-Z0-9_.-]+$")
         private const val MIN_MASTER_KEY_BYTES = 32
         private const val MIN_PROVISION_SECRET_CHARS = 32

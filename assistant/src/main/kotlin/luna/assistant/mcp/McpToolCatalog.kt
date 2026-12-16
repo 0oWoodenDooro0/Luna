@@ -34,6 +34,9 @@ class McpToolCatalog(
 ) {
     fun isEmpty(): Boolean = geminiTools.isEmpty()
 
+    /** Whether any active tool's original MCP name starts with [prefix], used to detect active tool families. */
+    fun hasToolFamily(prefix: String): Boolean = targetsByGeminiName.values.any { it.originalToolName.trim().startsWith(prefix) }
+
     /** Resolves a Gemini `function_call` name strictly within this principal's catalog. */
     fun resolve(geminiToolName: String): ResolvedMcpToolTarget? = targetsByGeminiName[geminiToolName]
 }

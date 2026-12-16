@@ -330,6 +330,83 @@ class PersonalAssistantEngineTest {
         }
 
     @Test
+    fun `system prompt switches ledger and gmail guidance per active tool families`() =
+        runTest {
+            val llm =
+                FakeLlmPort { _, _, _ ->
+                    InteractionExecutionResult.Success(interactionId = "int-family", text = "好的。")
+                }
+            var listedTools =
+                """[{"name":"ledger_add_entry","description":"Record income or expense"},{"name":"gmail_search_messages","description":"Search Gmail messages"}]"""
+
+            newHarness(
+                llmPort = llm,
+                mcpHandler = { _, body ->
+                    if (body.contains("tools/list")) {
+                        HttpStatusCode.OK to """{"jsonrpc":"2.0","id":1,"result":{"tools":$listedTools}}"""
+                    } else {
+                        HttpStatusCode.OK to """{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"ok"}]}}"""
+                    }
+                },
+            ).use { h ->
+                val user = h.principalRepo.resolveOrCreate("line", "U-family", "Family")
+                h.mcpRepo.saveBinding(
+                    assistantUserId = user.id,
+                    alias = "luna",
+                    endpointUrl = "https://mcp.internal/mcp",
+                    credentials = McpCredentials(authType = McpAuthType.BEARER, bearerToken = "family-tok"),
+                )
+
+                h.engine.handleTurn(
+                    InboundTurn(
+                        channel = "line",
+                        externalUserId = "U-family",
+                        displayName = "Family",
+                        text = "幫我整理信件並記帳",
+                        receivedAtEpochMs = 1_000L,
+                    ),
+                )
+                val mixedInstruction =
+                    llm.requests
+                        .first()
+                        .systemInstruction
+                        .orEmpty()
+                assertTrue(
+                    mixedInstruction.contains("gmail_trash") && mixedInstruction.contains("UNTRUSTED_EMAIL_CONTENT"),
+                    "System prompt must inject Gmail guardrails when gmail_ tools are active",
+                )
+                assertTrue(
+                    mixedInstruction.contains("記帳"),
+                    "System prompt must keep ledger instructions when ledger_ tools are active",
+                )
+
+                listedTools = """[{"name":"send_discord_message","description":"Send a Discord message"}]"""
+                h.engine.handleTurn(
+                    InboundTurn(
+                        channel = "line",
+                        externalUserId = "U-family",
+                        displayName = "Family",
+                        text = "你好",
+                        receivedAtEpochMs = 2_000L,
+                    ),
+                )
+                val filteredInstruction =
+                    llm.requests
+                        .last()
+                        .systemInstruction
+                        .orEmpty()
+                assertFalse(
+                    filteredInstruction.contains("Gmail"),
+                    "System prompt must not claim Gmail support when no gmail_ tools survive the allowlist",
+                )
+                assertTrue(
+                    filteredInstruction.contains("暫時無法使用"),
+                    "System prompt must keep the friendly accounting fallback when no ledger_ tools are active",
+                )
+            }
+        }
+
+    @Test
     fun `degrades gracefully when one MCP binding or embedding fails`() =
         runTest {
             val failingEmbeddingClient =
