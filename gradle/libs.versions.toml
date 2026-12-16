@@ -15,6 +15,7 @@ kord = "0.19.0-SNAPSHOT"
 h2 = "2.3.232"
 mockk = "1.14.9"
 jsoup = "1.21.1"
+pdfbox = "3.0.4"
 junit = "5.12.0"
 commonmark = "0.33.0"
 
@@ -50,6 +51,7 @@ kord-core = { module = "dev.kord:kord-core", version.ref = "kord" }
 h2 = { module = "com.h2database:h2", version.ref = "h2" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 
 commonmark = { module = "org.commonmark:commonmark", version.ref = "commonmark" }

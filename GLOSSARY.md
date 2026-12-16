@@ -380,6 +380,22 @@ _Avoid_: Full chat log, permanent memory, static prompt
 The `Assistant Principal`-scoped durable store of personal preferences, facts, and notes populated via background distillation and explicit memory tools and queried via hybrid FTS5 and vector retrieval, distinct from guild-scoped `Chatter Pipeline` `Long-Term Memory`.
 _Avoid_: Guild memory, chatter facts, global knowledge base
 
+**Gmail Account Binding**:
+The per-owner link connecting an MCP owner identity to a single authorized personal Gmail mailbox via encrypted OAuth credentials, decoupled from any individual MCP client credential.
+_Avoid_: Global mail config, shared inbox, Gmail client token
+
+**Gmail Store**:
+The isolated persistence record of per-owner `Gmail Account Binding` credentials and short-lived OAuth authorization states, separate from `Shared MCP Data Store`, `Ledger Store`, and `Portfolio Store`.
+_Avoid_: Mail database, token cache, inbox store
+
+**Gmail Authorization Link**:
+A short-lived, single-use OAuth start URL bound to a specific MCP owner identity that allows a user to authorize or re-authorize their personal Gmail mailbox directly from an AI conversation without slash commands.
+_Avoid_: Static login URL, magic link, reusable OAuth link
+
+**Untrusted Email Content**:
+External email headers, decoded body text, and extracted attachment text returned to an AI agent inside explicit untrusted-data boundaries to mitigate prompt injection from arbitrary senders.
+_Avoid_: Raw mail dump, trusted context, sanitized mail
+
 
 
 

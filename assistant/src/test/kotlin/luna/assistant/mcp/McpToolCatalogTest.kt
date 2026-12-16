@@ -6,6 +6,7 @@ import kotlinx.serialization.json.put
 import luna.gemini.GeminiInteractionTool
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -115,6 +116,68 @@ class McpToolCatalogTest {
             catalog.resolve("mcp__luna__portfolio_record_trade"),
             "Excluded tool must not resolve even if Gemini hallucinates its namespaced name",
         )
+    }
+
+    @Test
+    fun `hasToolFamily detects active tool families from original tool names respecting prefix filters`() {
+        val lunaBinding = binding("b-luna", "luna")
+
+        fun tool(name: String): McpDiscoveredTool =
+            McpDiscoveredTool(
+                name = name,
+                description = "Tool $name",
+                inputSchema = buildJsonObject { put("type", "object") },
+            )
+
+        val mixedCatalog =
+            McpToolNamespace.buildCatalog(
+                bindings = listOf(lunaBinding),
+                toolsByAlias =
+                    mapOf(
+                        "luna" to
+                            listOf(
+                                tool("ledger_add_entry"),
+                                tool("gmail_search_messages"),
+                                tool("send_discord_message"),
+                            ),
+                    ),
+            )
+        assertTrue(mixedCatalog.hasToolFamily("ledger_"), "Mixed catalog must detect the ledger_ tool family")
+        assertTrue(mixedCatalog.hasToolFamily("gmail_"), "Mixed catalog must detect the gmail_ tool family")
+        assertFalse(mixedCatalog.hasToolFamily("portfolio_"), "Catalog without portfolio tools must not detect the portfolio_ family")
+
+        val filteredCatalog =
+            McpToolNamespace.buildCatalog(
+                bindings = listOf(lunaBinding),
+                toolsByAlias =
+                    mapOf(
+                        "luna" to
+                            listOf(
+                                tool("ledger_add_entry"),
+                                tool("gmail_search_messages"),
+                            ),
+                    ),
+                allowedToolPrefixes = listOf("ledger_"),
+            )
+        assertTrue(filteredCatalog.hasToolFamily("ledger_"), "Prefix-filtered catalog must still detect the allowed ledger_ family")
+        assertFalse(
+            filteredCatalog.hasToolFamily("gmail_"),
+            "gmail_ tools excluded by allowedToolPrefixes must not activate the gmail_ family",
+        )
+
+        val untrimmedCatalog =
+            McpToolNamespace.buildCatalog(
+                bindings = listOf(lunaBinding),
+                toolsByAlias = mapOf("luna" to listOf(tool("  gmail_get_message  "))),
+            )
+        assertTrue(
+            untrimmedCatalog.hasToolFamily("gmail_"),
+            "Family detection must trim original tool names before prefix matching",
+        )
+
+        val emptyCatalog = McpToolNamespace.buildCatalog(bindings = emptyList(), toolsByAlias = emptyMap())
+        assertFalse(emptyCatalog.hasToolFamily("ledger_"), "Empty catalog must not detect the ledger_ family")
+        assertFalse(emptyCatalog.hasToolFamily("gmail_"), "Empty catalog must not detect the gmail_ family")
     }
 
     @Test

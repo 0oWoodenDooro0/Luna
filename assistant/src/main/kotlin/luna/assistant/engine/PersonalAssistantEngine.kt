@@ -124,7 +124,15 @@ class PersonalAssistantEngine(
         val uncompressed = runPreTurnIdleSummarization(principal.id)
         builtinMcpProvisioner?.ensureProvisioned(principal, turn.channel, turn.externalUserId)
         val mcpCatalog = discoverPrincipalMcpCatalog(principal.id)
-        val assembled = assembleTurnContext(principal.id, turn, userText, uncompressed, hasMcpTools = !mcpCatalog.isEmpty())
+        val assembled =
+            assembleTurnContext(
+                principalId = principal.id,
+                turn = turn,
+                userText = userText,
+                uncompressed = uncompressed,
+                hasLedgerTools = mcpCatalog.hasToolFamily(LEDGER_TOOL_FAMILY_PREFIX),
+                hasGmailTools = mcpCatalog.hasToolFamily(GMAIL_TOOL_FAMILY_PREFIX),
+            )
         val allTools = memoryToolHandler.toolDeclarations() + mcpCatalog.geminiTools
         val request = buildInteractionRequest(assembled, turn, userText, allTools)
 
@@ -196,7 +204,8 @@ class PersonalAssistantEngine(
         turn: InboundTurn,
         userText: String,
         uncompressed: List<ConversationRecord>,
-        hasMcpTools: Boolean,
+        hasLedgerTools: Boolean,
+        hasGmailTools: Boolean,
     ): AssembledContext {
         val queryText = turn.text.trim()
         val memoryHits = retrieveTopMemories(principalId, queryText)
@@ -228,7 +237,12 @@ class PersonalAssistantEngine(
             )
         return contextAssembler.assemble(
             ContextAssemblyInput(
-                systemInstruction = systemPromptBuilder.build(turn.displayName, hasMcpTools = hasMcpTools),
+                systemInstruction =
+                    systemPromptBuilder.build(
+                        displayName = turn.displayName,
+                        hasLedgerTools = hasLedgerTools,
+                        hasGmailTools = hasGmailTools,
+                    ),
                 memoryBlock = memoryBlock,
                 summaryBlock = summaryBlock,
                 recentTurns = uncompressed,
@@ -504,6 +518,8 @@ class PersonalAssistantEngine(
         private const val MAX_TOOL_TRACE_CHARS = 500
         private const val MAX_TOOL_RESULT_CHARS = 4_000
         private const val MAX_TRACKED_SESSIONS = 1024
+        private const val LEDGER_TOOL_FAMILY_PREFIX = "ledger_"
+        private const val GMAIL_TOOL_FAMILY_PREFIX = "gmail_"
 
         private val MEMORY_TOOL_NAMES =
             setOf(

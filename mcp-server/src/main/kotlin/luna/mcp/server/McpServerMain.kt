@@ -3,6 +3,15 @@ package luna.mcp.server
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import kotlinx.coroutines.runBlocking
+import luna.gmail.GmailApiClient
+import luna.gmail.GmailAttachmentExtractor
+import luna.gmail.GmailDatabase
+import luna.gmail.GmailMessageParser
+import luna.gmail.GmailOAuthConfig
+import luna.gmail.GmailOAuthService
+import luna.gmail.GmailRepository
+import luna.gmail.GmailService
+import luna.gmail.GmailTokenCipher
 import luna.ledger.LedgerDatabase
 import luna.ledger.LedgerRepository
 import luna.ledger.LedgerService
@@ -25,8 +34,10 @@ object McpServerMain {
         val plugins: List<McpServerPlugin>,
         val ledgerSqlite: SqliteRuntime? = null,
         val portfolioSqlite: SqliteRuntime? = null,
+        val gmailSqlite: SqliteRuntime? = null,
     ) : Closeable {
         override fun close() {
+            runCatching { gmailSqlite?.shutdown() }
             runCatching { portfolioSqlite?.shutdown() }
             runCatching { ledgerSqlite?.shutdown() }
         }
@@ -96,6 +107,7 @@ object McpServerMain {
                     mcpSqlite = mcpSqlite,
                     ledgerSqlite = pluginsHandle.ledgerSqlite,
                     portfolioSqlite = pluginsHandle.portfolioSqlite,
+                    gmailSqlite = pluginsHandle.gmailSqlite,
                 )
             },
         )
@@ -126,10 +138,13 @@ object McpServerMain {
         mcpSqlite: SqliteRuntime,
         ledgerSqlite: SqliteRuntime?,
         portfolioSqlite: SqliteRuntime? = null,
+        gmailSqlite: SqliteRuntime? = null,
     ) {
         try {
             stopServer()
         } finally {
+            runCatching { gmailSqlite?.shutdown() }
+                .onFailure { logger.warn("Failed to shut down Gmail SqliteRuntime cleanly", it) }
             runCatching { portfolioSqlite?.shutdown() }
                 .onFailure { logger.warn("Failed to shut down portfolio SqliteRuntime cleanly", it) }
             runCatching { ledgerSqlite?.shutdown() }
@@ -146,6 +161,7 @@ object McpServerMain {
     ): ServerPluginsHandle {
         var ledgerSqlite: SqliteRuntime? = null
         var portfolioSqlite: SqliteRuntime? = null
+        var gmailSqlite: SqliteRuntime? = null
         val plugins =
             try {
                 buildList<McpServerPlugin> {
@@ -186,8 +202,63 @@ object McpServerMain {
                             ),
                         )
                     }
+                    when {
+                        !config.gmail.enabled -> {
+                            Unit
+                        }
+
+                        !config.gmail.isActive -> {
+                            logger.info(
+                                "GmailPlugin is enabled but its Google credentials are incomplete; " +
+                                    "set MCP_GMAIL_CLIENT_ID, MCP_GMAIL_CLIENT_SECRET and " +
+                                    "MCP_GMAIL_TOKEN_ENCRYPTION_KEY together to activate it (dbPath={})",
+                                config.gmail.dbPath,
+                            )
+                        }
+
+                        else -> {
+                            logger.info(
+                                "Enabling GmailPlugin with dbPath={} timezone={} baseUrl={}",
+                                config.gmail.dbPath,
+                                config.gmail.timezone,
+                                config.normalizedBaseUrl,
+                            )
+                            val openedGmail = GmailDatabase.connect(config.gmail.dbPath)
+                            gmailSqlite = openedGmail
+                            val gmailOAuthConfig =
+                                GmailOAuthConfig(
+                                    clientId = config.gmail.clientId,
+                                    clientSecret = config.gmail.clientSecret,
+                                    tokenEncryptionKey = config.gmail.tokenEncryptionKey,
+                                    publicBaseUrl = config.normalizedBaseUrl,
+                                )
+                            val gmailOAuthService =
+                                GmailOAuthService(
+                                    repository = GmailRepository(openedGmail),
+                                    tokenCipher = GmailTokenCipher(config.gmail.tokenEncryptionKey),
+                                    config = gmailOAuthConfig,
+                                )
+                            val gmailMessageParser = GmailMessageParser()
+                            val gmailService =
+                                GmailService(
+                                    oauthService = gmailOAuthService,
+                                    apiClient = GmailApiClient(),
+                                    messageParser = gmailMessageParser,
+                                    attachmentExtractor = GmailAttachmentExtractor(),
+                                )
+                            add(
+                                GmailPlugin(
+                                    gmailService = gmailService,
+                                    gmailOAuthService = gmailOAuthService,
+                                    messageParser = gmailMessageParser,
+                                    timezone = ZoneId.of(config.gmail.timezone),
+                                ),
+                            )
+                        }
+                    }
                 }
             } catch (t: Throwable) {
+                runCatching { gmailSqlite?.shutdown() }
                 runCatching { portfolioSqlite?.shutdown() }
                 runCatching { ledgerSqlite?.shutdown() }
                 throw t
@@ -196,6 +267,7 @@ object McpServerMain {
             plugins = plugins,
             ledgerSqlite = ledgerSqlite,
             portfolioSqlite = portfolioSqlite,
+            gmailSqlite = gmailSqlite,
         )
     }
 }

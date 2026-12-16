@@ -44,9 +44,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Focused tests for the commandless consumer UX and the ledger-only built-in MCP tool scope:
- * every message flows through the LLM pipeline and is persisted, and only `ledger_`-prefixed
- * MCP tools are declared to Gemini while excluded tools abort on execution.
+ * Focused tests for the commandless consumer UX and the allowlisted built-in MCP tool scope:
+ * every message flows through the LLM pipeline and is persisted, and only allowlisted
+ * (`ledger_`/`gmail_`) MCP tools are declared to Gemini while excluded tools abort on execution.
  */
 class PersonalAssistantCommandlessToolScopeTest {
     @TempDir
@@ -243,7 +243,7 @@ class PersonalAssistantCommandlessToolScopeTest {
                             "mcp__luna__ledger_add_entry",
                         ),
                         toolNames,
-                        "Only ledger_-prefixed MCP tools plus built-in memory tools may be declared",
+                        "Only allowlisted ledger_/gmail_-prefixed MCP tools plus built-in memory tools may be declared",
                     )
 
                     val discordOutcome =

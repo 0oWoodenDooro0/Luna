@@ -301,7 +301,7 @@ class PersonalAssistantHistoryAndBuiltinMcpTest {
                     )
                     assertFalse(
                         toolNames.any { it == "mcp__luna__send_discord_message" || it == "mcp__luna__portfolio_record_trade" },
-                        "Tools outside the ledger_ allowlist must not be exposed even when the shared MCP server reports them",
+                        "Tools outside the ledger_,gmail_ allowlist must not be exposed even when the shared MCP server reports them",
                     )
                     assertEquals(
                         1,
