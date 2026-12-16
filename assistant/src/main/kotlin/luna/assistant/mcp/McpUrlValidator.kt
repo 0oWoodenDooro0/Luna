@@ -22,6 +22,11 @@ sealed interface McpUrlValidationResult {
  *
  * Rejects non-http/https schemes, embedded credentials, empty hosts, and private/loopback/
  * link-local/metadata/multicast/ULA IP addresses unless the host matches [trustedHosts].
+ *
+ * Note: pre-flight resolution via `HttpMcpClient` + Ktor `CIO` leaves a residual DNS-rebinding
+ * TOCTOU window between validation and socket connect. This is non-exploitable while self-service
+ * external MCP bindings remain disabled (only operator-configured built-in endpoints are
+ * provisioned); see ADR-0039 before enabling untrusted public multi-tenant MCP endpoints.
  */
 class McpUrlValidator(
     trustedHosts: Collection<String> = emptyList(),

@@ -9,6 +9,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -418,10 +419,47 @@ class LineMessagingClientTest {
                 }
             val client = LineMessagingClient(HttpClient(engine), accessToken, baseUrl, dataBaseUrl)
 
-            assertFailsWith<LineMessagingException>(
-                "Non-2xx content download must surface as a typed failure",
-            ) {
-                client.downloadImage("missing")
+            val failure =
+                assertFailsWith<LineMessagingException>(
+                    "Non-2xx content download must surface as a typed failure",
+                ) {
+                    client.downloadImage("missing")
+                }
+            assertEquals(LineMessagingException.Reason.HttpError, failure.reason, "HTTP error must map to HttpError")
+        }
+
+    @Test
+    fun `downloadImage maps transport failures to TransportError`() =
+        runTest {
+            val engine = MockEngine { throw IOException("simulated download timeout") }
+            val client = LineMessagingClient(HttpClient(engine), accessToken, baseUrl, dataBaseUrl)
+
+            val failure =
+                assertFailsWith<LineMessagingException>(
+                    "Transport failure during content download must surface as LineMessagingException",
+                ) {
+                    client.downloadImage("msg-timeout")
+                }
+            assertEquals(LineMessagingException.Reason.TransportError, failure.reason, "Transport failure must map to TransportError")
+        }
+
+    @Test
+    fun `cancellation exceptions propagate untouched across messaging requests`() =
+        runTest {
+            val engine = MockEngine { throw CancellationException("caller cancelled") }
+            val client = LineMessagingClient(HttpClient(engine), accessToken, baseUrl, dataBaseUrl)
+
+            assertFailsWith<CancellationException>("showLoadingAnimation must rethrow CancellationException") {
+                client.showLoadingAnimation("U123")
+            }
+            assertFailsWith<CancellationException>("reply must rethrow CancellationException instead of degrading to push") {
+                client.sendReplyWithPushFallback("rtok", "U123", "Hello")
+            }
+            assertFailsWith<CancellationException>("push must rethrow CancellationException instead of wrapping it") {
+                client.sendReplyWithPushFallback(null, "U123", "Hello")
+            }
+            assertFailsWith<CancellationException>("downloadImage must rethrow CancellationException instead of wrapping it") {
+                client.downloadImage("msg-cancel")
             }
         }
 
