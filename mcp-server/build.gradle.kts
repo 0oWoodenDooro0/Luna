@@ -39,6 +39,7 @@ dependencies {
     implementation(project(":libs:mcp-data"))
     implementation(project(":libs:ledger"))
     implementation(project(":libs:portfolio"))
+    implementation(project(":libs:gmail"))
 
     // Logging
     implementation(libs.logback.classic)

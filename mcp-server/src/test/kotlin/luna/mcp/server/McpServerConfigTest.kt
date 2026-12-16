@@ -441,4 +441,113 @@ class McpServerConfigTest {
             "MCP_INTERNAL_PROVISION_SECRET must be recognized in .env.example schema, got: ${drift.unknownKeys}",
         )
     }
+
+    @Test
+    fun `gmail config defaults are inert and mask secrets`() {
+        val defaults = McpServerConfig.from(EnvReader.of())
+        assertTrue(defaults.gmail.enabled, "MCP_GMAIL_ENABLED must default to true")
+        assertEquals("./.data/gmail.db", defaults.gmail.dbPath, "MCP_GMAIL_DB_PATH must default to ./.data/gmail.db")
+        assertEquals("Asia/Taipei", defaults.gmail.timezone, "MCP_GMAIL_TIMEZONE must default to Asia/Taipei")
+        assertEquals("", defaults.gmail.clientId, "MCP_GMAIL_CLIENT_ID must default to blank")
+        assertFalse(defaults.gmail.isActive, "GmailPlugin must stay inert until credentials are provisioned")
+
+        val configured =
+            McpServerConfig.fromMap(
+                mapOf(
+                    "MCP_GMAIL_CLIENT_ID" to "client-id",
+                    "MCP_GMAIL_CLIENT_SECRET" to "client-secret",
+                    "MCP_GMAIL_TOKEN_ENCRYPTION_KEY" to "encryption-key",
+                    "MCP_GMAIL_DB_PATH" to "/tmp/gmail.db",
+                    "MCP_GMAIL_TIMEZONE" to "UTC",
+                ),
+            )
+        assertEquals("client-id", configured.gmail.clientId, "MCP_GMAIL_CLIENT_ID must be parsed")
+        assertEquals("/tmp/gmail.db", configured.gmail.dbPath, "MCP_GMAIL_DB_PATH must be parsed")
+        assertEquals("UTC", configured.gmail.timezone, "MCP_GMAIL_TIMEZONE must be parsed")
+        assertTrue(configured.gmail.isActive, "GmailPlugin must activate once all three credentials are set")
+
+        val masked = configured.toMaskedMap()
+        assertEquals(
+            "******",
+            masked["MCP_GMAIL_CLIENT_SECRET"],
+            "MCP_GMAIL_CLIENT_SECRET must be masked in toMaskedMap()",
+        )
+        assertEquals(
+            "******",
+            masked["MCP_GMAIL_TOKEN_ENCRYPTION_KEY"],
+            "MCP_GMAIL_TOKEN_ENCRYPTION_KEY must be masked in toMaskedMap()",
+        )
+        assertEquals("client-id", masked["MCP_GMAIL_CLIENT_ID"], "MCP_GMAIL_CLIENT_ID is not a secret and must stay visible")
+    }
+
+    @Test
+    fun `gmail activation matrix covers flag and credential combinations`() {
+        val enabledWithoutCredentials = GmailPluginConfig(enabled = true)
+        assertFalse(
+            enabledWithoutCredentials.isActive,
+            "Enabled with no credentials must stay inert rather than half-start",
+        )
+
+        val disabledWithCredentials =
+            GmailPluginConfig(
+                enabled = false,
+                clientId = "client-id",
+                clientSecret = "client-secret",
+                tokenEncryptionKey = "encryption-key",
+            )
+        assertFalse(disabledWithCredentials.isActive, "Disabled must stay inert even when credentials are present")
+
+        val active =
+            GmailPluginConfig(
+                enabled = true,
+                clientId = "client-id",
+                clientSecret = "client-secret",
+                tokenEncryptionKey = "encryption-key",
+            )
+        assertTrue(active.isActive, "Enabled with all three credentials must be active")
+
+        val halfConfigured =
+            assertThrows<ConfigValidationException> {
+                GmailPluginConfig(enabled = true, clientId = "client-id", clientSecret = "", tokenEncryptionKey = "encryption-key")
+            }
+        assertTrue(
+            halfConfigured.message!!.contains("MCP_GMAIL_CLIENT_SECRET"),
+            "The half-configured error must name the missing env var, got: ${halfConfigured.message}",
+        )
+    }
+
+    @Test
+    fun `gmail invalid timezone fails fast`() {
+        val exception =
+            assertThrows<ConfigValidationException> {
+                McpServerConfig.fromMap(mapOf("MCP_GMAIL_TIMEZONE" to "Not/AZone"))
+            }
+        assertTrue(
+            exception.message!!.contains("MCP_GMAIL_TIMEZONE"),
+            "The invalid-timezone error must name the env var, got: ${exception.message}",
+        )
+    }
+
+    @Test
+    fun `gmail keys are recognized by the env schema auditor`() {
+        val drift =
+            McpServerConfig.auditDrift(
+                mapOf(
+                    "MCP_GMAIL_ENABLED" to true,
+                    "MCP_GMAIL_CLIENT_ID" to "client-id",
+                    "MCP_GMAIL_CLIENT_SECRET" to "client-secret",
+                    "MCP_GMAIL_TOKEN_ENCRYPTION_KEY" to "encryption-key",
+                    "MCP_GMAIL_DB_PATH" to "/tmp/gmail.db",
+                    "MCP_GMAIL_TIMEZONE" to "UTC",
+                ),
+            )
+        assertTrue(
+            drift.unknownKeys.isEmpty(),
+            "All MCP_GMAIL_* keys must be recognized in the .env.example schema, got: ${drift.unknownKeys}",
+        )
+        assertTrue(
+            drift.missingRequired.none { it.startsWith("MCP_GMAIL_") },
+            "No MCP_GMAIL_* key may be marked required, got: ${drift.missingRequired}",
+        )
+    }
 }

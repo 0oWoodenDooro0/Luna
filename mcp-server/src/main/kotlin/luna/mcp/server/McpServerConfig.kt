@@ -39,6 +39,7 @@ data class McpServerConfig(
     val portfolioTimezone: String = DEFAULT_PORTFOLIO_TIMEZONE,
     val portfolioAllowedUserIds: Set<String> = emptySet(),
     val internalProvisionSecret: String = DEFAULT_INTERNAL_PROVISION_SECRET,
+    val gmail: GmailPluginConfig = GmailPluginConfig(),
 ) {
     val normalizedBaseUrl: String = publicBaseUrl.trimEnd('/')
 
@@ -103,6 +104,13 @@ data class McpServerConfig(
                 } else {
                     SecretMasker.maskValue("MCP_INTERNAL_PROVISION_SECRET", internalProvisionSecret)
                 },
+            "MCP_GMAIL_ENABLED" to gmail.enabled,
+            "MCP_GMAIL_CLIENT_ID" to gmail.clientId,
+            "MCP_GMAIL_CLIENT_SECRET" to SecretMasker.maskValue("MCP_GMAIL_CLIENT_SECRET", gmail.clientSecret),
+            "MCP_GMAIL_TOKEN_ENCRYPTION_KEY" to
+                SecretMasker.maskValue("MCP_GMAIL_TOKEN_ENCRYPTION_KEY", gmail.tokenEncryptionKey),
+            "MCP_GMAIL_DB_PATH" to gmail.dbPath,
+            "MCP_GMAIL_TIMEZONE" to gmail.timezone,
         )
 
     /**
@@ -206,6 +214,15 @@ data class McpServerConfig(
                 portfolioTimezone = env.string("MCP_PORTFOLIO_TIMEZONE", DEFAULT_PORTFOLIO_TIMEZONE),
                 portfolioAllowedUserIds = env.csv("MCP_PORTFOLIO_ALLOWED_USER_IDS").toSet(),
                 internalProvisionSecret = env.string("MCP_INTERNAL_PROVISION_SECRET", DEFAULT_INTERNAL_PROVISION_SECRET).trim(),
+                gmail =
+                    GmailPluginConfig(
+                        enabled = env.boolean("MCP_GMAIL_ENABLED", DEFAULT_GMAIL_ENABLED),
+                        clientId = env.string("MCP_GMAIL_CLIENT_ID", "").trim(),
+                        clientSecret = env.string("MCP_GMAIL_CLIENT_SECRET", "").trim(),
+                        tokenEncryptionKey = env.string("MCP_GMAIL_TOKEN_ENCRYPTION_KEY", "").trim(),
+                        dbPath = env.string("MCP_GMAIL_DB_PATH", DEFAULT_GMAIL_DB_PATH),
+                        timezone = env.string("MCP_GMAIL_TIMEZONE", DEFAULT_GMAIL_TIMEZONE),
+                    ),
             )
         }
 
@@ -330,6 +347,12 @@ data class McpServerConfig(
                     "MCP_PORTFOLIO_TIMEZONE" to DEFAULT_PORTFOLIO_TIMEZONE,
                     "MCP_PORTFOLIO_ALLOWED_USER_IDS" to "",
                     "MCP_INTERNAL_PROVISION_SECRET" to DEFAULT_INTERNAL_PROVISION_SECRET,
+                    "MCP_GMAIL_ENABLED" to DEFAULT_GMAIL_ENABLED,
+                    "MCP_GMAIL_CLIENT_ID" to "",
+                    "MCP_GMAIL_CLIENT_SECRET" to "",
+                    "MCP_GMAIL_TOKEN_ENCRYPTION_KEY" to "",
+                    "MCP_GMAIL_DB_PATH" to DEFAULT_GMAIL_DB_PATH,
+                    "MCP_GMAIL_TIMEZONE" to DEFAULT_GMAIL_TIMEZONE,
                 )
 
             val auditResult =
