@@ -2,6 +2,7 @@ package luna.assistant.line
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -62,7 +63,7 @@ internal class InlineBlock(
 ) : RenderedBlock {
     override fun components(): List<JsonObject> {
         if (spans.isEmpty()) return linkRows
-        val hasStyledSpan = spans.any { span -> span.keys.any { it != "text" } }
+        val hasStyledSpan = spans.any { span -> span.keys.any { it != "text" && it != "type" } }
         val textComponent =
             buildJsonObject {
                 put("type", "text")
@@ -99,6 +100,7 @@ internal object LineMarkdownFlexBlocks {
     private const val TABLE_HEADER_COLOR = "#F3F4F6"
     private const val TABLE_CARD_COLOR = "#F9FAFB"
     private const val TABLE_KEY_COLOR = "#6B7280"
+    private const val EMPTY_CELL_PLACEHOLDER = "\u2014"
 
     fun renderBlocks(document: Node): List<RenderedBlock> {
         val blocks = mutableListOf<RenderedBlock>()
@@ -356,11 +358,18 @@ internal object LineMarkdownFlexBlocks {
         val cellComponents =
             cells.map { cell ->
                 val cellStyle = TextComponentStyle(weight = if (isHeader) "bold" else null)
+                val align = flexAlignmentOf(cell.alignment)
+                val contents =
+                    LineMarkdownFlexInline
+                        .inlineBlock(cell, cellStyle)
+                        .components()
+                        .map { aligned(it, align) }
+                        .ifEmpty { listOf(placeholderCellComponent(isHeader, align)) }
                 buildJsonObject {
                     put("type", "box")
                     put("layout", "vertical")
                     put("flex", 1)
-                    put("contents", JsonArray(LineMarkdownFlexInline.inlineBlock(cell, cellStyle).components()))
+                    put("contents", JsonArray(contents))
                 }
             }
         val rowBox =
@@ -374,6 +383,41 @@ internal object LineMarkdownFlexBlocks {
         return FixedBlock(listOf(rowBox), plain)
     }
 
+    /** LINE Flex `align` value for a GFM column alignment; columns without one keep the default. */
+    private fun flexAlignmentOf(alignment: TableCell.Alignment?): String? =
+        when (alignment) {
+            TableCell.Alignment.LEFT -> "start"
+            TableCell.Alignment.CENTER -> "center"
+            TableCell.Alignment.RIGHT -> "end"
+            null -> null
+        }
+
+    /** Blank cells still need a visible component: LINE rejects boxes with empty contents. */
+    private fun placeholderCellComponent(
+        isHeader: Boolean,
+        align: String?,
+    ): JsonObject =
+        aligned(
+            buildJsonObject {
+                put("type", "text")
+                put("text", EMPTY_CELL_PLACEHOLDER)
+                put("wrap", true)
+                if (isHeader) put("weight", "bold")
+            },
+            align,
+        )
+
+    private fun aligned(
+        component: JsonObject,
+        align: String?,
+    ): JsonObject {
+        if (align == null) return component
+        return buildJsonObject {
+            component.forEach { (key, value) -> put(key, value) }
+            put("align", align)
+        }
+    }
+
     private fun keyValueCard(
         row: TableRow,
         headers: List<String>,
@@ -383,7 +427,7 @@ internal object LineMarkdownFlexBlocks {
         val cardContents =
             cells.mapIndexed { index, cell ->
                 val key = headers.getOrNull(index).orEmpty().ifBlank { "欄位${index + 1}" }
-                val value = LineMarkdownPlainText.nodeToPlain(cell)
+                val value = LineMarkdownPlainText.nodeToPlain(cell).ifBlank { EMPTY_CELL_PLACEHOLDER }
                 buildJsonObject {
                     put("type", "text")
                     put("wrap", true)
@@ -392,11 +436,13 @@ internal object LineMarkdownFlexBlocks {
                         JsonArray(
                             listOf(
                                 buildJsonObject {
+                                    put("type", "span")
                                     put("text", key)
                                     put("weight", "bold")
                                     put("color", TABLE_KEY_COLOR)
                                 },
                                 buildJsonObject {
+                                    put("type", "span")
                                     put("text", "：$value")
                                 },
                             ),
@@ -452,16 +498,7 @@ internal object LineMarkdownFlexBlocks {
         uri: String,
     ): RenderedBlock {
         val label = LineMarkdownPlainText.nodeToPlain(link).ifBlank { uri }
-        val component =
-            buildJsonObject {
-                put("type", "text")
-                put("text", LineMarkdownLinks.displayLabel(label, uri))
-                put("wrap", true)
-                put("color", LineMarkdownLinks.LINK_COLOR)
-                put("decoration", "underline")
-                put("action", LineMarkdownLinks.uriAction(uri))
-            }
-        return FixedBlock(listOf(component), plain = label)
+        return FixedBlock(listOf(LineMarkdownLinks.linkComponent(label, uri)), plain = label)
     }
 
     private fun headingStyle(level: Int): TextComponentStyle {
@@ -497,18 +534,7 @@ internal object LineMarkdownFlexBlocks {
         if (plain.isBlank()) return emptyList()
         return LineMessageChunker
             .chunk(plain, PLAIN_FALLBACK_CHUNK_CHARS)
-            .map { chunk ->
-                FixedBlock(
-                    listOf(
-                        buildJsonObject {
-                            put("type", "text")
-                            put("text", chunk)
-                            put("wrap", true)
-                        },
-                    ),
-                    plain = chunk,
-                )
-            }
+            .map { LineFlexPacking.plainTextBlock(it) }
     }
 
     private const val PLAIN_FALLBACK_CHUNK_CHARS = 3_000

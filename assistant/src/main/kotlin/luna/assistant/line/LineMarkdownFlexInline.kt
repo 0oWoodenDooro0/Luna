@@ -92,16 +92,7 @@ internal object LineMarkdownFlexInline {
         }
         renderInline(link, style.copy(link = true), out, linkRows)
         val label = LineMarkdownPlainText.nodeToPlain(link)
-        linkRows.add(
-            buildJsonObject {
-                put("type", "text")
-                put("text", LineMarkdownLinks.displayLabel(label, uri))
-                put("wrap", true)
-                put("color", LineMarkdownLinks.LINK_COLOR)
-                put("decoration", "underline")
-                put("action", LineMarkdownLinks.uriAction(uri))
-            },
-        )
+        linkRows.add(LineMarkdownLinks.linkComponent(label, uri))
     }
 
     private fun addSpan(
@@ -118,6 +109,7 @@ internal object LineMarkdownFlexInline {
     ): JsonObject? {
         if (literal.isEmpty()) return null
         return buildJsonObject {
+            put("type", "span")
             put("text", literal)
             if (style.bold) put("weight", "bold")
             if (style.italic) put("style", "italic")
@@ -133,6 +125,7 @@ internal object LineMarkdownFlexInline {
     private fun codeSpan(literal: String): JsonObject? {
         if (literal.isEmpty()) return null
         return buildJsonObject {
+            put("type", "span")
             put("text", literal)
             put("color", CODE_COLOR)
             put("weight", "bold")

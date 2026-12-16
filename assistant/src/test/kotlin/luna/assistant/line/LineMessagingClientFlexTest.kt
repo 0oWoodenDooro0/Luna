@@ -36,12 +36,19 @@ class LineMessagingClientFlexTest {
         val requests: MutableList<CapturedRequest>,
     )
 
+    /**
+     * Builds a client whose first push attempt answers [pushStatus] (the rejected Flex batch) and
+     * every later push answers [fallbackPushStatus] (the degraded plain-text batches).
+     */
     private fun harness(
         replyStatus: HttpStatusCode = HttpStatusCode.OK,
         pushStatus: HttpStatusCode = HttpStatusCode.OK,
+        fallbackPushStatus: HttpStatusCode = HttpStatusCode.OK,
         failReplyTransport: Boolean = false,
+        failPushTransport: Boolean = false,
     ): Harness {
         val requests = mutableListOf<CapturedRequest>()
+        var pushCount = 0
         val engine =
             MockEngine { request: HttpRequestData ->
                 requests.add(
@@ -55,7 +62,10 @@ class LineMessagingClientFlexTest {
                     if (failReplyTransport) throw IOException("simulated reply failure")
                     respond("{}", status = replyStatus, headers = headersOf(HttpHeaders.ContentType, "application/json"))
                 } else {
-                    respond("{}", status = pushStatus, headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                    pushCount++
+                    if (failPushTransport) throw IOException("simulated push failure")
+                    val status = if (pushCount == 1) pushStatus else fallbackPushStatus
+                    respond("{}", status = status, headers = headersOf(HttpHeaders.ContentType, "application/json"))
                 }
             }
         return Harness(LineMessagingClient(HttpClient(engine), accessToken, baseUrl, dataBaseUrl), requests)
@@ -74,6 +84,14 @@ class LineMessagingClientFlexTest {
             ?.jsonArray
             ?.size
             ?: 0
+
+    private fun messagesJson(
+        harness: Harness,
+        index: Int,
+    ) = Json
+        .parseToJsonElement(harness.requests[index].body)
+        .jsonObject["messages"]!!
+        .jsonArray
 
     private fun flexMessage(
         altText: String = "Luna 助理回覆",
@@ -115,34 +133,66 @@ class LineMessagingClientFlexTest {
         }
 
     @Test
-    fun `flex reply rejection degrades the batch to plain text push`() =
+    fun `rejected flex reply pushes the same flex batch`() =
         runTest {
             val harness = harness(replyStatus = HttpStatusCode.BadRequest)
 
-            harness.client.sendMessagesWithPushFallback("rtok", "U123", listOf(flexMessage("alt", "甲"), flexMessage("alt", "乙")))
+            harness.client.sendMessagesWithPushFallback("rtok", "U123", listOf(flexMessage("alt", "甲")))
 
-            assertEquals(2, harness.requests.size, "Rejected Flex reply plus plain fallback must both be issued")
+            assertEquals(2, harness.requests.size, "A rejected reply must be retried once through push")
             assertEquals("/v2/bot/message/reply", harness.requests[0].path, "Reply endpoint must be tried first")
-            assertEquals("/v2/bot/message/push", harness.requests[1].path, "Plain fallback must go through push")
+            assertEquals("/v2/bot/message/push", harness.requests[1].path, "Flex fallback must go through push")
             val pushJson = Json.parseToJsonElement(harness.requests[1].body).jsonObject
             assertEquals("U123", pushJson["to"]?.jsonPrimitive?.content, "Push must target the user id")
             val messages = pushJson["messages"]!!.jsonArray
-            assertEquals(2, messages.size, "Plain fallback must carry one text message per degraded Flex message")
-            assertEquals("text", messages[0].jsonObject["type"]?.jsonPrimitive?.content, "Fallback messages must be plain text")
-            assertEquals("甲", messages[0].jsonObject["text"]?.jsonPrimitive?.content, "First fallback text must match")
-            assertEquals("乙", messages[1].jsonObject["text"]?.jsonPrimitive?.content, "Second fallback text must match")
+            assertEquals(1, messages.size, "The same Flex batch must be pushed once")
+            assertEquals("flex", messages[0].jsonObject["type"]?.jsonPrimitive?.content, "Flex payload must survive the fallback")
+            assertEquals(
+                Json.parseToJsonElement(harness.requests[0].body).jsonObject["messages"],
+                pushJson["messages"],
+                "Push fallback must resend the exact same Flex payload",
+            )
         }
 
     @Test
-    fun `flex reply server error propagates without plain push`() =
+    fun `rejected flex push degrades the batch to plain text`() =
         runTest {
-            val harness = harness(replyStatus = HttpStatusCode.ServiceUnavailable)
+            val harness = harness(replyStatus = HttpStatusCode.BadRequest, pushStatus = HttpStatusCode.BadRequest)
+
+            harness.client.sendMessagesWithPushFallback("rtok", "U123", listOf(flexMessage("alt", "甲"), flexMessage("alt", "乙")))
+
+            assertEquals(3, harness.requests.size, "Reply, Flex push and plain fallback must all be attempted")
+            assertEquals("/v2/bot/message/push", harness.requests[2].path, "Plain fallback must go through push")
+            val messages = messagesJson(harness, 2)
+            assertEquals(1, messages.size, "Degraded fallback must join the batch into one text message")
+            assertEquals("text", messages[0].jsonObject["type"]?.jsonPrimitive?.content, "Fallback messages must be plain text")
+            assertEquals("甲\n\n乙", messages[0].jsonObject["text"]?.jsonPrimitive?.content, "Fallback text must join message fallbacks")
+        }
+
+    @Test
+    fun `push only flex batch rejection degrades to plain text`() =
+        runTest {
+            val harness = harness(pushStatus = HttpStatusCode.BadRequest)
+
+            harness.client.sendMessagesWithPushFallback(null, "U123", listOf(flexMessage("alt", "甲")))
+
+            assertEquals(2, harness.requests.size, "A rejected Flex push must degrade to a plain text push")
+            assertTrue(harness.requests.all { it.path == "/v2/bot/message/push" }, "Without a reply token every request must go through push")
+            val messages = messagesJson(harness, 1)
+            assertEquals("text", messages[0].jsonObject["type"]?.jsonPrimitive?.content, "Degraded message must be plain text")
+            assertEquals("甲", messages[0].jsonObject["text"]?.jsonPrimitive?.content, "Degraded text must use fallbackText")
+        }
+
+    @Test
+    fun `flex push server error propagates without a plain text retry`() =
+        runTest {
+            val harness = harness(pushStatus = HttpStatusCode.InternalServerError)
 
             val failure =
                 assertFailsWith<LineMessagingException>(
-                    "Ambiguous Flex reply failure must surface as a typed send failure",
+                    "Ambiguous Flex push failure must surface as a typed send failure",
                 ) {
-                    harness.client.sendMessagesWithPushFallback("rtok", "U123", listOf(flexMessage()))
+                    harness.client.sendMessagesWithPushFallback(null, "U123", listOf(flexMessage()))
                 }
 
             assertEquals(LineMessagingException.Reason.HttpError, failure.reason, "Server rejection must map to HttpError")
@@ -150,19 +200,43 @@ class LineMessagingClientFlexTest {
         }
 
     @Test
-    fun `flex reply transport failure propagates without plain push`() =
+    fun `flex push transport failure propagates without a plain text retry`() =
         runTest {
-            val harness = harness(failReplyTransport = true)
+            val harness = harness(failPushTransport = true)
 
             val failure =
                 assertFailsWith<LineMessagingException>(
-                    "Transport failure on a Flex reply must surface as a typed send failure",
+                    "Transport failure on a Flex push must surface as a typed send failure",
                 ) {
-                    harness.client.sendMessagesWithPushFallback("rtok", "U123", listOf(flexMessage()))
+                    harness.client.sendMessagesWithPushFallback(null, "U123", listOf(flexMessage()))
                 }
 
             assertEquals(LineMessagingException.Reason.TransportError, failure.reason, "Transport failure must map to TransportError")
             assertEquals(1, harness.requests.size, "Transport failures must not risk a duplicate plain push")
+        }
+
+    @Test
+    fun `reply server error falls back to pushing the same flex batch`() =
+        runTest {
+            val harness = harness(replyStatus = HttpStatusCode.ServiceUnavailable)
+
+            harness.client.sendMessagesWithPushFallback("rtok", "U123", listOf(flexMessage()))
+
+            assertEquals(2, harness.requests.size, "An ambiguous reply failure must still try the Flex payload once via push")
+            assertEquals("/v2/bot/message/push", harness.requests[1].path, "Reply fallback must go through push")
+            assertEquals("flex", messagesJson(harness, 1)[0].jsonObject["type"]?.jsonPrimitive?.content, "Flex payload must be retried")
+        }
+
+    @Test
+    fun `reply transport failure falls back to pushing the same flex batch`() =
+        runTest {
+            val harness = harness(failReplyTransport = true)
+
+            harness.client.sendMessagesWithPushFallback("rtok", "U123", listOf(flexMessage()))
+
+            assertEquals(2, harness.requests.size, "A transport-failed reply must still try the Flex payload once via push")
+            assertEquals("/v2/bot/message/push", harness.requests[1].path, "Reply fallback must go through push")
+            assertEquals("flex", messagesJson(harness, 1)[0].jsonObject["type"]?.jsonPrimitive?.content, "Flex payload must be retried")
         }
 
     @Test
@@ -192,13 +266,13 @@ class LineMessagingClientFlexTest {
     @Test
     fun `oversized flex fallback text is chunked in the plain push`() =
         runTest {
-            val harness = harness(replyStatus = HttpStatusCode.BadRequest)
+            val harness = harness(replyStatus = HttpStatusCode.BadRequest, pushStatus = HttpStatusCode.BadRequest)
             val huge = LineOutboundMessage.Flex("alt", bubble(), "字".repeat(6_000))
 
             harness.client.sendMessagesWithPushFallback("rtok", "U123", listOf(huge))
 
-            assertEquals(2, harness.requests.size, "Rejected Flex reply plus chunked fallback must both be issued")
-            val messages = Json.parseToJsonElement(harness.requests[1].body).jsonObject["messages"]!!.jsonArray
+            assertEquals(3, harness.requests.size, "Rejected reply, rejected Flex push and chunked fallback must all be issued")
+            val messages = messagesJson(harness, 2)
             assertEquals(2, messages.size, "Oversized fallback text must split into LINE-length chunks")
             assertEquals(
                 5_000,
@@ -229,7 +303,7 @@ class LineMessagingClientFlexTest {
 
             assertEquals(2, harness.requests.size, "Rejected text reply plus push fallback must both be issued")
             assertEquals("/v2/bot/message/push", harness.requests[1].path, "Text fallback must go through push")
-            val messages = Json.parseToJsonElement(harness.requests[1].body).jsonObject["messages"]!!.jsonArray
+            val messages = messagesJson(harness, 1)
             assertEquals(2, messages.size, "Push must resend the same text batch")
             assertEquals("hello", messages[0].jsonObject["text"]?.jsonPrimitive?.content, "First text must match")
         }

@@ -70,14 +70,27 @@ internal object LineFlexPacking {
         return bubbles
     }
 
-    /** UTF-8 serialized byte size of [bubble] with [componentBytes] of component payload. */
+    /** UTF-8 serialized byte size of [bubble] carrying [componentBytes] of component payload. */
     fun bubbleBytes(
         componentBytes: Int,
         componentCount: Int,
     ): Int {
         val commaOverhead = if (componentCount == 0) 0 else componentCount - 1
-        return EMPTY_BUBBLE_BYTES - 2 + componentBytes + commaOverhead
+        return EMPTY_BUBBLE_BYTES + componentBytes + commaOverhead
     }
+
+    /** Plain-text block for flattened or fail-open content: one wrapped text component. */
+    fun plainTextBlock(chunk: String): FixedBlock =
+        FixedBlock(
+            listOf(
+                buildJsonObject {
+                    put("type", "text")
+                    put("text", chunk)
+                    put("wrap", true)
+                },
+            ),
+            plain = chunk,
+        )
 
     fun serializedSize(component: JsonObject): Int = component.toString().toByteArray(Charsets.UTF_8).size
 
@@ -98,17 +111,6 @@ internal object LineFlexPacking {
     private fun flattenToTextBlocks(block: RenderedBlock): List<RenderedBlock> {
         val chunks = LineMessageChunker.chunk(block.plain, FLATTEN_CHUNK_CHARS)
         if (chunks.isEmpty()) return listOf(block)
-        return chunks.map { chunk ->
-            FixedBlock(
-                listOf(
-                    buildJsonObject {
-                        put("type", "text")
-                        put("text", chunk)
-                        put("wrap", true)
-                    },
-                ),
-                plain = chunk,
-            )
-        }
+        return chunks.map { plainTextBlock(it) }
     }
 }
