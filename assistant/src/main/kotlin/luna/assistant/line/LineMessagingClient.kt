@@ -68,21 +68,39 @@ class LineMessagingClient(
     }
 
     /**
-     * Delivers [text] to [userId], chunked to the LINE 5,000-character limit and batched five
-     * messages per request. The first batch uses [replyToken] when present; a failed reply degrades
-     * that batch to push, and every later batch goes through push directly.
+     * Delivers [text] to [userId] through [sendMessagesWithPushFallback], chunked to the LINE
+     * 5,000-character limit.
      */
     suspend fun sendReplyWithPushFallback(
         replyToken: String?,
         userId: String,
         text: String,
     ) {
-        val batches = LineMessageChunker.batchChunks(LineMessageChunker.chunk(text))
-        if (batches.isEmpty()) return
+        sendMessagesWithPushFallback(
+            replyToken,
+            userId,
+            LineMessageChunker.chunk(text).map { LineOutboundMessage.Text(it) },
+        )
+    }
+
+    /**
+     * Delivers [messages] to [userId] in batches of at most [LineMessageChunker.MAX_MESSAGES_PER_REQUEST].
+     * Only the first batch tries [replyToken]; every batch that is not already delivered through
+     * reply goes through [pushBatchWithFlexFallback], which retries the same Flex payload and only
+     * then degrades a 4xx-rejected Flex batch to chunked plain text. Ambiguous push failures (5xx
+     * or transport errors) propagate as [LineMessagingException] instead of risking duplicates.
+     */
+    suspend fun sendMessagesWithPushFallback(
+        replyToken: String?,
+        userId: String,
+        messages: List<LineOutboundMessage>,
+    ) {
+        if (messages.isEmpty()) return
+        val batches = messages.chunked(LineMessageChunker.MAX_MESSAGES_PER_REQUEST)
         batches.forEachIndexed { index, batch ->
-            val canReply = index == 0 && !replyToken.isNullOrBlank()
-            if (canReply && tryReply(replyToken!!, batch)) return@forEachIndexed
-            pushMessages(userId, batch)
+            val token = replyToken?.takeIf { index == 0 && it.isNotBlank() }
+            if (token != null && tryReply(token, batch)) return@forEachIndexed
+            pushBatchWithFlexFallback(userId, batch)
         }
     }
 
@@ -124,14 +142,15 @@ class LineMessagingClient(
         httpClient.close()
     }
 
+    /** Attempts the reply endpoint for [batch]; returns `true` when LINE accepted it. */
     private suspend fun tryReply(
         replyToken: String,
-        texts: List<String>,
+        batch: List<LineOutboundMessage>,
     ): Boolean {
         val body =
             buildJsonObject {
                 put("replyToken", replyToken)
-                put("messages", textMessages(texts))
+                put("messages", messagePayloads(batch))
             }.toString()
         val response =
             runCatching {
@@ -141,24 +160,83 @@ class LineMessagingClient(
                     setBody(body)
                 }
             }.getOrElse { cause ->
-                log.warn("LINE reply transport failure status=DEGRADED err={}", cause.message)
+                log.warn("LINE reply transport failure status=DEGRADED err={}", cause.message, cause)
                 return false
             }
-        if (!response.status.isSuccess()) {
-            log.warn("LINE reply rejected status=DEGRADED status={} err={}", response.status.value, response.bodyAsTextOrNull())
-            return false
-        }
-        return true
+        if (response.status.isSuccess()) return true
+        log.warn("LINE reply rejected status=DEGRADED status={} err={}", response.status.value, response.bodyAsTextOrNull())
+        return false
     }
 
-    private suspend fun pushMessages(
+    /**
+     * Pushes [batch] as-is; a 4xx rejection of a Flex batch degrades to chunked plain text so the
+     * user still receives the reply, while any other failure propagates to the caller.
+     */
+    private suspend fun pushBatchWithFlexFallback(
         userId: String,
-        texts: List<String>,
+        batch: List<LineOutboundMessage>,
     ) {
+        val failure = attemptPush(userId, batch) ?: return
+        val rejected = !failure.transport && failure.status != null && failure.status in 400..499
+        if (rejected && batch.any { it is LineOutboundMessage.Flex }) {
+            degradeFlexBatchToPlain(userId, batch, failure)
+            return
+        }
+        throw failure.toException(userId)
+    }
+
+    /** PushFailure outcome of one push attempt; [status] is `null` for transport failures. */
+    private data class PushFailure(
+        val status: Int?,
+        val transport: Boolean,
+        val body: String?,
+        val cause: Throwable?,
+    ) {
+        fun toException(userId: String): LineMessagingException =
+            LineMessagingException(
+                if (transport) LineMessagingException.Reason.TransportError else LineMessagingException.Reason.HttpError,
+                "push delivery failed status=$status for $userId err=$body",
+                cause,
+            )
+    }
+
+    private suspend fun degradeFlexBatchToPlain(
+        userId: String,
+        batch: List<LineOutboundMessage>,
+        failure: PushFailure,
+    ) {
+        log.warn(
+            "LINE flex batch degraded to plain text status=DEGRADED status={} user={} err={}",
+            failure.status,
+            userId,
+            failure.body,
+        )
+        val fallback =
+            batch.joinToString("\n\n") { message ->
+                when (message) {
+                    is LineOutboundMessage.Text -> message.text
+                    is LineOutboundMessage.Flex -> message.fallbackText
+                }
+            }
+        val chunks = LineMessageChunker.chunk(fallback)
+        if (chunks.isEmpty()) {
+            log.warn("LINE flex batch had no deliverable fallback text status=DEGRADED user={}", userId)
+            return
+        }
+        LineMessageChunker.batchChunks(chunks).forEach { chunkBatch ->
+            val pushFailure = attemptPush(userId, chunkBatch.map(LineOutboundMessage::Text))
+            if (pushFailure != null) throw pushFailure.toException(userId)
+        }
+    }
+
+    private suspend fun attemptPush(
+        userId: String,
+        messages: List<LineOutboundMessage>,
+    ): PushFailure? {
         val body =
             buildJsonObject {
                 put("to", userId)
-                put("messages", textMessages(texts))
+                put("messages", messagePayloads(messages))
             }.toString()
         val response =
             runCatching {
@@ -168,25 +246,13 @@ class LineMessagingClient(
                     setBody(body)
                 }
             }.getOrElse { cause ->
-                throw LineMessagingException(LineMessagingException.Reason.TransportError, "push delivery failed for $userId", cause)
+                return PushFailure(status = null, transport = true, body = null, cause = cause)
             }
-        if (!response.status.isSuccess()) {
-            throw LineMessagingException(
-                LineMessagingException.Reason.HttpError,
-                "push delivery rejected status=${response.status.value} for $userId err=${response.bodyAsTextOrNull()}",
-            )
-        }
+        if (response.status.isSuccess()) return null
+        return PushFailure(response.status.value, transport = false, body = response.bodyAsTextOrNull(), cause = null)
     }
 
-    private fun textMessages(texts: List<String>): JsonArray =
-        JsonArray(
-            texts.map { text ->
-                buildJsonObject {
-                    put("type", "text")
-                    put("text", text)
-                }
-            },
-        )
+    private fun messagePayloads(messages: List<LineOutboundMessage>): JsonArray = JsonArray(messages.map { it.toLinePayload() })
 
     private fun io.ktor.client.request.HttpRequestBuilder.authorization() {
         header(HttpHeaders.Authorization, "Bearer $channelAccessToken")

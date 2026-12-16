@@ -51,10 +51,10 @@ class LineChannelAdapter(
         turn: InboundTurn,
         reply: OutboundReply,
     ) {
-        messagingClient.sendReplyWithPushFallback(
+        messagingClient.sendMessagesWithPushFallback(
             replyToken = turn.replyContext[REPLY_TOKEN_CONTEXT_KEY],
             userId = turn.externalUserId,
-            text = reply.text,
+            messages = LineMarkdownFlexRenderer.render(reply.text),
         )
     }
 
