@@ -415,6 +415,46 @@ fun checkDockerfileSubprojectParity(projectRoot: File): List<String> {
     return violations
 }
 
+fun checkCiWorkflowSubprojectParity(projectRoot: File): List<String> {
+    val settingsFile = File(projectRoot, "settings.gradle.kts")
+    if (!settingsFile.exists()) return listOf("settings.gradle.kts must exist")
+
+    val ciWorkflow = File(projectRoot, ".github/workflows/ci.yml")
+    if (!ciWorkflow.exists()) return listOf(".github/workflows/ci.yml must exist")
+
+    val ciContent = ciWorkflow.readText()
+    val includeRegex = Regex("""include\s*\(\s*["']([^"']+)["']\s*\)""")
+    val topLevelDirs =
+        includeRegex
+            .findAll(settingsFile.readText())
+            .map { it.groupValues[1].trimStart(':').substringBefore(':') }
+            .distinct()
+            .sorted()
+            .toList()
+
+    fun extractTriggerPathsSection(trigger: String): String {
+        val pattern = Regex("""(?ms)^  $trigger:\s*\n(.*?)(?=^  \w+:|^\w+:|\Z)""")
+        val section = pattern.find(ciContent)?.groupValues?.get(1) ?: return ""
+        val pathsPattern = Regex("""(?ms)^    paths:\s*\n((?:      -\s+.*\n?)*)""")
+        return pathsPattern.find(section)?.groupValues?.get(1) ?: ""
+    }
+
+    val violations = mutableListOf<String>()
+    for (trigger in listOf("push", "pull_request")) {
+        val pathsBlock = extractTriggerPathsSection(trigger)
+        for (dir in topLevelDirs) {
+            val expectedPattern = Regex("""['"]${Regex.escape(dir)}/\*\*['"]""")
+            if (!expectedPattern.containsMatchIn(pathsBlock)) {
+                violations.add(
+                    "[Rule 24: ci-subproject-parity] Subproject directory '$dir' included in settings.gradle.kts " +
+                        "is missing from .github/workflows/ci.yml '$trigger.paths'. Add `- '$dir/**'`.",
+                )
+            }
+        }
+    }
+    return violations
+}
+
 fun checkEnvExampleParity(projectRoot: File): List<String> {
     val envFile = File(projectRoot, ".env.example")
     if (!envFile.exists()) return listOf(".env.example must exist at project root")
@@ -1756,6 +1796,7 @@ tasks.register("lintCodingStandards") {
                 addAll(checkBrittleServiceTestAssertions(codingStandardsRoot))
                 addAll(checkJvmLegalTestNames(codingStandardsRoot))
                 addAll(checkDockerfileSubprojectParity(codingStandardsRoot))
+                addAll(checkCiWorkflowSubprojectParity(codingStandardsRoot))
                 addAll(checkEnvExampleParity(codingStandardsRoot))
                 addAll(checkNoGitignoredKotlinSources(codingStandardsRoot))
                 addAll(checkNoCrossPluginImports(codingStandardsRoot))
@@ -1783,7 +1824,7 @@ tasks.register("lintCodingStandards") {
                     violations.joinToString("\n\n"),
             )
         }
-        logger.lifecycle("lintCodingStandards: all 23 rules passed.")
+        logger.lifecycle("lintCodingStandards: all 24 rules passed.")
     }
 }
 
