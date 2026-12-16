@@ -17,6 +17,8 @@ include(":libs:ledger")
 project(":libs:ledger").projectDir = file("libs/ledger")
 include(":libs:portfolio")
 project(":libs:portfolio").projectDir = file("libs/portfolio")
+include(":libs:gmail")
+project(":libs:gmail").projectDir = file("libs/gmail")
 include("mcp-server")
 include("assistant")
 

@@ -14,6 +14,7 @@ COPY libs/sqlite/build.gradle.kts ./libs/sqlite/
 COPY libs/mcp-data/build.gradle.kts ./libs/mcp-data/
 COPY libs/ledger/build.gradle.kts ./libs/ledger/
 COPY libs/portfolio/build.gradle.kts ./libs/portfolio/
+COPY libs/gmail/build.gradle.kts ./libs/gmail/
 COPY mcp-server/build.gradle.kts ./mcp-server/
 COPY assistant/build.gradle.kts ./assistant/
 
