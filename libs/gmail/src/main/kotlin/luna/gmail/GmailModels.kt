@@ -30,6 +30,34 @@ class GmailTransientException(
 ) : RuntimeException(message, cause)
 
 /**
+ * The presented Gmail access token was rejected with HTTP 401. Callers may force-refresh the
+ * owner's token once and retry transparently; repeated 401s surface to the caller unchanged.
+ */
+class GmailUnauthorizedException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
+
+/** The requested Gmail resource (message, thread, attachment, or label) does not exist (HTTP 404). */
+class GmailNotFoundException(
+    message: String,
+) : RuntimeException(message)
+
+/** Gmail rejected the request itself (HTTP 400/403 or an unparseable success response). */
+class GmailApiException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
+
+/**
+ * An attachment exceeds the 5 MB extraction cap. Raised from message metadata before any
+ * download or decode so oversized binaries never enter memory.
+ */
+class GmailAttachmentTooLargeException(
+    message: String,
+) : RuntimeException(message)
+
+/**
  * Persisted per-owner link between an MCP owner identity and a single authorized personal
  * Gmail mailbox. Tokens are stored only as AES-256-GCM ciphertext produced by [GmailTokenCipher].
  */
