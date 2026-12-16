@@ -97,6 +97,10 @@ class GmailAttachmentExtractorTest {
                 extractor.extract(tooLarge, "small".toByteArray())
             }
         assertTrue(exception.message!!.contains("5 MB"), "rejection message must state the 5 MB cap")
+        assertTrue(
+            exception.message!!.contains("declares ${MAX_ATTACHMENT_BYTES + 1} bytes"),
+            "rejection message must interpolate the exact declared byte count, got: ${exception.message}",
+        )
     }
 
     @Test

@@ -170,6 +170,27 @@ class GmailServiceOrganizeTest {
         }
 
     @Test
+    fun batchValidationRejectsUrlUnsafeMessageIds() =
+        runTest {
+            harness.seedBinding()
+            val service = harness.service
+            val unsafeIds = listOf("send#", "../delete", "id?foo=1", "id/bar", "id with space", "msg..id")
+
+            unsafeIds.forEach { unsafe ->
+                assertFailsWith<GmailValidationException>("trash must reject url-unsafe id '$unsafe'") {
+                    service.trash("owner-1", listOf(unsafe))
+                }
+                assertFailsWith<GmailValidationException>("untrash must reject url-unsafe id '$unsafe'") {
+                    service.untrash("owner-1", listOf(unsafe))
+                }
+                assertFailsWith<GmailValidationException>("markRead must reject url-unsafe id '$unsafe'") {
+                    service.markRead("owner-1", listOf(unsafe))
+                }
+            }
+            assertTrue(harness.apiStub.requests.isEmpty(), "url-unsafe ids must never reach the Gmail API")
+        }
+
+    @Test
     fun batchValidationDeduplicatesIds() =
         runTest {
             harness.seedBinding()

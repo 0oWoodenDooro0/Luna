@@ -93,7 +93,7 @@ class GmailMessageParser {
     internal fun parseThread(thread: GmailThreadDto): GmailThreadDetail {
         val messages = thread.messages.map { parseMessage(it) }
         val combined = messages.joinToString(THREAD_MESSAGE_SEPARATOR) { it.formattedText }
-        val (combinedText, truncated) = truncate(combined, MAX_THREAD_TEXT_CHARS, THREAD_TRUNCATION_MARKER)
+        val (combinedText, truncated) = truncateWrapped(combined, MAX_THREAD_TEXT_CHARS, THREAD_TRUNCATION_MARKER)
         return GmailThreadDetail(id = thread.id, messages = messages, combinedText = combinedText, truncated = truncated)
     }
 
@@ -124,19 +124,23 @@ class GmailMessageParser {
 
     /** Renders one attachment extraction: extracted text inside untrusted delimiters, or the structured notice. */
     fun renderAttachment(extraction: GmailAttachmentExtraction): String {
-        val header =
-            buildString {
-                append("Attachment: ").append(sanitizeUntrustedContent(extraction.filename))
-                append(" (").append(sanitizeUntrustedContent(extraction.mimeType))
-                append(", ").append(extraction.sizeBytes).append(" bytes)")
-                if (extraction.truncated) append(" [truncated]")
-            }
+        val blocks =
+            listOfNotNull(
+                wrapUntrusted("Filename", extraction.filename),
+                wrapUntrusted("Mime type", extraction.mimeType),
+            ) +
+                buildString {
+                    append("Size: ").append(extraction.sizeBytes).append(" bytes")
+                    if (extraction.truncated) append(" [truncated]")
+                }
         val text = extraction.text
-        return if (text != null) {
-            "$header\n\n$UNTRUSTED_EMAIL_CONTENT_OPEN\n${sanitizeUntrustedContent(text)}\n$UNTRUSTED_EMAIL_CONTENT_CLOSE"
-        } else {
-            "$header\n\n${extraction.notice ?: "No attachment text available."}"
-        }
+        val body =
+            if (text != null) {
+                "$UNTRUSTED_EMAIL_CONTENT_OPEN\n${sanitizeUntrustedContent(text)}\n$UNTRUSTED_EMAIL_CONTENT_CLOSE"
+            } else {
+                extraction.notice ?: "No attachment text available."
+            }
+        return (blocks + body).joinToString("\n\n")
     }
 
     /** Collects attachment metadata from a message payload without downloading attachment bytes. */
@@ -205,12 +209,50 @@ class GmailMessageParser {
         return text.take(keep) + marker to true
     }
 
+    /**
+     * Truncates already-wrapped text to [maxChars] while keeping every Untrusted Email Content
+     * boundary balanced: if the slice ends inside an open region, a closing delimiter is appended
+     * before the truncation marker so the rendered output never leaks an unclosed untrusted region.
+     */
+    private fun truncateWrapped(
+        text: String,
+        maxChars: Int,
+        marker: String,
+    ): Pair<String, Boolean> {
+        if (text.length <= maxChars) return text to false
+        val keep = maxChars - marker.length - UNTRUSTED_EMAIL_CONTENT_CLOSE.length - 1
+        val prefix = text.take(keep)
+        var depth = 0
+        var index = 0
+        while (index < prefix.length) {
+            val nextOpen = prefix.indexOf(UNTRUSTED_EMAIL_CONTENT_OPEN, index)
+            val nextClose = prefix.indexOf(UNTRUSTED_EMAIL_CONTENT_CLOSE, index)
+            when {
+                nextOpen == -1 && nextClose == -1 -> {
+                    break
+                }
+
+                nextClose != -1 && (nextOpen == -1 || nextClose < nextOpen) -> {
+                    depth--
+                    index = nextClose + UNTRUSTED_EMAIL_CONTENT_CLOSE.length
+                }
+
+                else -> {
+                    depth++
+                    index = nextOpen + UNTRUSTED_EMAIL_CONTENT_OPEN.length
+                }
+            }
+        }
+        val balanced = if (depth > 0) prefix + "\n" + UNTRUSTED_EMAIL_CONTENT_CLOSE else prefix
+        return "$balanced$marker" to true
+    }
+
     private fun wrapUntrusted(
         label: String,
         value: String?,
     ): String? {
         if (value.isNullOrBlank()) return null
-        return "$label: $UNTRUSTED_EMAIL_CONTENT_OPEN\n${sanitizeUntrustedContent(value.trim())}\n$UNTRUSTED_EMAIL_CONTENT_CLOSE"
+        return "$label: ${wrapUntrustedContent(value.trim())}"
     }
 
     private fun decodeBase64Url(data: String): String {
@@ -245,6 +287,13 @@ class GmailMessageParser {
          * or `>>>` run is rewritten; the real boundary markers are appended by the renderer afterwards.
          */
         internal fun sanitizeUntrustedContent(value: String): String = value.replace("<<<", "[[").replace(">>>", "]]")
+
+        /**
+         * Wraps one attacker-controlled value in Untrusted Email Content delimiters after
+         * neutralizing any spoofed delimiter markers inside it, so result envelopes can carry such
+         * values only inside an explicit untrusted boundary.
+         */
+        fun wrapUntrustedContent(value: String): String = "$UNTRUSTED_EMAIL_CONTENT_OPEN\n${sanitizeUntrustedContent(value)}\n$UNTRUSTED_EMAIL_CONTENT_CLOSE"
     }
 }
 

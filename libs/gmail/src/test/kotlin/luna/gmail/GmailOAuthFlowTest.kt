@@ -1,5 +1,8 @@
 package luna.gmail
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import kotlinx.coroutines.test.runTest
@@ -12,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Base64
@@ -96,8 +100,15 @@ class GmailOAuthFlowTest {
             assertEquals("offline", url.parameters["access_type"], "authorize URL must request offline access for a refresh token")
             assertEquals("consent", url.parameters["prompt"], "authorize URL must force consent so Google issues a refresh token")
             val scope = requireNotNull(url.parameters["scope"], { "authorize URL must carry scopes" })
+            assertTrue(
+                scope.contains("https://www.googleapis.com/auth/gmail.modify"),
+                "scope must include gmail.modify per ADR-0040: $scope",
+            )
             assertTrue(scope.contains("https://www.googleapis.com/auth/userinfo.email"), "scope must include userinfo.email: $scope")
-            assertTrue(scope.contains("https://mail.google.com/"), "scope must include mail.google.com: $scope")
+            assertFalse(
+                scope.contains("mail.google.com"),
+                "scope must never request full mail.google.com access: $scope",
+            )
             assertEquals("S256", url.parameters["code_challenge_method"], "PKCE method must be S256")
             assertNotNull(url.parameters["code_challenge"], "PKCE challenge must be present")
             assertNotNull(url.parameters["state"], "CSRF state must be present")
@@ -285,9 +296,36 @@ class GmailOAuthFlowTest {
             val (_, authorizeUrl) = createLinkAndResolve(service)
             val state = Url(authorizeUrl).parameters["state"]!!
 
-            val binding = service.completeCallback(state, "auth-code-1")
+            val (binding, warnEvents) = captureOAuthServiceLogs { service.completeCallback(state, "auth-code-1") }
 
             assertEquals("profile@example.com", binding.email, "binding must fall back to the Gmail profile email when userinfo fails")
+            val profileRequests = stub.requestsTo("/gmail/v1/users/me/profile")
+            assertEquals(1, profileRequests.size, "profile fallback must hit the /profile endpoint exactly once")
+            assertTrue(
+                warnEvents.any { it.level == Level.WARN && it.formattedMessage.contains("status=DEGRADED") },
+                "userinfo failure must log a status=DEGRADED warning, got: ${warnEvents.map { it.formattedMessage }}",
+            )
+        }
+
+    @Test
+    fun `completeCallback logs a DEGRADED warning carrying the cause when userinfo parsing fails`() =
+        runTest {
+            stub.userinfoBody = """{"email": }"""
+            val service = service()
+            val (_, authorizeUrl) = createLinkAndResolve(service)
+            val state = Url(authorizeUrl).parameters["state"]!!
+
+            val (binding, warnEvents) = captureOAuthServiceLogs { service.completeCallback(state, "auth-code-1") }
+
+            assertEquals("profile@example.com", binding.email, "fallback must still resolve the profile email when userinfo parsing fails")
+            assertTrue(
+                warnEvents.any {
+                    it.level == Level.WARN &&
+                        it.formattedMessage.contains("status=DEGRADED") &&
+                        it.throwableProxy != null
+                },
+                "userinfo failure must log a status=DEGRADED warning carrying the exception cause, got: ${warnEvents.map { it.formattedMessage }}",
+            )
         }
 
     @Test
@@ -299,8 +337,31 @@ class GmailOAuthFlowTest {
             val (_, authorizeUrl) = createLinkAndResolve(service)
             val state = Url(authorizeUrl).parameters["state"]!!
 
-            assertFailsWith<GmailOAuthException>("callback must fail when no email can be resolved") {
-                service.completeCallback(state, "auth-code-1")
-            }
+            val (outcome, warnEvents) =
+                captureOAuthServiceLogs {
+                    runCatching { service.completeCallback(state, "auth-code-1") }
+                }
+
+            assertTrue(outcome.isFailure, "callback must fail when no email can be resolved")
+            assertTrue(
+                outcome.exceptionOrNull() is GmailOAuthException,
+                "callback must fail with a GmailOAuthException, got: ${outcome.exceptionOrNull()}",
+            )
+            assertTrue(
+                warnEvents.any { it.level == Level.WARN && it.formattedMessage.contains("status=DEGRADED") },
+                "total email resolution failure must log a status=DEGRADED warning, got: ${warnEvents.map { it.formattedMessage }}",
+            )
         }
+
+    private suspend fun <T> captureOAuthServiceLogs(block: suspend () -> T): Pair<T, List<ILoggingEvent>> {
+        val logger = LoggerFactory.getLogger(GmailOAuthService::class.java) as ch.qos.logback.classic.Logger
+        val appender = ListAppender<ILoggingEvent>()
+        appender.start()
+        logger.addAppender(appender)
+        try {
+            return block() to appender.list.toList()
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
 }

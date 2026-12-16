@@ -88,21 +88,24 @@ class GmailService(
                     ?: throw GmailNotFoundException(
                         "Attachment $safeAttachmentId was not found in message $safeMessageId",
                     )
-            if (metadata.sizeBytes > MAX_ATTACHMENT_BYTES) {
+            if (!attachmentExtractor.isSupportedMimeType(metadata.mimeType)) {
+                attachmentExtractor.unsupportedResult(metadata)
+            } else if (metadata.sizeBytes > MAX_ATTACHMENT_BYTES) {
                 throw GmailAttachmentTooLargeException(
                     "Attachment '${metadata.filename}' declares ${metadata.sizeBytes} bytes, exceeding the " +
                         "${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB cap; refusing to download it",
                 )
+            } else {
+                val resource = apiClient.getAttachment(accessToken, safeMessageId, safeAttachmentId)
+                val decoded = decodeAttachmentData(resource.data)
+                if (decoded.size > MAX_ATTACHMENT_BYTES) {
+                    throw GmailAttachmentTooLargeException(
+                        "Attachment '${metadata.filename}' decoded to ${decoded.size} bytes, exceeding the " +
+                            "${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB cap; refusing to decode it",
+                    )
+                }
+                attachmentExtractor.extract(metadata, decoded)
             }
-            val resource = apiClient.getAttachment(accessToken, safeMessageId, safeAttachmentId)
-            val decoded = decodeAttachmentData(resource.data)
-            if (decoded.size > MAX_ATTACHMENT_BYTES) {
-                throw GmailAttachmentTooLargeException(
-                    "Attachment '${metadata.filename}' decoded to ${decoded.size} bytes, exceeding the " +
-                        "${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB cap; refusing to decode it",
-                )
-            }
-            attachmentExtractor.extract(metadata, decoded)
         }
 
     // ---- reversible organization (O1–O5) ----
@@ -229,7 +232,7 @@ class GmailService(
         if (messageIds.isEmpty()) {
             throw GmailValidationException("$operation requires at least one messageId")
         }
-        val distinct = messageIds.map { requireNotBlank(it, "messageId", operation) }.distinct()
+        val distinct = messageIds.map { requireSafeId(it, "messageId", operation) }.distinct()
         if (distinct.size > MAX_BATCH_MESSAGE_IDS) {
             throw GmailValidationException(
                 "$operation accepts at most $MAX_BATCH_MESSAGE_IDS distinct message IDs per call (got ${distinct.size})",
@@ -267,10 +270,12 @@ class GmailService(
     private fun requireSafeId(
         value: String,
         fieldName: String,
+        operation: String = "gmail resource lookup",
     ): String {
-        val trimmed = requireNotBlank(value, fieldName, "gmail resource lookup")
-        if (trimmed.any { it.isWhitespace() || it in "/?#&" }) {
-            throw GmailValidationException("$fieldName must not contain whitespace or URL-special characters")
+        val trimmed = requireNotBlank(value, fieldName, operation)
+        val safeCharset = trimmed.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
+        if (!safeCharset) {
+            throw GmailValidationException("$fieldName must contain only letters, digits, hyphens, or underscores")
         }
         return trimmed
     }

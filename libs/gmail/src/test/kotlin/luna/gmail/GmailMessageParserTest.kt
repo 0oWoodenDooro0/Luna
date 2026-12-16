@@ -175,6 +175,49 @@ class GmailMessageParserTest {
     }
 
     @Test
+    fun parseThreadTruncationKeepsUntrustedDelimitersBalanced() {
+        val thread =
+            GmailThreadDto(
+                id = "thread-1",
+                messages =
+                    List(6) { index ->
+                        messageWithPayload(
+                            part(mimeType = "text/plain", bodyData = b64("Message $index " + "y".repeat(5_000))),
+                        ).copy(id = "msg-$index")
+                    },
+            )
+
+        val detail = parser.parseThread(thread)
+
+        assertTrue(detail.truncated, "overlong thread must set truncated")
+        assertTrue(detail.combinedText.length <= MAX_THREAD_TEXT_CHARS, "combined text must stay within the cap")
+        assertBalancedUntrustedDelimiters(detail.combinedText, "truncated thread text")
+        assertTrue(detail.combinedText.contains("thread text truncated"), "truncation marker must be visible")
+    }
+
+    @Test
+    fun parseMessageBodyTruncationKeepsUntrustedDelimitersBalanced() {
+        val detail = parser.parseMessage(messageWithPayload(part(mimeType = "text/plain", bodyData = b64("x".repeat(9_000)))))
+
+        assertTrue(detail.bodyTruncated, "overlong body must set bodyTruncated")
+        assertBalancedUntrustedDelimiters(detail.formattedText, "truncated message rendering")
+    }
+
+    @Test
+    fun renderAttachmentKeepsTruncatedExtractionTextDelimitersBalanced() {
+        val extractor = GmailAttachmentExtractor()
+        val extraction =
+            extractor.extract(
+                GmailAttachmentMetadata("att-1", "big.txt", "text/plain", 20_000L),
+                ByteArray(20_000) { 'z'.code.toByte() },
+            )
+
+        assertTrue(extraction.truncated, "20k-char text must be capped and flagged truncated")
+        assertTrue(extraction.text!!.length <= MAX_EXTRACTED_CHARS, "extracted text must stay within $MAX_EXTRACTED_CHARS chars")
+        assertBalancedUntrustedDelimiters(parser.renderAttachment(extraction), "truncated attachment rendering")
+    }
+
+    @Test
     fun parseThreadKeepsShortThreadsUntruncated() {
         val thread =
             GmailThreadDto(
@@ -229,6 +272,8 @@ class GmailMessageParserTest {
             )
         assertTrue(text.contains(UNTRUSTED_EMAIL_CONTENT_OPEN), "extracted text must sit inside untrusted delimiters")
         assertTrue(text.contains("content here"), "extracted text must be present")
+        assertTrue(text.contains("doc.txt"), "filename must be carried inside the untrusted region")
+        assertBalancedUntrustedDelimiters(text, "supported attachment rendering")
 
         val unsupported =
             parser.renderAttachment(
@@ -242,7 +287,21 @@ class GmailMessageParserTest {
                 ),
             )
         assertTrue(unsupported.contains("Unsupported attachment format"), "unsupported notice must be reported")
-        assertFalse(unsupported.contains(UNTRUSTED_EMAIL_CONTENT_OPEN), "unsupported notice has no untrusted text region")
+        assertTrue(
+            unsupported.contains(UNTRUSTED_EMAIL_CONTENT_OPEN),
+            "unsupported rendering must still fence the sender-controlled filename and MIME type",
+        )
+        assertTrue(unsupported.contains("image.png"), "filename must remain visible inside the untrusted region")
+        assertBalancedUntrustedDelimiters(unsupported, "unsupported attachment rendering")
+    }
+
+    private fun assertBalancedUntrustedDelimiters(
+        text: String,
+        context: String,
+    ) {
+        val opens = text.split(UNTRUSTED_EMAIL_CONTENT_OPEN).size - 1
+        val closes = text.split(UNTRUSTED_EMAIL_CONTENT_CLOSE).size - 1
+        assertEquals(opens, closes, "$context: untrusted delimiters must be balanced (opens=$opens, closes=$closes)")
     }
 
     private fun messageWithPayload(

@@ -99,6 +99,17 @@ class GmailServiceReadTest {
         }
 
     @Test
+    fun readOperationsRejectPathTraversalStyleResourceIds() =
+        runTest {
+            harness.seedBinding()
+
+            assertFailsWith<GmailValidationException>("getMessage must reject ids containing dots") {
+                harness.service.getMessage("owner-1", "msg..id")
+            }
+            assertTrue(harness.apiStub.requests.isEmpty(), "path-unsafe resource ids must never reach the Gmail API")
+        }
+
+    @Test
     fun getThreadReturnsCombinedCappedText() =
         runTest {
             harness.seedBinding()
@@ -160,6 +171,21 @@ class GmailServiceReadTest {
             }
             val attachmentRequests = harness.apiStub.requests.filter { it.url.encodedPath.contains("/attachments/") }
             assertTrue(attachmentRequests.isEmpty(), "oversized attachment must never be downloaded")
+        }
+
+    @Test
+    fun unsupportedBinaryAttachmentIsNotDownloaded() =
+        runTest {
+            harness.seedBinding()
+            harness.apiStub.messageBody =
+                """{"id":"m1","payload":{"mimeType":"multipart/mixed","parts":[{"mimeType":"application/zip","filename":"archive.zip","body":{"attachmentId":"att-zip","size":1024}}]}}"""
+
+            val extraction = harness.service.getAttachment("owner-1", "m1", "att-zip")
+
+            assertFalse(extraction.supported, "unsupported binary attachment must report supported=false")
+            assertEquals("att-zip", extraction.attachmentId, "unsupported result must identify the attachment")
+            val attachmentRequests = harness.apiStub.requests.filter { it.url.encodedPath.contains("/attachments/") }
+            assertTrue(attachmentRequests.isEmpty(), "unsupported binary attachment must never be downloaded or decoded")
         }
 
     @Test

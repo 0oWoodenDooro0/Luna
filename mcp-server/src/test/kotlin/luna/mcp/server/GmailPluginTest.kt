@@ -257,8 +257,16 @@ class GmailPluginTest {
 
             assertFalse(output.isError, "gmail_get_message must succeed, got: ${output.text}")
             assertEquals("m1", payload.text("id"), "gmail_get_message must echo the message ID")
-            assertEquals("alice@example.com", payload.text("from"), "gmail_get_message must surface the From header")
-            assertEquals("Quarterly report", payload.text("subject"), "gmail_get_message must surface the Subject header")
+            assertNull(payload["from"], "gmail_get_message must not expose the raw From header outside untrusted delimiters")
+            assertNull(payload["subject"], "gmail_get_message must not expose the raw Subject header outside untrusted delimiters")
+            assertTrue(
+                payload.text("content")!!.contains("alice@example.com"),
+                "gmail_get_message must surface the From header inside the untrusted region",
+            )
+            assertTrue(
+                payload.text("content")!!.contains("Quarterly report"),
+                "gmail_get_message must surface the Subject header inside the untrusted region",
+            )
             assertTrue(
                 payload.text("content")!!.contains("Hello World"),
                 "gmail_get_message must include the decoded plain-text body",
@@ -266,7 +274,11 @@ class GmailPluginTest {
             val attachments = payload["attachments"]!!.jsonArray
             assertEquals(1, attachments.size, "gmail_get_message must report one attachment")
             assertEquals("att1", attachments[0].jsonObject.text("attachment_id"), "Attachment ID must round-trip")
-            assertEquals("note.txt", attachments[0].jsonObject.text("filename"), "Attachment filename must round-trip")
+            val filename = attachments[0].jsonObject.text("filename")!!
+            assertTrue(
+                filename.contains("<<<UNTRUSTED_EMAIL_CONTENT>>>") && filename.contains("note.txt"),
+                "Attachment filename must be wrapped in untrusted markers, got: $filename",
+            )
         }
 
     @Test
@@ -289,7 +301,11 @@ class GmailPluginTest {
 
             assertFalse(output.isError, "gmail_get_attachment must succeed for text/plain, got: ${output.text}")
             assertTrue(payload.bool("supported"), "text/plain attachments must be supported")
-            assertEquals("note.txt", payload.text("filename"), "gmail_get_attachment must report the filename")
+            assertNull(payload["filename"], "gmail_get_attachment must not expose the raw filename outside untrusted delimiters")
+            assertTrue(
+                payload.text("content")!!.contains("note.txt"),
+                "gmail_get_attachment must surface the filename inside the untrusted region",
+            )
             assertTrue(
                 payload.text("content")!!.contains("<<<UNTRUSTED_EMAIL_CONTENT>>>"),
                 "gmail_get_attachment must wrap extracted text in untrusted markers",
@@ -343,6 +359,31 @@ class GmailPluginTest {
                 oversized.text.contains("at most 20"),
                 "The oversized-list error must state the cap, got: ${oversized.text}",
             )
+        }
+
+    @Test
+    fun `batch tools reject blank message id entries`() =
+        runTest {
+            harness.seedBinding()
+            val handler = McpProtocolHandler(plugins = listOf(newPlugin()))
+
+            val markRead =
+                callTool(
+                    handler,
+                    ownerAuth,
+                    GmailPlugin.TOOL_MARK_READ,
+                    buildJsonObject { put("message_ids", stringArrayOf(listOf("msg-1", "   "))) },
+                )
+            assertTrue(markRead.isError, "A blank message id entry must be rejected by gmail_mark_read, got: ${markRead.text}")
+
+            val trash =
+                callTool(
+                    handler,
+                    ownerAuth,
+                    GmailPlugin.TOOL_TRASH,
+                    buildJsonObject { put("message_ids", stringArrayOf(listOf("msg-1", "  "))) },
+                )
+            assertTrue(trash.isError, "A blank message id entry must be rejected by gmail_trash, got: ${trash.text}")
         }
 
     @Test

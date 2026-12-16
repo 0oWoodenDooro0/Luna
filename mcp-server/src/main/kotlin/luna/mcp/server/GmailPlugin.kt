@@ -22,6 +22,7 @@ import luna.gmail.GmailTransientException
 import luna.gmail.GmailUnauthorizedException
 import luna.gmail.GmailValidationException
 import luna.gmail.MAX_BATCH_MESSAGE_IDS
+import org.slf4j.LoggerFactory
 import java.time.ZoneId
 
 /**
@@ -39,6 +40,8 @@ class GmailPlugin(
     private val messageParser: GmailMessageParser,
     private val timezone: ZoneId = ZoneId.of(DEFAULT_GMAIL_TIMEZONE),
 ) : McpServerPlugin {
+    private val logger = LoggerFactory.getLogger(GmailPlugin::class.java)
+
     override val name: String = "gmail"
 
     override fun isEnabledFor(auth: McpAuthContext): Boolean = !auth.ownerId.isNullOrBlank()
@@ -334,7 +337,15 @@ class GmailPlugin(
      * authorization link the assistant can hand to the user verbatim.
      */
     private suspend fun authorizationRequiredResult(ownerId: String): McpToolResult {
-        val link = runCatching { gmailOAuthService.createAuthorizationLink(ownerId) }.getOrNull()
+        val link =
+            runCatching { gmailOAuthService.createAuthorizationLink(ownerId) }
+                .onFailure { exception ->
+                    logger.warn(
+                        "Gmail authorization link creation failed status=DEGRADED ownerId={}; returning an error instead of a connect link",
+                        ownerId,
+                        exception,
+                    )
+                }.getOrNull()
         if (link == null) {
             return McpToolResult.Text(
                 text =
@@ -415,8 +426,12 @@ class GmailPlugin(
                 val primitive =
                     item as? JsonPrimitive
                         ?: throw GmailValidationException("Argument '$key' must contain only strings")
-                primitive.content.trim()
-            }.filter { it.isNotEmpty() }
+                val value = primitive.content.trim()
+                if (value.isEmpty()) {
+                    throw GmailValidationException("Argument '$key' must not contain blank entries")
+                }
+                value
+            }
     }
 
     companion object {

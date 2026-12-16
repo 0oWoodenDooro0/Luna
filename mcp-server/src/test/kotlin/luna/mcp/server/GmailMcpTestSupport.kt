@@ -63,7 +63,7 @@ internal class GmailMcpGoogleStub {
     val requests = mutableListOf<HttpRequestData>()
     var tokenStatus: HttpStatusCode = HttpStatusCode.OK
     var tokenBody: String =
-        """{"access_token":"$GMAIL_MCP_TEST_ACCESS_TOKEN","expires_in":3600,"refresh_token":"$GMAIL_MCP_TEST_REFRESH_TOKEN","scope":"openid https://mail.google.com/","token_type":"Bearer"}"""
+        """{"access_token":"$GMAIL_MCP_TEST_ACCESS_TOKEN","expires_in":3600,"refresh_token":"$GMAIL_MCP_TEST_REFRESH_TOKEN","scope":"https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email","token_type":"Bearer"}"""
     var userinfoStatus: HttpStatusCode = HttpStatusCode.OK
     var userinfoBody: String = """{"email":"bound@example.com","verified_email":true}"""
     var profileStatus: HttpStatusCode = HttpStatusCode.OK
@@ -83,7 +83,7 @@ internal class GmailMcpGoogleStub {
                     respond(userinfoBody, userinfoStatus, GMAIL_MCP_TEST_JSON_HEADERS)
                 }
 
-                request.method == HttpMethod.Get && path == GMAIL_MCP_TEST_BASE_PATH -> {
+                request.method == HttpMethod.Get && path == "$GMAIL_MCP_TEST_BASE_PATH/profile" -> {
                     respond(profileBody, profileStatus, GMAIL_MCP_TEST_JSON_HEADERS)
                 }
 

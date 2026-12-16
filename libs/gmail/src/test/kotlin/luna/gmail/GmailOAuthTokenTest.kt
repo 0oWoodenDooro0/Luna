@@ -294,6 +294,36 @@ class GmailOAuthTokenTest {
         }
 
     @Test
+    fun `disconnect logs a DEGRADED warning carrying the cause when the revoke endpoint throws`() =
+        runTest {
+            seedBinding("owner-1")
+            stub.revokeException = IllegalStateException("revoke endpoint exploded")
+
+            val logger = LoggerFactory.getLogger(GmailOAuthService::class.java) as ch.qos.logback.classic.Logger
+            val appender = ListAppender<ILoggingEvent>()
+            appender.start()
+            logger.addAppender(appender)
+            try {
+                service().disconnect("owner-1")
+            } finally {
+                logger.detachAppender(appender)
+            }
+
+            assertFalse(
+                service().getAccountStatus("owner-1").bound,
+                "the binding must be deleted even when the revoke call throws",
+            )
+            assertTrue(
+                appender.list.any {
+                    it.level == Level.WARN &&
+                        it.formattedMessage.contains("status=DEGRADED") &&
+                        it.throwableProxy?.message?.contains("revoke endpoint exploded") == true
+                },
+                "revocation exception must be logged as a status=DEGRADED warning carrying the cause, got: ${appender.list.map { it.formattedMessage }}",
+            )
+        }
+
+    @Test
     fun `disconnect is a no-op for an unbound owner`() =
         runTest {
             service().disconnect("owner-1")

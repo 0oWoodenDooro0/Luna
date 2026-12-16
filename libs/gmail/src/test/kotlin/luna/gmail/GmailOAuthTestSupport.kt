@@ -63,13 +63,16 @@ internal class GoogleStub {
     var tokenStatus: HttpStatusCode = HttpStatusCode.OK
     var tokenBody: String =
         """
-        {"access_token":"$TEST_ACCESS_TOKEN","expires_in":3600,"refresh_token":"$TEST_REFRESH_TOKEN","scope":"openid https://www.googleapis.com/auth/userinfo.email https://mail.google.com/","token_type":"Bearer"}
+        {"access_token":"$TEST_ACCESS_TOKEN","expires_in":3600,"refresh_token":"$TEST_REFRESH_TOKEN","scope":"https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email","token_type":"Bearer"}
         """.trimIndent()
     var userinfoStatus: HttpStatusCode = HttpStatusCode.OK
     var userinfoBody: String = """{"email":"user@example.com","verified_email":true}"""
     var profileStatus: HttpStatusCode = HttpStatusCode.OK
     var profileBody: String = """{"emailAddress":"profile@example.com","messagesTotal":1}"""
     var revokeStatus: HttpStatusCode = HttpStatusCode.OK
+
+    /** When set, the revoke endpoint throws this exception instead of responding. */
+    var revokeException: Exception? = null
 
     fun engine(): MockEngine =
         MockEngine { request ->
@@ -83,11 +86,12 @@ internal class GoogleStub {
                     respond(userinfoBody, userinfoStatus, TEST_JSON_HEADERS)
                 }
 
-                request.method == HttpMethod.Get && request.url.encodedPath == "/gmail/v1/users/me" -> {
+                request.method == HttpMethod.Get && request.url.encodedPath == "/gmail/v1/users/me/profile" -> {
                     respond(profileBody, profileStatus, TEST_JSON_HEADERS)
                 }
 
                 request.method == HttpMethod.Post && request.url.encodedPath == "/revoke" -> {
+                    revokeException?.let { throw it }
                     respond("", revokeStatus, TEST_JSON_HEADERS)
                 }
 

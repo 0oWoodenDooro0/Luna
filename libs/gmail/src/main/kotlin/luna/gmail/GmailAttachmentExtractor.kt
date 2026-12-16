@@ -28,6 +28,26 @@ private const val MAX_ATTACHMENT_MB = MAX_ATTACHMENT_BYTES / (1024 * 1024)
 class GmailAttachmentExtractor {
     private val logger = LoggerFactory.getLogger(GmailAttachmentExtractor::class.java)
 
+    /** Reports whether the attachment's declared MIME type is on the text-extraction allowlist. */
+    fun isSupportedMimeType(mimeType: String?): Boolean = isSupportedNormalizedMimeType(normalizeMimeType(mimeType))
+
+    /**
+     * Builds the structured unsupported-format result for [metadata] without downloading or
+     * decoding any bytes. The declared MIME type is not echoed into the notice because it is
+     * sender-controlled; the untrusted-content rendering carries it inside the delimiter fence.
+     */
+    fun unsupportedResult(metadata: GmailAttachmentMetadata): GmailAttachmentExtraction {
+        val normalizedMime = normalizeMimeType(metadata.mimeType)
+        return GmailAttachmentExtraction(
+            attachmentId = metadata.attachmentId,
+            filename = metadata.filename,
+            mimeType = normalizedMime,
+            sizeBytes = metadata.sizeBytes,
+            supported = false,
+            notice = "Unsupported attachment format; binary content was not decoded. Download it from Gmail directly.",
+        )
+    }
+
     /** Extracts text from [rawBytes] for the given attachment metadata, enforcing the 5 MB cap first. */
     fun extract(
         metadata: GmailAttachmentMetadata,
@@ -35,7 +55,7 @@ class GmailAttachmentExtractor {
     ): GmailAttachmentExtraction {
         if (metadata.sizeBytes > MAX_ATTACHMENT_BYTES) {
             throw GmailAttachmentTooLargeException(
-                "Attachment '${metadata.filename}' declares $metadata.sizeBytes bytes, exceeding the " +
+                "Attachment '${metadata.filename}' declares ${metadata.sizeBytes} bytes, exceeding the " +
                     "$MAX_ATTACHMENT_MB MB cap; refusing to download or decode it",
             )
         }
@@ -46,17 +66,8 @@ class GmailAttachmentExtractor {
             )
         }
         val normalizedMime = normalizeMimeType(metadata.mimeType)
-        if (!isSupportedMimeType(normalizedMime)) {
-            return GmailAttachmentExtraction(
-                attachmentId = metadata.attachmentId,
-                filename = metadata.filename,
-                mimeType = normalizedMime,
-                sizeBytes = metadata.sizeBytes,
-                supported = false,
-                notice =
-                    "Unsupported attachment format '$normalizedMime'; binary content was not decoded. " +
-                        "Download it from Gmail directly.",
-            )
+        if (!isSupportedNormalizedMimeType(normalizedMime)) {
+            return unsupportedResult(metadata)
         }
         return if (normalizedMime == PDF_MIME) extractPdf(metadata, rawBytes, normalizedMime) else extractText(metadata, rawBytes)
     }
@@ -143,7 +154,7 @@ class GmailAttachmentExtractor {
         }
     }
 
-    private fun isSupportedMimeType(normalizedMime: String): Boolean =
+    private fun isSupportedNormalizedMimeType(normalizedMime: String): Boolean =
         normalizedMime.startsWith("text/") ||
             normalizedMime == "application/json" ||
             normalizedMime == "application/xml" ||

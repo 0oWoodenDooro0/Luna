@@ -364,6 +364,10 @@ class GmailOAuthService(
             return profileEmail
         }
 
+        logger.warn(
+            "Gmail account email resolution failed status=DEGRADED; both the userinfo and Gmail profile endpoints " +
+                "degraded or returned no address (see the preceding endpoint warnings for causes)",
+        )
         throw GmailOAuthException(
             "Authorization succeeded but the account email could not be resolved from the userinfo or Gmail profile endpoints",
         )
@@ -380,12 +384,18 @@ class GmailOAuthService(
                     header(HttpHeaders.Authorization, "Bearer $accessToken")
                 }
             if (!response.status.isSuccess()) {
+                logger.warn(
+                    "Gmail email endpoint returned an error status status=DEGRADED endpoint={} httpStatus={}",
+                    endpoint,
+                    response.status.value,
+                )
                 return null
             }
             extract(response.bodyAsText())
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (exception: Exception) {
+            logger.warn("Gmail email endpoint call failed status=DEGRADED endpoint={}", endpoint, exception)
             null
         }
 
@@ -401,6 +411,7 @@ class GmailOAuthService(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (exception: Exception) {
+            logger.warn("Gmail token revocation call failed status=DEGRADED", exception)
             false
         }
 
@@ -469,9 +480,9 @@ private const val GOOGLE_AUTHORIZE_ENDPOINT = "https://accounts.google.com/o/oau
 private const val GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 private const val GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
 private const val GOOGLE_USERINFO_ENDPOINT = "https://www.googleapis.com/oauth2/v2/userinfo"
-private const val GMAIL_PROFILE_ENDPOINT = "https://gmail.googleapis.com/gmail/v1/users/me"
+private const val GMAIL_PROFILE_ENDPOINT = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
 private const val ERROR_INVALID_GRANT = "invalid_grant"
-private const val SCOPE = "openid https://www.googleapis.com/auth/userinfo.email https://mail.google.com/"
+private const val SCOPE = "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email"
 private const val STATE_TTL_MS = 10 * 60 * 1000L
 private const val TOKEN_REFRESH_MARGIN_MS = 60 * 1000L
 private const val TOKEN_BYTES = 32

@@ -11,6 +11,7 @@ import luna.gmail.GmailAttachmentExtraction
 import luna.gmail.GmailAuthorizationLink
 import luna.gmail.GmailLabelSummary
 import luna.gmail.GmailMessageDetail
+import luna.gmail.GmailMessageParser
 import luna.gmail.GmailMessageSearchResults
 import luna.gmail.GmailMutationResult
 import luna.gmail.GmailThreadDetail
@@ -22,9 +23,10 @@ import java.time.format.DateTimeFormatter
 /**
  * JSON Schema definitions and result envelopes for the 18 GmailPlugin MCP tools.
  *
- * Every tool result is a JSON object so callers can branch on `status`. Email-derived text is only
- * ever carried inside fields produced by [luna.gmail.GmailMessageParser], which already wraps it in
- * the Untrusted Email Content delimiters.
+ * Every tool result is a JSON object so callers can branch on `status`. Attacker-controlled
+ * email content (headers, bodies, snippets, filenames, MIME types, label names) is only ever
+ * carried inside [GmailMessageParser.wrapUntrustedContent]-fenced regions or the parser's
+ * Untrusted Email Content renderings — never as a raw structural field.
  */
 internal object GmailToolSchemas {
     // ---- schemas ----
@@ -211,11 +213,6 @@ internal object GmailToolSchemas {
             put("id", detail.id)
             put("thread_id", detail.threadId)
             putJsonArray("label_ids") { detail.labelIds.forEach { add(JsonPrimitive(it)) } }
-            put("from", detail.from)
-            put("to", detail.to)
-            put("cc", detail.cc)
-            put("subject", detail.subject)
-            put("date", detail.date)
             put("body_truncated", detail.bodyTruncated)
             put("content", detail.formattedText)
             putJsonArray("attachments") {
@@ -223,8 +220,8 @@ internal object GmailToolSchemas {
                     add(
                         buildJsonObject {
                             put("attachment_id", metadata.attachmentId)
-                            put("filename", metadata.filename)
-                            put("mime_type", metadata.mimeType)
+                            put("filename", GmailMessageParser.wrapUntrustedContent(metadata.filename))
+                            put("mime_type", GmailMessageParser.wrapUntrustedContent(metadata.mimeType))
                             put("size_bytes", metadata.sizeBytes)
                         },
                     )
@@ -248,8 +245,6 @@ internal object GmailToolSchemas {
         buildJsonObject {
             put("status", "ok")
             put("attachment_id", extraction.attachmentId)
-            put("filename", extraction.filename)
-            put("mime_type", extraction.mimeType)
             put("size_bytes", extraction.sizeBytes)
             put("supported", extraction.supported)
             put("truncated", extraction.truncated)
@@ -266,7 +261,7 @@ internal object GmailToolSchemas {
     fun labelToJson(label: GmailLabelSummary): JsonObject =
         buildJsonObject {
             put("id", label.id)
-            put("name", label.name)
+            put("name", GmailMessageParser.wrapUntrustedContent(label.name))
             put("type", label.type)
             put("message_count", label.messageCount)
             put("unread_count", label.unreadCount)
