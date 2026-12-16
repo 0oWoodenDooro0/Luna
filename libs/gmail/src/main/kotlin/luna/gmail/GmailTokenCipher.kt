@@ -49,7 +49,7 @@ class GmailTokenCipher(
                 throw IllegalArgumentException("Malformed base64 encrypted token payload", e)
             }
 
-        if (combined.size <= IV_BYTES + TAG_BYTES) {
+        if (combined.size < IV_BYTES + TAG_BYTES) {
             throw IllegalArgumentException("Encrypted token payload is truncated")
         }
 
