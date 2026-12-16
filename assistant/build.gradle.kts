@@ -32,6 +32,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
 
+    // Markdown parsing (LINE Flex rendering)
+    implementation(libs.commonmark)
+    implementation(libs.commonmark.ext.gfm.tables)
+    implementation(libs.commonmark.ext.gfm.strikethrough)
+
     // Internal Shared Libraries (zero Kord/Discord, zero mcp-server/ledger/portfolio/mcp-data)
     implementation(project(":libs:config"))
     implementation(project(":libs:sqlite"))

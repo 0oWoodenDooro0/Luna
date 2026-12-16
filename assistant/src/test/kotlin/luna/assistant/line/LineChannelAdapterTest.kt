@@ -187,6 +187,47 @@ class LineChannelAdapterTest {
         }
 
     @Test
+    fun `markdown replies are delivered as flex bubbles`() =
+        runTest {
+            val engine = FakeTurnEngine(OutboundReply("# 標題\n\n**重要** 內容"))
+            val api = ApiStub(testScheduler)
+            val adapter = LineChannelAdapter(engine, api.client, CoroutineScope(coroutineContext))
+
+            adapter.dispatch(textEvent(replyToken = "rtok-1", text = "hello"))
+            testScheduler.advanceUntilIdle()
+
+            val replyJson = Json.parseToJsonElement(api.requests[1].body).jsonObject
+            val messages = replyJson["messages"]!!.jsonArray
+            assertEquals(1, messages.size, "A single Markdown reply must produce one Flex bubble")
+            val message = messages[0].jsonObject
+            assertEquals("flex", message["type"]?.jsonPrimitive?.content, "Markdown replies must render as Flex messages")
+            assertTrue(
+                message["altText"]?.jsonPrimitive?.content?.isNotBlank() == true,
+                "Flex bubbles must carry a non-blank altText",
+            )
+            assertTrue(
+                message["contents"]?.jsonObject?.containsKey("type") == true,
+                "Flex bubbles must carry contents",
+            )
+        }
+
+    @Test
+    fun `markdown-free replies stay native text`() =
+        runTest {
+            val engine = FakeTurnEngine(OutboundReply("純粹文字回覆"))
+            val api = ApiStub(testScheduler)
+            val adapter = LineChannelAdapter(engine, api.client, CoroutineScope(coroutineContext))
+
+            adapter.dispatch(textEvent(text = "hello"))
+            testScheduler.advanceUntilIdle()
+
+            val replyJson = Json.parseToJsonElement(api.requests[1].body).jsonObject
+            val message = replyJson["messages"]!!.jsonArray[0].jsonObject
+            assertEquals("text", message["type"]?.jsonPrimitive?.content, "Markdown-free replies must stay native text")
+            assertEquals("純粹文字回覆", message["text"]?.jsonPrimitive?.content, "Native text must be delivered unchanged")
+        }
+
+    @Test
     fun `text event without reply token delivers via push`() =
         runTest {
             val engine = FakeTurnEngine()

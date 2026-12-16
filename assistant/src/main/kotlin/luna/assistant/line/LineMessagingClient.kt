@@ -68,21 +68,54 @@ class LineMessagingClient(
     }
 
     /**
-     * Delivers [text] to [userId], chunked to the LINE 5,000-character limit and batched five
-     * messages per request. The first batch uses [replyToken] when present; a failed reply degrades
-     * that batch to push, and every later batch goes through push directly.
+     * Delivers [text] to [userId] through [sendMessagesWithPushFallback], chunked to the LINE
+     * 5,000-character limit.
      */
     suspend fun sendReplyWithPushFallback(
         replyToken: String?,
         userId: String,
         text: String,
     ) {
-        val batches = LineMessageChunker.batchChunks(LineMessageChunker.chunk(text))
-        if (batches.isEmpty()) return
+        sendMessagesWithPushFallback(
+            replyToken,
+            userId,
+            LineMessageChunker.chunk(text).map { LineOutboundMessage.Text(it) },
+        )
+    }
+
+    /**
+     * Delivers [messages] to [userId] in batches of at most [LineMessageChunker.MAX_MESSAGES_PER_REQUEST].
+     * The first batch uses [replyToken] when present. A rejected Flex batch (4xx) degrades to a
+     * chunked plain-text push with `status=DEGRADED` so content is never lost, while ambiguous
+     * failures (5xx or transport errors) on a Flex batch propagate as [LineMessagingException]
+     * instead of risking duplicate delivery. Text-only batches keep the legacy behavior of pushing
+     * the same batch whenever the reply attempt fails.
+     */
+    suspend fun sendMessagesWithPushFallback(
+        replyToken: String?,
+        userId: String,
+        messages: List<LineOutboundMessage>,
+    ) {
+        if (messages.isEmpty()) return
+        val batches = messages.chunked(LineMessageChunker.MAX_MESSAGES_PER_REQUEST)
         batches.forEachIndexed { index, batch ->
             val canReply = index == 0 && !replyToken.isNullOrBlank()
-            if (canReply && tryReply(replyToken!!, batch)) return@forEachIndexed
-            pushMessages(userId, batch)
+            if (!canReply) {
+                pushMessages(userId, batch)
+                return@forEachIndexed
+            }
+            val failure = replyMessages(replyToken!!, batch) ?: return@forEachIndexed
+            if (!batch.any { it is LineOutboundMessage.Flex }) {
+                pushMessages(userId, batch)
+                return@forEachIndexed
+            }
+            if (failure.ambiguous) {
+                throw LineMessagingException(
+                    if (failure.transport) LineMessagingException.Reason.TransportError else LineMessagingException.Reason.HttpError,
+                    "flex reply failed status=${failure.status} for $userId without plain-text fallback",
+                )
+            }
+            degradeFlexBatchToPlain(userId, batch, failure.status)
         }
     }
 
@@ -124,14 +157,24 @@ class LineMessagingClient(
         httpClient.close()
     }
 
-    private suspend fun tryReply(
+    /** Classifies a failed reply attempt; [replyMessages] returns `null` on success. */
+    private data class ReplyFailure(
+        val status: Int?,
+        val transport: Boolean,
+    ) {
+        /** True when delivery state is unknown (5xx or transport), so degrading could duplicate. */
+        val ambiguous: Boolean
+            get() = transport || status == null || status >= 500
+    }
+
+    private suspend fun replyMessages(
         replyToken: String,
-        texts: List<String>,
-    ): Boolean {
+        batch: List<LineOutboundMessage>,
+    ): ReplyFailure? {
         val body =
             buildJsonObject {
                 put("replyToken", replyToken)
-                put("messages", textMessages(texts))
+                put("messages", messagePayloads(batch))
             }.toString()
         val response =
             runCatching {
@@ -142,23 +185,43 @@ class LineMessagingClient(
                 }
             }.getOrElse { cause ->
                 log.warn("LINE reply transport failure status=DEGRADED err={}", cause.message)
-                return false
+                return ReplyFailure(status = null, transport = true)
             }
-        if (!response.status.isSuccess()) {
-            log.warn("LINE reply rejected status=DEGRADED status={} err={}", response.status.value, response.bodyAsTextOrNull())
-            return false
+        if (response.status.isSuccess()) return null
+        log.warn("LINE reply rejected status=DEGRADED status={} err={}", response.status.value, response.bodyAsTextOrNull())
+        return ReplyFailure(status = response.status.value, transport = false)
+    }
+
+    private suspend fun degradeFlexBatchToPlain(
+        userId: String,
+        batch: List<LineOutboundMessage>,
+        status: Int?,
+    ) {
+        log.warn("LINE flex batch degraded to plain text status=DEGRADED status={} user={}", status, userId)
+        val chunks =
+            batch.flatMap { message ->
+                val text =
+                    when (message) {
+                        is LineOutboundMessage.Text -> message.text
+                        is LineOutboundMessage.Flex -> message.fallbackText
+                    }
+                LineMessageChunker.chunk(text)
+            }
+        if (chunks.isEmpty()) {
+            log.warn("LINE flex batch had no deliverable fallback text status=DEGRADED user={}", userId)
+            return
         }
-        return true
+        LineMessageChunker.batchChunks(chunks).forEach { pushMessages(userId, it.map(LineOutboundMessage::Text)) }
     }
 
     private suspend fun pushMessages(
         userId: String,
-        texts: List<String>,
+        messages: List<LineOutboundMessage>,
     ) {
         val body =
             buildJsonObject {
                 put("to", userId)
-                put("messages", textMessages(texts))
+                put("messages", messagePayloads(messages))
             }.toString()
         val response =
             runCatching {
@@ -178,15 +241,7 @@ class LineMessagingClient(
         }
     }
 
-    private fun textMessages(texts: List<String>): JsonArray =
-        JsonArray(
-            texts.map { text ->
-                buildJsonObject {
-                    put("type", "text")
-                    put("text", text)
-                }
-            },
-        )
+    private fun messagePayloads(messages: List<LineOutboundMessage>): JsonArray = JsonArray(messages.map { it.toLinePayload() })
 
     private fun io.ktor.client.request.HttpRequestBuilder.authorization() {
         header(HttpHeaders.Authorization, "Bearer $channelAccessToken")
