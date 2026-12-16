@@ -219,7 +219,8 @@ class GeminiInteractionWithToolsTest {
                     }
 
                 assertEquals(2, callCount)
-                assertIs<InteractionExecutionResult.Error.Generic>(result)
+                assertIs<InteractionExecutionResult.Error.MaxTurnsExceeded>(result)
+                assertEquals(2, result.maxTurns)
                 assertEquals(AiTraceFailureCategory.PARSE_ERROR, result.failureCategory)
                 assertTrue(result.message.contains("maxTurns (2)"), "Expected maxTurns in error message: ${result.message}")
                 assertTrue(
@@ -353,5 +354,148 @@ class GeminiInteractionWithToolsTest {
             assertIs<InteractionExecutionResult.Error.Generic>(result)
             assertEquals(AiTraceFailureCategory.PARSE_ERROR, result.failureCategory)
             assertEquals("Missing required reason parameter", result.message)
+        }
+
+    @Test
+    fun `interactWithTools with gracefulWrapUpMessage summarizes after maxTurns tool rounds without executing extra tools`() =
+        runTest {
+            val recordedBodies = mutableListOf<JsonObject>()
+            var httpCalls = 0
+            val engine =
+                MockEngine { request ->
+                    recordedBodies.add(json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject)
+                    httpCalls++
+                    val body =
+                        when (httpCalls) {
+                            1 -> {
+                                """
+                                {
+                                  "id": "int-1",
+                                  "status": "completed",
+                                  "steps": [
+                                    {"type": "function_call", "call_id": "c-1", "name": "lookup_context", "arguments": {"q": "one"}}
+                                  ]
+                                }
+                                """.trimIndent()
+                            }
+
+                            2 -> {
+                                """
+                                {
+                                  "id": "int-2",
+                                  "status": "completed",
+                                  "steps": [
+                                    {"type": "function_call", "call_id": "c-2", "name": "lookup_context", "arguments": {"q": "two"}}
+                                  ]
+                                }
+                                """.trimIndent()
+                            }
+
+                            3 -> {
+                                """
+                                {
+                                  "id": "int-3",
+                                  "status": "completed",
+                                  "steps": [
+                                    {"type": "function_call", "call_id": "c-3", "name": "lookup_context", "arguments": {"q": "three"}},
+                                    {"type": "function_call", "call_id": "c-4", "name": "lookup_context", "arguments": {"q": "four"}}
+                                  ]
+                                }
+                                """.trimIndent()
+                            }
+
+                            else -> {
+                                """{"id": "int-4", "status": "completed", "output_text": "Processed one and two; reply to continue."}"""
+                            }
+                        }
+                    respond(
+                        content = body,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+
+            val client = GeminiInteractionClient(httpClient = createClient(engine), pollingDelayMs = 1L)
+            val executedCalls = mutableListOf<String>()
+            val result =
+                client.interactWithTools(
+                    baseUrl = "https://generativelanguage.googleapis.com",
+                    apiKey = "test-key",
+                    request = baseRequest(),
+                    options =
+                        ToolLoopOptions(
+                            maxTurns = 2,
+                            gracefulWrapUpMessage = "Step limit reached; summarize completed work.",
+                        ),
+                ) { call ->
+                    executedCalls.add(call.id)
+                    ToolExecutionOutcome.Result(buildJsonObject { put("ok", true) })
+                }
+
+            assertIs<InteractionExecutionResult.Success>(result)
+            assertEquals("Processed one and two; reply to continue.", result.text)
+            assertEquals(listOf("c-1", "c-2"), executedCalls, "Must execute exactly maxTurns real tool rounds and skip round 3")
+            assertEquals(4, httpCalls, "Expect 1 initial + 2 tool continuations + 1 wrap-up continuation")
+
+            val wrapUpInputs = recordedBodies[3]["input"]?.jsonArray ?: JsonArray(emptyList())
+            assertEquals(2, wrapUpInputs.size, "Wrap-up must supply a synthetic function_result for every pending call_id")
+            assertEquals("c-3", wrapUpInputs[0].jsonObject["call_id"]?.jsonPrimitive?.content)
+            assertEquals("c-4", wrapUpInputs[1].jsonObject["call_id"]?.jsonPrimitive?.content)
+            assertEquals(
+                "step_limit_reached",
+                wrapUpInputs[0]
+                    .jsonObject["result"]
+                    ?.jsonObject
+                    ?.get("status")
+                    ?.jsonPrimitive
+                    ?.content,
+            )
+        }
+
+    @Test
+    fun `interactWithTools with gracefulWrapUpMessage returns MaxTurnsExceeded if model still calls tools on wrap-up`() =
+        runTest {
+            var httpCalls = 0
+            val engine =
+                MockEngine {
+                    httpCalls++
+                    respond(
+                        content =
+                            """
+                            {
+                              "id": "int-$httpCalls",
+                              "status": "completed",
+                              "steps": [
+                                {"type": "function_call", "call_id": "c-$httpCalls", "name": "lookup_context", "arguments": {}}
+                              ]
+                            }
+                            """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+
+            val client = GeminiInteractionClient(httpClient = createClient(engine), pollingDelayMs = 1L)
+            var executedCount = 0
+            val result =
+                client.interactWithTools(
+                    baseUrl = "https://generativelanguage.googleapis.com",
+                    apiKey = "test-key",
+                    request = baseRequest(),
+                    options =
+                        ToolLoopOptions(
+                            maxTurns = 1,
+                            gracefulWrapUpMessage = "Step limit reached; summarize now.",
+                        ),
+                ) {
+                    executedCount++
+                    ToolExecutionOutcome.Result(buildJsonObject { put("ok", true) })
+                }
+
+            assertEquals(1, executedCount, "Must execute at most maxTurns=1 real tool round")
+            assertEquals(3, httpCalls, "Initial + 1 real continuation + 1 wrap-up continuation, then hard stop")
+            assertIs<InteractionExecutionResult.Error.MaxTurnsExceeded>(result)
+            assertEquals(1, result.maxTurns)
+            assertEquals(AiTraceFailureCategory.PARSE_ERROR, result.failureCategory)
         }
 }

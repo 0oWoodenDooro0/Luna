@@ -165,6 +165,16 @@ class PersonalAssistantEngine(
                 }
             }
 
+            is InteractionExecutionResult.Error.MaxTurnsExceeded -> {
+                logger.warn(
+                    "status=DEGRADED Gemini tool loop exceeded maxTurns={} for principal={}: {}",
+                    result.maxTurns,
+                    principal.id,
+                    result.message,
+                )
+                OutboundReply("抱歉，工具執行步驟過多，請縮小問題範圍後再試。", isError = true)
+            }
+
             is InteractionExecutionResult.Error -> {
                 logger.warn("status=DEGRADED Gemini turn failed for principal={}: {}", principal.id, result.message)
                 OutboundReply("抱歉，我暫時無法處理您的請求，請稍後再試。", isError = true)

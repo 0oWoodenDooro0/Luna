@@ -63,8 +63,8 @@ data class AssistantConfig(
         const val MIN_CONTEXT_TOKEN_BUDGET = 2_000
         const val DEFAULT_MAX_MCP_BINDINGS = 5
         const val MAX_MCP_BINDINGS_LIMIT = 20
-        const val DEFAULT_MAX_TOOL_STEPS = 6
-        const val MAX_TOOL_STEPS_LIMIT = 15
+        const val DEFAULT_MAX_TOOL_STEPS = 15
+        const val MAX_TOOL_STEPS_LIMIT = 30
         const val DEFAULT_TIMEZONE = "Asia/Taipei"
         const val DEFAULT_BUILTIN_MCP_URL = "http://mcp-server:8081/mcp"
         const val DEFAULT_BUILTIN_MCP_ALIAS = "luna"
