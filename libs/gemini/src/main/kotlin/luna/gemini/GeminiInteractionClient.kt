@@ -121,6 +121,27 @@ class GeminiInteractionClient(
         continuationStage: String = DEFAULT_CONTINUATION_STAGE,
         toolExecutor: suspend (GeminiInteractionFunctionCall) -> ToolExecutionOutcome,
     ): InteractionExecutionResult =
+        interactWithTools(
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            request = request,
+            traceContext = traceContext,
+            options = ToolLoopOptions(maxTurns = maxTurns, continuationStage = continuationStage),
+            toolExecutor = toolExecutor,
+        )
+
+    /**
+     * Executes an interaction with explicit [ToolLoopOptions] (supporting optional graceful
+     * step-limit wrap-up).
+     */
+    suspend fun interactWithTools(
+        baseUrl: String,
+        apiKey: String,
+        request: GeminiInteractionRequest,
+        traceContext: InteractionTraceContext = InteractionTraceContext(),
+        options: ToolLoopOptions,
+        toolExecutor: suspend (GeminiInteractionFunctionCall) -> ToolExecutionOutcome,
+    ): InteractionExecutionResult =
         traceSink.withSession(
             metadata = traceContext.metadata,
             secret = apiKey,
@@ -130,8 +151,7 @@ class GeminiInteractionClient(
                 apiKey = apiKey,
                 request = request,
                 traceContext = traceContext,
-                maxTurns = maxTurns,
-                continuationStage = continuationStage,
+                options = options,
                 toolExecutor = toolExecutor,
             )
         }

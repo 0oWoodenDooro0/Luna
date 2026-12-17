@@ -2,6 +2,8 @@ package luna.gemini
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 
 /**
@@ -26,6 +28,21 @@ sealed interface ToolExecutionOutcome {
 }
 
 /**
+ * Execution options controlling bounded multi-turn tool continuation in
+ * [GeminiInteractionClient.interactWithTools].
+ *
+ * When [gracefulWrapUpMessage] is non-blank, the loop executes up to [maxTurns] real tool rounds;
+ * if the model requests another tool call after exhausting the budget, the loop skips executing
+ * those extra tools and performs one final continuation supplying a synthetic `step_limit_reached`
+ * `function_result` with [gracefulWrapUpMessage] so the model can summarize completed progress.
+ */
+data class ToolLoopOptions(
+    val maxTurns: Int = GeminiInteractionClient.DEFAULT_MAX_TOOL_TURNS,
+    val continuationStage: String = GeminiInteractionClient.DEFAULT_CONTINUATION_STAGE,
+    val gracefulWrapUpMessage: String? = null,
+)
+
+/**
  * Cohesive collaborator owning the bounded multi-turn tool-continuation protocol for
  * [GeminiInteractionClient.interactWithTools].
  */
@@ -39,11 +56,11 @@ internal class GeminiInteractionToolLoop(
         apiKey: String,
         request: GeminiInteractionRequest,
         traceContext: InteractionTraceContext,
-        maxTurns: Int,
-        continuationStage: String,
+        options: ToolLoopOptions,
         toolExecutor: suspend (GeminiInteractionFunctionCall) -> ToolExecutionOutcome,
     ): InteractionExecutionResult {
-        val effectiveMaxTurns = maxTurns.coerceAtLeast(1)
+        val effectiveMaxTurns = options.maxTurns.coerceAtLeast(1)
+        val wrapUpMessage = options.gracefulWrapUpMessage?.trim()?.takeIf { it.isNotEmpty() }
         val declaredToolNames =
             request.tools
                 .orEmpty()
@@ -64,14 +81,24 @@ internal class GeminiInteractionToolLoop(
                 traceContext = traceContext,
             )
         var turnCount = 1
+        var executedToolRounds = 0
+        var wrapUpAttempted = false
 
         while (currentResult is InteractionExecutionResult.FunctionCall) {
-            if (turnCount >= effectiveMaxTurns) {
+            if (wrapUpMessage == null && turnCount >= effectiveMaxTurns) {
                 val msg = "Gemini interaction exceeded maxTurns ($effectiveMaxTurns) during tool continuation"
                 logger.warn("{} (interactionId={})", msg, currentResult.interactionId)
-                return InteractionExecutionResult.Error.Generic(
+                return InteractionExecutionResult.Error.MaxTurnsExceeded(
+                    maxTurns = effectiveMaxTurns,
                     message = msg,
-                    failureCategory = AiTraceFailureCategory.PARSE_ERROR,
+                )
+            }
+            if (wrapUpMessage != null && wrapUpAttempted) {
+                val msg = "Gemini interaction exceeded maxTurns ($effectiveMaxTurns) after graceful wrap-up"
+                logger.warn("{} (interactionId={})", msg, currentResult.interactionId)
+                return InteractionExecutionResult.Error.MaxTurnsExceeded(
+                    maxTurns = effectiveMaxTurns,
+                    message = msg,
                 )
             }
             if (currentResult.interactionId.isBlank()) {
@@ -92,6 +119,7 @@ internal class GeminiInteractionToolLoop(
                 )
             }
 
+            val shouldWrapUp = wrapUpMessage != null && executedToolRounds >= effectiveMaxTurns
             val functionResults = mutableListOf<GeminiInteractionInput>()
             for (call in functionCalls) {
                 if (call.name.isBlank() || call.id.isBlank()) {
@@ -109,6 +137,22 @@ internal class GeminiInteractionToolLoop(
                         message = msg,
                         failureCategory = AiTraceFailureCategory.PARSE_ERROR,
                     )
+                }
+
+                if (shouldWrapUp) {
+                    functionResults.add(
+                        GeminiInteractionInput.functionResult(
+                            name = call.name,
+                            callId = call.id,
+                            result =
+                                buildJsonObject {
+                                    put("isError", true)
+                                    put("status", STEP_LIMIT_REACHED_STATUS)
+                                    put("message", wrapUpMessage!!)
+                                },
+                        ),
+                    )
+                    continue
                 }
 
                 val outcome =
@@ -153,9 +197,21 @@ internal class GeminiInteractionToolLoop(
                 }
             }
 
-            turnCount++
+            val continuationVariant =
+                if (shouldWrapUp) {
+                    wrapUpAttempted = true
+                    logger.info(
+                        "Gemini interaction reached maxTurns ({}) tool rounds; requesting graceful wrap-up (interactionId={})",
+                        effectiveMaxTurns,
+                        currentResult.interactionId,
+                    )
+                    WRAP_UP_VARIANT
+                } else {
+                    executedToolRounds++
+                    turnCount++
+                    functionCalls.map { it.name }.distinct().joinToString(",")
+                }
             val continuationPayloadLength = functionResults.sumOf { it.result?.toString()?.length ?: 0 }
-            val continuationVariant = functionCalls.map { it.name }.distinct().joinToString(",")
             currentResult =
                 client.continueInteraction(
                     baseUrl = baseUrl,
@@ -172,7 +228,7 @@ internal class GeminiInteractionToolLoop(
                         ),
                     traceContext =
                         traceContext.copy(
-                            stage = continuationStage,
+                            stage = options.continuationStage,
                             variant = continuationVariant,
                             transcriptLength = baseTranscriptLength + continuationPayloadLength,
                         ),
@@ -180,5 +236,10 @@ internal class GeminiInteractionToolLoop(
         }
 
         return currentResult
+    }
+
+    companion object {
+        internal const val STEP_LIMIT_REACHED_STATUS = "step_limit_reached"
+        private const val WRAP_UP_VARIANT = "step_limit_wrap_up"
     }
 }

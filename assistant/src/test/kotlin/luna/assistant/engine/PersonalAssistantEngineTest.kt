@@ -219,7 +219,7 @@ class PersonalAssistantEngineTest {
         runTest {
             val llm =
                 FakeLlmPort { req, maxTurns, executor ->
-                    assertEquals(6, maxTurns, "maxTurns must match config.maxToolSteps")
+                    assertEquals(15, maxTurns, "maxTurns must match config.maxToolSteps")
                     val toolNames =
                         req.tools
                             .orEmpty()
@@ -491,7 +491,7 @@ class PersonalAssistantEngineTest {
                         ),
                     )
                 assertTrue(reply.isError, "Gemini error must return OutboundReply(isError = true)")
-                assertTrue(reply.text.isNotBlank(), "Error reply must include safe user-facing message")
+                assertEquals("抱歉，我暫時無法處理您的請求，請稍後再試。", reply.text)
             }
         }
 

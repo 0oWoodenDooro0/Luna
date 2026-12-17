@@ -116,4 +116,73 @@ class GeminiAssistantLlmPortTest {
                 "Turn 2 must NOT reuse turn 1 previous_interaction_id",
             )
         }
+
+    @Test
+    fun `gracefully wraps up when maxTurns tool rounds are exhausted`() =
+        runTest {
+            val capturedBodies = mutableListOf<String>()
+            var step = 0
+            val mockGemini =
+                HttpClient(
+                    MockEngine { request ->
+                        val body = (request.body as? TextContent)?.text.orEmpty()
+                        capturedBodies.add(body)
+                        step++
+                        val responseJson =
+                            when (step) {
+                                1, 2, 3 -> {
+                                    """{"id":"int-step-$step","status":"completed","steps":[""" +
+                                        """{"type":"function_call","call_id":"c-$step","name":"mcp__luna__gmail_get_message",""" +
+                                        """"arguments":{"message_id":"m-$step"}}]}"""
+                                }
+
+                                else -> {
+                                    """{"id":"int-wrap","status":"completed","output_text":"已處理前兩封信，回覆「繼續」可接著處理。"}"""
+                                }
+                            }
+                        respond(
+                            content = responseJson,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        )
+                    },
+                ) {
+                    install(ContentNegotiation) { json(GeminiHttpClientFactory.json) }
+                }
+
+            val llmPort = GeminiAssistantLlmPort(GeminiInteractionClient(mockGemini), apiKey = "gemini-key")
+            val tools =
+                listOf(
+                    GeminiInteractionTool.function(
+                        name = "mcp__luna__gmail_get_message",
+                        description = "Get Gmail message",
+                        parameters = kotlinx.serialization.json.buildJsonObject {},
+                    ),
+                )
+
+            val executedIds = mutableListOf<String>()
+            val result =
+                llmPort.interactWithTools(
+                    request =
+                        GeminiInteractionRequest(
+                            model = "gemini-3.5-flash-lite",
+                            input = listOf(GeminiInteractionInput.text("幫我檢查信箱並記帳")),
+                            tools = tools,
+                            background = false,
+                        ),
+                    maxTurns = 2,
+                ) { call ->
+                    executedIds.add(call.id)
+                    ToolExecutionOutcome.Result(JsonPrimitive("ok"))
+                }
+
+            assertIs<InteractionExecutionResult.Success>(result)
+            assertEquals("已處理前兩封信，回覆「繼續」可接著處理。", result.text)
+            assertEquals(listOf("c-1", "c-2"), executedIds, "Must execute exactly maxTurns=2 tool rounds before wrapping up")
+            assertEquals(4, capturedBodies.size, "Initial + 2 tool continuations + 1 wrap-up continuation")
+            assertTrue(
+                capturedBodies[3].contains("step_limit_reached"),
+                "Wrap-up continuation must send step_limit_reached function_result",
+            )
+        }
 }

@@ -366,6 +366,14 @@ open class GeminiSummarizer(
                 )
             }
 
+            is InteractionExecutionResult.Error.MaxTurnsExceeded -> {
+                logger.error("Gemini Interactions API exceeded maxTurns ({}): {}", result.maxTurns, result.message)
+                SummaryResult.Error.Generic(
+                    message = result.message,
+                    failureCategory = result.failureCategory,
+                )
+            }
+
             is InteractionExecutionResult.Error.Generic -> {
                 logger.error("Gemini Interactions API failed: {}", result.message, result.cause)
                 SummaryResult.Error.Generic(

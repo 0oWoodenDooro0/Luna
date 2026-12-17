@@ -83,6 +83,11 @@ sealed class InteractionExecutionResult {
             override val message: String = "Gemini interaction output is empty or sanitized to blank",
         ) : Error(message, failureCategory = AiTraceFailureCategory.EMPTY_OUTPUT)
 
+        data class MaxTurnsExceeded(
+            val maxTurns: Int,
+            override val message: String,
+        ) : Error(message, failureCategory = AiTraceFailureCategory.PARSE_ERROR)
+
         data class Generic(
             override val message: String,
             override val cause: Throwable? = null,

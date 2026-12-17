@@ -46,7 +46,7 @@ class AssistantConfigTest {
         assertEquals(24_000, config.contextTokenBudget)
         assertTrue(config.trustedMcpHosts.isEmpty(), "Expected trustedMcpHosts to default to empty list")
         assertEquals(5, config.maxMcpBindings)
-        assertEquals(6, config.maxToolSteps)
+        assertEquals(15, config.maxToolSteps)
         assertEquals(ZoneId.of("Asia/Taipei"), config.timezone)
     }
 
@@ -139,8 +139,9 @@ class AssistantConfigTest {
         assertThrows<ConfigValidationException> {
             AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_TOOL_STEPS" to "0"))
         }
+        assertEquals(30, AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_TOOL_STEPS" to "30")).maxToolSteps)
         assertThrows<ConfigValidationException> {
-            AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_TOOL_STEPS" to "16"))
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_TOOL_STEPS" to "31"))
         }
         assertThrows<ConfigValidationException> {
             AssistantConfig.fromEnv(baseEnv("ASSISTANT_TIMEZONE" to "Invalid/Zone"))
