@@ -9,12 +9,15 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import luna.mcp.data.McpWebhookRecord
 import luna.mcp.data.McpWebhookRepository
 import org.slf4j.LoggerFactory
+import java.io.Closeable
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Serializable
 data class BroadcastResult(
@@ -35,9 +38,24 @@ data class DiscordWebhookPayload(
 
 class DiscordWebhookBroadcaster(
     val repository: McpWebhookRepository,
-    private val httpClient: HttpClient = createDefaultHttpClient(),
-) {
+    httpClient: HttpClient? = null,
+) : Closeable {
     private val logger = LoggerFactory.getLogger(DiscordWebhookBroadcaster::class.java)
+
+    private val ownsHttpClient: Boolean = httpClient == null
+    private val httpClient: HttpClient = httpClient ?: createDefaultHttpClient()
+    private val closed = AtomicBoolean(false)
+
+    /** True once the HttpClient this broadcaster created has been released. */
+    val isClosed: Boolean
+        get() = !httpClient.isActive
+
+    /** Releases the owned HttpClient only; an injected client stays the caller's responsibility. */
+    override fun close() {
+        if (ownsHttpClient && closed.compareAndSet(false, true)) {
+            httpClient.close()
+        }
+    }
 
     suspend fun broadcast(message: String): BroadcastResult {
         val webhooks = repository.getAllWebhooks()

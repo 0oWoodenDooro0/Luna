@@ -17,9 +17,12 @@ import io.ktor.http.isSuccess
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val REQUEST_TIMEOUT_MS = 30_000L
 private const val CONNECT_TIMEOUT_MS = 10_000L
@@ -47,9 +50,23 @@ private val GMAIL_JSON = Json { ignoreUnknownKeys = true }
  */
 class GmailApiClient(
     apiBaseUrl: String = DEFAULT_GMAIL_API_BASE_URL,
-    private val httpClient: HttpClient = createGmailApiClient(),
-) {
+    httpClient: HttpClient? = null,
+) : Closeable {
+    private val ownsHttpClient: Boolean = httpClient == null
+    private val httpClient: HttpClient = httpClient ?: createGmailApiClient()
+    private val closed = AtomicBoolean(false)
     private val baseUrl: String = apiBaseUrl.trimEnd('/')
+
+    /** True once the HttpClient this client created has been released. */
+    val isClosed: Boolean
+        get() = !httpClient.isActive
+
+    /** Releases the owned HttpClient only; an injected client stays the caller's responsibility. */
+    override fun close() {
+        if (ownsHttpClient && closed.compareAndSet(false, true)) {
+            httpClient.close()
+        }
+    }
 
     // ---- R1: search + metadata hydration ----
 

@@ -9,6 +9,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -21,6 +22,7 @@ import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DiscordWebhookBroadcasterTest {
@@ -192,4 +194,31 @@ class DiscordWebhookBroadcasterTest {
             assertEquals("success", result.status)
             assertEquals(1, result.deliveredChannels)
         }
+
+    @Test
+    fun `default broadcaster closes its owned HttpClient and repeated close is idempotent`() {
+        val broadcaster = DiscordWebhookBroadcaster(repository)
+        assertFalse(broadcaster.isClosed, "A freshly constructed broadcaster must start with an active HttpClient")
+
+        broadcaster.close()
+        assertTrue(broadcaster.isClosed, "close() must close the HttpClient the broadcaster created")
+
+        broadcaster.close()
+        assertTrue(broadcaster.isClosed, "repeated close() must stay idempotent instead of throwing")
+    }
+
+    @Test
+    fun `broadcaster with an injected HttpClient leaves the caller-owned client open`() {
+        val injected =
+            HttpClient(MockEngine { respond("OK", HttpStatusCode.OK) }) {
+                install(ContentNegotiation) { json() }
+            }
+        val broadcaster = DiscordWebhookBroadcaster(repository, injected)
+
+        broadcaster.close()
+        broadcaster.close()
+
+        assertTrue(injected.isActive, "close() must not close a caller-injected HttpClient")
+        injected.close()
+    }
 }
