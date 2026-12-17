@@ -38,25 +38,35 @@ object McpServerMain {
         val ownedCloseables: List<AutoCloseable> = emptyList(),
     ) : Closeable {
         override fun close() {
-            closeOwnedResources(ownedCloseables)
-            runCatching { gmailSqlite?.shutdown() }
-                .onFailure { logger.warn("Failed to shut down Gmail SqliteRuntime cleanly", it) }
-            runCatching { portfolioSqlite?.shutdown() }
-                .onFailure { logger.warn("Failed to shut down portfolio SqliteRuntime cleanly", it) }
-            runCatching { ledgerSqlite?.shutdown() }
-                .onFailure { logger.warn("Failed to shut down ledger SqliteRuntime cleanly", it) }
+            closePluginResources(
+                ownedCloseables = ownedCloseables,
+                gmailSqlite = gmailSqlite,
+                portfolioSqlite = portfolioSqlite,
+                ledgerSqlite = ledgerSqlite,
+            )
         }
     }
 
     /**
-     * Releases [closeables] newest-first, isolating each failure so one unusable resource can never
-     * keep the remaining ones (and the SQLite runtimes behind them) from being released.
+     * Releases [ownedCloseables] newest-first and then shuts down plugin [SqliteRuntime] instances,
+     * isolating each failure so one unusable resource can never block closing the remaining ones.
      */
-    private fun closeOwnedResources(closeables: List<AutoCloseable>) {
-        closeables.asReversed().forEach { closeable ->
+    private fun closePluginResources(
+        ownedCloseables: List<AutoCloseable>,
+        gmailSqlite: SqliteRuntime?,
+        portfolioSqlite: SqliteRuntime?,
+        ledgerSqlite: SqliteRuntime?,
+    ) {
+        ownedCloseables.asReversed().forEach { closeable ->
             runCatching { closeable.close() }
                 .onFailure { logger.warn("Failed to close an owned MCP server resource cleanly", it) }
         }
+        runCatching { gmailSqlite?.shutdown() }
+            .onFailure { logger.warn("Failed to shut down Gmail SqliteRuntime cleanly", it) }
+        runCatching { portfolioSqlite?.shutdown() }
+            .onFailure { logger.warn("Failed to shut down portfolio SqliteRuntime cleanly", it) }
+        runCatching { ledgerSqlite?.shutdown() }
+            .onFailure { logger.warn("Failed to shut down ledger SqliteRuntime cleanly", it) }
     }
 
     @JvmStatic
@@ -162,13 +172,12 @@ object McpServerMain {
         try {
             stopServer()
         } finally {
-            closeOwnedResources(ownedCloseables)
-            runCatching { gmailSqlite?.shutdown() }
-                .onFailure { logger.warn("Failed to shut down Gmail SqliteRuntime cleanly", it) }
-            runCatching { portfolioSqlite?.shutdown() }
-                .onFailure { logger.warn("Failed to shut down portfolio SqliteRuntime cleanly", it) }
-            runCatching { ledgerSqlite?.shutdown() }
-                .onFailure { logger.warn("Failed to shut down ledger SqliteRuntime cleanly", it) }
+            closePluginResources(
+                ownedCloseables = ownedCloseables,
+                gmailSqlite = gmailSqlite,
+                portfolioSqlite = portfolioSqlite,
+                ledgerSqlite = ledgerSqlite,
+            )
             runCatching { mcpSqlite.shutdown() }
                 .onFailure { logger.warn("Failed to shut down MCP SqliteRuntime cleanly", it) }
         }
@@ -299,13 +308,12 @@ object McpServerMain {
                     }
                 }
             } catch (t: Throwable) {
-                closeOwnedResources(ownedCloseables)
-                runCatching { gmailSqlite?.shutdown() }
-                    .onFailure { logger.warn("Failed to shut down Gmail SqliteRuntime cleanly", it) }
-                runCatching { portfolioSqlite?.shutdown() }
-                    .onFailure { logger.warn("Failed to shut down portfolio SqliteRuntime cleanly", it) }
-                runCatching { ledgerSqlite?.shutdown() }
-                    .onFailure { logger.warn("Failed to shut down ledger SqliteRuntime cleanly", it) }
+                closePluginResources(
+                    ownedCloseables = ownedCloseables,
+                    gmailSqlite = gmailSqlite,
+                    portfolioSqlite = portfolioSqlite,
+                    ledgerSqlite = ledgerSqlite,
+                )
                 throw t
             }
         return ServerPluginsHandle(
