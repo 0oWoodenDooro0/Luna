@@ -15,17 +15,20 @@ import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
+import java.io.Closeable
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val MAX_OWNER_LOCK_CACHES = 1024
 
@@ -46,10 +49,25 @@ class GmailOAuthService(
     private val repository: GmailRepository,
     private val tokenCipher: GmailTokenCipher,
     private val config: GmailOAuthConfig,
-    private val httpClient: HttpClient = createGmailOAuthHttpClient(),
+    httpClient: HttpClient? = null,
     private val clock: Clock = Clock.systemUTC(),
-) {
+) : Closeable {
     private val logger = LoggerFactory.getLogger(GmailOAuthService::class.java)
+
+    private val ownsHttpClient: Boolean = httpClient == null
+    private val httpClient: HttpClient = httpClient ?: createGmailOAuthHttpClient()
+    private val closed = AtomicBoolean(false)
+
+    /** True once the HttpClient this service created has been released. */
+    val isClosed: Boolean
+        get() = !httpClient.isActive
+
+    /** Releases the owned HttpClient only; an injected client stays the caller's responsibility. */
+    override fun close() {
+        if (ownsHttpClient && closed.compareAndSet(false, true)) {
+            httpClient.close()
+        }
+    }
 
     /** Per-owner refresh locks, bounded LRU so idle owners cannot grow the map without limit. */
     private val refreshLocks: MutableMap<String, Mutex> =
