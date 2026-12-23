@@ -1,6 +1,6 @@
 # Coding Standards (Judgment Calls)
 
-Mechanical rules (bounded daemon collections, `.env.example` & `EnvSchema` parity, `allowedMentions`, no `System.getenv`, no test stubs in `src/main`, module boundaries, line/param limits, Kord guards, ChatterPlugin test isolation) are enforced by `./gradlew lintCodingStandards`.
+Mechanical rules (bounded daemon collections, `.env.example` & `EnvSchema` parity, `allowedMentions`, no `System.getenv`, no test stubs in `src/main`, module boundaries, line/param limits, Kord guards, ChatterPlugin test isolation, UnattendedToolPolicy destructive MCP tool parity) are enforced by `./gradlew lintCodingStandards`.
 
 1. **Transient failure eviction**: Never cache transient external errors (429, timeouts, 5xx) as terminal failure states; evict immediately so retries can succeed while keeping terminal `DONE` states cached.
 2. **Fail-open callers with observable degraded logs**: Isolate external library/API failures (e.g. `runCatching`) and log the underlying cause when degrading or timing out (pure local Kord property guards exempt).

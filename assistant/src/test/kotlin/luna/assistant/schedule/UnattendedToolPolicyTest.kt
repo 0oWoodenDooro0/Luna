@@ -6,7 +6,9 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
+import java.io.File
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class UnattendedToolPolicyTest {
@@ -63,6 +65,66 @@ class UnattendedToolPolicyTest {
             assertTrue(
                 withOriginal is ToolPolicyDecision.Blocked,
                 "Destructive tool '$exposed' (original '$original') must be blocked during unattended runs",
+            )
+        }
+    }
+
+    @Test
+    fun `cross module check discovers destructive MCP tools from server sources and blocks every one`() {
+        val mcpRoot =
+            File("mcp-server/src/main/kotlin").takeIf { it.isDirectory }
+                ?: File("../mcp-server/src/main/kotlin").takeIf { it.isDirectory }
+        assertNotNull(
+            mcpRoot,
+            "mcp-server/src/main/kotlin must be locatable from the assistant test working directory",
+        )
+
+        val toolConstRegex =
+            Regex("""\b(?:const\s+)?val\s+(TOOL_[A-Z0-9_]+)\s*(?::\s*String\s*)?=\s*"([^"]+)"""")
+        val destructiveVerbs = setOf("delete", "remove", "trash", "disconnect", "drop", "purge")
+        val segmentRegex = Regex("""(?<=[a-z0-9])(?=[A-Z])|[_.-]""")
+        val discoveredDestructiveTools =
+            buildSet {
+                mcpRoot
+                    .walkTopDown()
+                    .filter { it.extension == "kt" }
+                    .forEach { file ->
+                        toolConstRegex.findAll(file.readText()).forEach { match ->
+                            val toolValue = match.groupValues[2]
+                            val segments = segmentRegex.split(toolValue).map { it.lowercase() }
+                            if (segments.any { it in destructiveVerbs }) add(toolValue)
+                        }
+                    }
+            }
+
+        assertTrue(
+            discoveredDestructiveTools.containsAll(
+                setOf("ledger_delete_entry", "portfolio_delete_trade", "gmail_trash", "gmail_disconnect"),
+            ),
+            "Discovered destructive tools must include ledger_delete_entry, portfolio_delete_trade, gmail_trash and gmail_disconnect, got $discoveredDestructiveTools",
+        )
+        assertFalse(
+            "gmail_untrash" in discoveredDestructiveTools,
+            "gmail_untrash restores messages and must not be treated as destructive (whole-segment matching)",
+        )
+
+        for (tool in discoveredDestructiveTools) {
+            val exposedName = "mcp__luna__$tool"
+            assertFalse(
+                UnattendedToolPolicy.isToolAllowedInDeclarations(tool),
+                "Declaration '$tool' discovered from mcp-server sources must be blocked in unattended runs",
+            )
+            assertTrue(
+                UnattendedToolPolicy.evaluateCall(tool, null, buildJsonObject {}) is ToolPolicyDecision.Blocked,
+                "Raw destructive tool '$tool' must be blocked by evaluateCall without originalToolName",
+            )
+            assertTrue(
+                UnattendedToolPolicy.evaluateCall(exposedName, null, buildJsonObject {}) is ToolPolicyDecision.Blocked,
+                "Exposed destructive tool '$exposedName' must be blocked by evaluateCall without originalToolName",
+            )
+            assertTrue(
+                UnattendedToolPolicy.evaluateCall(exposedName, tool, buildJsonObject {}) is ToolPolicyDecision.Blocked,
+                "Exposed destructive tool '$exposedName' with original '$tool' must be blocked by evaluateCall",
             )
         }
     }

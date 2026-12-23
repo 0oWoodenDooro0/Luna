@@ -215,6 +215,45 @@ class ConfigTest {
     }
 
     @Test
+    fun `EnvSchemaAuditor findDuplicateKeys catches duplicate active and commented entries while ignoring unique keys`() {
+        val schemaContent =
+            """
+            ASSISTANT_MAX_TOOL_STEPS=15
+            ASSISTANT_MAX_TOOL_STEPS=20
+            PORT=8080
+            # PORT=9090
+            GEMINI_MODEL=gemini-3.5-flash-lite
+            """.trimIndent()
+
+        val schemas = EnvSchemaAuditor.parseEnvExampleSchema(schemaContent)
+        val duplicates = EnvSchemaAuditor.findDuplicateKeys(schemas)
+
+        assertEquals(
+            mapOf("ASSISTANT_MAX_TOOL_STEPS" to 2, "PORT" to 2),
+            duplicates,
+            "Duplicate active entry ASSISTANT_MAX_TOOL_STEPS and active+commented PORT must both be reported with their counts",
+        )
+        assertFalse(
+            duplicates.containsKey("GEMINI_MODEL"),
+            "Unique key GEMINI_MODEL must not be reported as a duplicate",
+        )
+    }
+
+    @Test
+    fun `EnvSchemaAuditor loaded default schema and fallback schema contain no duplicate keys`() {
+        val loadedDuplicates = EnvSchemaAuditor.findDuplicateKeys(EnvSchemaAuditor.loadDefaultSchema())
+        assertTrue(
+            loadedDuplicates.isEmpty(),
+            "loadDefaultSchema() must not contain duplicate keys, got $loadedDuplicates",
+        )
+        val fallbackDuplicates = EnvSchemaAuditor.findDuplicateKeys(EnvSchemaAuditor.defaultFallbackSchema())
+        assertTrue(
+            fallbackDuplicates.isEmpty(),
+            "defaultFallbackSchema() must not contain duplicate keys, got $fallbackDuplicates",
+        )
+    }
+
+    @Test
     fun `EnvSchemaAuditor defaultFallbackSchema stays in bidirectional parity with bundled env example`() {
         val loadedKeys = EnvSchemaAuditor.loadDefaultSchema().map { it.name }.toSet()
         val fallbackKeys = EnvSchemaAuditor.defaultFallbackSchema().map { it.name }.toSet()

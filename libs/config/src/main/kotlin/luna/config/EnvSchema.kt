@@ -285,6 +285,9 @@ object EnvSchemaAuditor {
         }
     }
 
+    /** Returns each key occurring more than once in [schemas] mapped to its occurrence count. */
+    fun findDuplicateKeys(schemas: List<EnvVarSchema>): Map<String, Int> = schemas.groupingBy { it.name }.eachCount().filterValues { it > 1 }
+
     fun isRecognizedKey(
         key: String,
         schemaKeys: Set<String>,
