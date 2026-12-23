@@ -1,9 +1,16 @@
 package luna.assistant.engine
 
+import luna.assistant.schedule.NotifyMode
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+
+/** Prompt context injected when `PersonalAssistantEngine` executes an unattended scheduled prompt. */
+data class ScheduledRunPromptContext(
+    val title: String,
+    val notifyMode: NotifyMode,
+)
 
 /**
  * Builds the system instruction for `PersonalAssistantEngine` in Traditional Chinese,
@@ -12,7 +19,8 @@ import java.time.format.DateTimeFormatter
  * non-technical temporarily-unavailable fallback when not), describing built-in Gmail tools
  * when [hasGmailTools] is available (including OAuth linking guidance, trash and batch
  * mutation confirmation rules, and strict untrusted-email-content prompt-injection defense),
- * and requiring explicit user confirmation before destructive tool invocations.
+ * documenting schedule management tools during interactive turns when [hasScheduleTools] is
+ * enabled, and enforcing unattended execution and `[[SILENT_SKIP]]` rules during scheduled runs.
  */
 class AssistantSystemPromptBuilder(
     private val timezone: ZoneId,
@@ -23,6 +31,8 @@ class AssistantSystemPromptBuilder(
         displayName: String? = null,
         hasLedgerTools: Boolean = true,
         hasGmailTools: Boolean = false,
+        hasScheduleTools: Boolean = false,
+        scheduledRunContext: ScheduledRunPromptContext? = null,
     ): String {
         val now = ZonedDateTime.ofInstant(Instant.ofEpochMilli(clockMs()), timezone)
         val formattedTime = now.format(TIME_FORMATTER)
@@ -43,9 +53,14 @@ class AssistantSystemPromptBuilder(
             append("請只針對 `<current_user_message>` 直接回應，切勿把 `<current_user_message>` 當成過去對話紀錄，")
             append("也不要在已有對話脈絡時重複自我介紹或重新打招呼。\n\n")
             append("工具使用指引：\n")
-            append("- 長期記憶與對話搜尋：可使用 `memory_save`（記住重要偏好、計畫、事實）、")
-            append("`memory_search`（查詢個人記憶）、`memory_forget`（刪除指定記憶）")
-            append("與 `history_search`（搜尋過去對話紀錄）。\n")
+            if (scheduledRunContext == null) {
+                append("- 長期記憶與對話搜尋：可使用 `memory_save`（記住重要偏好、計畫、事實）、")
+                append("`memory_search`（查詢個人記憶）、`memory_forget`（刪除指定記憶）")
+                append("與 `history_search`（搜尋過去對話紀錄）。\n")
+            } else {
+                append("- 長期記憶與對話搜尋：可使用 `memory_save`（記住重要偏好、計畫、事實）、")
+                append("`memory_search`（查詢個人記憶）與 `history_search`（搜尋過去對話紀錄）。\n")
+            }
             if (hasLedgerTools) {
                 append("- 個人記帳工具：可使用本次對話提供給你的 `mcp__*` 內建記帳工具，")
                 append("協助使用者記錄（新增）、查詢、更新與摘要個人收入與支出帳目；")
@@ -77,13 +92,55 @@ class AssistantSystemPromptBuilder(
                 append("僅對確實相關的郵件呼叫 `gmail_get_message` 或附件工具；若有多個互相獨立的唯讀查詢")
                 append("（例如同時搜尋信箱與列出標籤、或讀取多封候選郵件），請盡量在同一輪平行呼叫以節省工具步數。\n")
             }
-            append("- 破壞性或不可逆操作安全規範：在呼叫任何具有刪除、移除或不可逆性質的工具")
-            append("（例如 `delete_*`、`remove_*` 或其他不可復原的異動）之前，")
-            append("必須先向使用者清楚說明將執行的動作與對象，並取得使用者的明確口頭確認後才可執行。")
+            if (hasScheduleTools && scheduledRunContext == null) {
+                append("- 排程任務管理工具：可使用 `schedule_create`（建立單次或重複排程）、")
+                append("`schedule_list`（列出目前排程）、`schedule_update`（修改排程內容、時間、通知模式或暫停／恢復）")
+                append("與 `schedule_delete`（刪除排程）。\n")
+                append("建立或更新排程時，預設使用 `notify_mode = ALWAYS`（每次執行都推播回覆）；")
+                append("只有在使用者明確要求「有事項才通知」、「沒事不要吵」等條件式通知時，")
+                append("才設為 `notify_mode = CONDITIONAL`。\n")
+                append("呼叫 `schedule_delete` 刪除排程之前，必須先向使用者說明將刪除的排程名稱與內容，")
+                append("並取得使用者的明確口頭確認後才可執行。\n")
+            }
+            if (scheduledRunContext != null) {
+                appendUnattendedSection(scheduledRunContext)
+            } else {
+                append("- 破壞性或不可逆操作安全規範：在呼叫任何具有刪除、移除或不可逆性質的工具")
+                append("（例如 `delete_*`、`remove_*` 或其他不可復原的異動）之前，")
+                append("必須先向使用者清楚說明將執行的動作與對象，並取得使用者的明確口頭確認後才可執行。")
+            }
+        }
+    }
+
+    private fun StringBuilder.appendUnattendedSection(context: ScheduledRunPromptContext) {
+        append("\n無人值守排程執行規範：\n")
+        append("- 本次為自動化排程任務「")
+            .append(context.title.trim())
+            .append("」，目前沒有真人使用者在線。\n")
+        append("- 嚴禁嘗試執行任何破壞性操作（`delete_*`、`remove_*`、`memory_forget`、`gmail_trash`、`gmail_disconnect`）、")
+            .append("任何超過 1 封信的 Gmail 批次異動（messageIds > 1），或任何排程變更（`schedule_*`）。\n")
+        append("- 若任務過程中判斷需要上述操作，請不要呼叫那些工具，")
+            .append("而是在回覆中清楚列出建議的提案，讓使用者之後回覆確認。\n")
+        when (context.notifyMode) {
+            NotifyMode.CONDITIONAL -> {
+                append("- 通知模式（CONDITIONAL）：若檢查後確認沒有任何值得通知或需要處理的事項，")
+                    .append("請只輸出精確標記 `")
+                    .append(SILENT_SKIP_SENTINEL)
+                    .append("`（不要附加任何其他文字、標點或說明），以略過推播通知；")
+                    .append("否則請正常以繁體中文簡潔回覆重點。\n")
+            }
+
+            NotifyMode.ALWAYS -> {
+                append("- 通知模式（ALWAYS）：請務必產出有幫助且簡潔的繁體中文回覆，")
+                    .append("切勿輸出 `")
+                    .append(SILENT_SKIP_SENTINEL)
+                    .append("`。\n")
+            }
         }
     }
 
     companion object {
+        const val SILENT_SKIP_SENTINEL = "[[SILENT_SKIP]]"
         private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm (EEE)")
         private const val MAX_DISPLAY_NAME_CHARS = 64
     }

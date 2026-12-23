@@ -1,0 +1,125 @@
+package luna.assistant.schedule
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+
+/** Result of evaluating a tool invocation under [UnattendedToolPolicy]. */
+sealed interface ToolPolicyDecision {
+    data object Allowed : ToolPolicyDecision
+
+    data class Blocked(
+        val reason: String,
+    ) : ToolPolicyDecision
+}
+
+/**
+ * Pure policy enforcing the `Unattended Execution Guardrail` during scheduled prompt runs:
+ * - Blocks recursive schedule tools (`schedule_*`), `memory_forget`, destructive prefixes
+ *   (`delete_*`, `remove_*`), `gmail_trash`, and `gmail_disconnect` (checking both exposed
+ *   namespaced `mcp__<alias>__<tool>` names and original MCP tool names).
+ * - Blocks multi-message Gmail write/mutation calls (`messageIds` / `message_ids` size > 1 or
+ *   malformed non-array values).
+ * - Permits read tools, `memory_save`, `ledger_add_entry`, `ledger_update_entry`,
+ *   `gmail_create_label`, and single-message Gmail triage (`<= 1` ID).
+ */
+object UnattendedToolPolicy {
+    private const val MCP_PREFIX = "mcp__"
+    private const val MCP_SEPARATOR = "__"
+    private const val MAX_UNATTENDED_GMAIL_BATCH_SIZE = 1
+
+    private val BLOCKED_PREFIXES = listOf("schedule_", "delete_", "remove_")
+    private val BLOCKED_EXACT_NAMES = setOf("memory_forget", "gmail_trash", "gmail_disconnect")
+    private val GMAIL_MUTATION_TOOLS =
+        setOf(
+            "gmail_mark_read",
+            "gmail_mark_unread",
+            "gmail_archive",
+            "gmail_unarchive",
+            "gmail_star",
+            "gmail_unstar",
+            "gmail_modify_labels",
+            "gmail_untrash",
+        )
+    private val MESSAGE_ID_ARRAY_KEYS = listOf("messageIds", "message_ids")
+
+    /** Returns `true` if [toolName] may be declared to Gemini during an unattended scheduled run. */
+    fun isToolAllowedInDeclarations(toolName: String): Boolean = !isDisallowedName(toolName)
+
+    /** Evaluates whether a specific tool call is permitted during an unattended scheduled run. */
+    fun evaluateCall(
+        exposedToolName: String,
+        originalToolName: String?,
+        arguments: JsonObject,
+    ): ToolPolicyDecision {
+        if (isDisallowedName(exposedToolName) || (originalToolName != null && isDisallowedName(originalToolName))) {
+            return ToolPolicyDecision.Blocked(
+                "Tool '$exposedToolName' is blocked during unattended scheduled execution; " +
+                    "list it as a proposal in your reply so the user can confirm interactively.",
+            )
+        }
+
+        val candidates = candidateNames(exposedToolName, originalToolName)
+        if (candidates.any { it in GMAIL_MUTATION_TOOLS }) {
+            for (key in MESSAGE_ID_ARRAY_KEYS) {
+                val value = arguments[key] ?: continue
+                when (value) {
+                    is JsonNull -> {
+                        continue
+                    }
+
+                    is JsonArray -> {
+                        if (value.size > MAX_UNATTENDED_GMAIL_BATCH_SIZE) {
+                            return ToolPolicyDecision.Blocked(
+                                "Batch Gmail mutation '$exposedToolName' with ${value.size} messages is blocked " +
+                                    "during unattended scheduled execution (max $MAX_UNATTENDED_GMAIL_BATCH_SIZE); " +
+                                    "list the proposed changes for user confirmation instead.",
+                            )
+                        }
+                    }
+
+                    else -> {
+                        return ToolPolicyDecision.Blocked(
+                            "Tool '$exposedToolName' has a malformed '$key' argument during unattended " +
+                                "scheduled execution; expected a JSON array of at most $MAX_UNATTENDED_GMAIL_BATCH_SIZE id.",
+                        )
+                    }
+                }
+            }
+        }
+
+        return ToolPolicyDecision.Allowed
+    }
+
+    private fun isDisallowedName(toolName: String): Boolean =
+        extractNames(toolName).any { candidate ->
+            candidate in BLOCKED_EXACT_NAMES || BLOCKED_PREFIXES.any { candidate.startsWith(it) }
+        }
+
+    private fun candidateNames(
+        exposedToolName: String,
+        originalToolName: String?,
+    ): Set<String> =
+        buildSet {
+            addAll(extractNames(exposedToolName))
+            if (originalToolName != null) {
+                addAll(extractNames(originalToolName))
+            }
+        }
+
+    private fun extractNames(toolName: String): List<String> {
+        val normalized = toolName.trim().lowercase()
+        if (normalized.isEmpty()) return emptyList()
+        val names = mutableListOf(normalized)
+        if (normalized.startsWith(MCP_PREFIX)) {
+            val sepIndex = normalized.indexOf(MCP_SEPARATOR, startIndex = MCP_PREFIX.length)
+            if (sepIndex > MCP_PREFIX.length) {
+                val original = normalized.substring(sepIndex + MCP_SEPARATOR.length)
+                if (original.isNotEmpty()) {
+                    names.add(original)
+                }
+            }
+        }
+        return names
+    }
+}
