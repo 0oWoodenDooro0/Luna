@@ -47,6 +47,8 @@ class AssistantConfigTest {
         assertTrue(config.trustedMcpHosts.isEmpty(), "Expected trustedMcpHosts to default to empty list")
         assertEquals(5, config.maxMcpBindings)
         assertEquals(15, config.maxToolSteps)
+        assertEquals(10, config.maxScheduledPrompts)
+        assertEquals(30, config.schedulerPollIntervalSeconds)
         assertEquals(ZoneId.of("Asia/Taipei"), config.timezone)
     }
 
@@ -142,6 +144,28 @@ class AssistantConfigTest {
         assertEquals(30, AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_TOOL_STEPS" to "30")).maxToolSteps)
         assertThrows<ConfigValidationException> {
             AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_TOOL_STEPS" to "31"))
+        }
+        assertEquals(1, AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_SCHEDULED_PROMPTS" to "1")).maxScheduledPrompts)
+        assertEquals(50, AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_SCHEDULED_PROMPTS" to "50")).maxScheduledPrompts)
+        assertThrows<ConfigValidationException> {
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_SCHEDULED_PROMPTS" to "0"))
+        }
+        assertThrows<ConfigValidationException> {
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_MAX_SCHEDULED_PROMPTS" to "51"))
+        }
+        assertEquals(
+            5,
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_SCHEDULER_POLL_SECONDS" to "5")).schedulerPollIntervalSeconds,
+        )
+        assertEquals(
+            300,
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_SCHEDULER_POLL_SECONDS" to "300")).schedulerPollIntervalSeconds,
+        )
+        assertThrows<ConfigValidationException> {
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_SCHEDULER_POLL_SECONDS" to "4"))
+        }
+        assertThrows<ConfigValidationException> {
+            AssistantConfig.fromEnv(baseEnv("ASSISTANT_SCHEDULER_POLL_SECONDS" to "301"))
         }
         assertThrows<ConfigValidationException> {
             AssistantConfig.fromEnv(baseEnv("ASSISTANT_TIMEZONE" to "Invalid/Zone"))

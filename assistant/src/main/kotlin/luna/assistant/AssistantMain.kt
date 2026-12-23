@@ -30,6 +30,10 @@ import luna.assistant.memory.RollingSummarizer
 import luna.assistant.memory.SqliteConversationRepository
 import luna.assistant.memory.SqlitePersonalMemoryStore
 import luna.assistant.memory.TokenCalibration
+import luna.assistant.schedule.AssistantScheduleToolHandler
+import luna.assistant.schedule.ScheduledPromptRepository
+import luna.assistant.schedule.ScheduledPromptRunner
+import luna.assistant.schedule.SqliteScheduledPromptRepository
 import luna.config.EnvReader
 import luna.gemini.GeminiEmbeddingClient
 import luna.gemini.GeminiHttpClientFactory
@@ -48,10 +52,13 @@ class AssistantRuntime(
     val lineSignatureVerifier: LineSignatureVerifier,
     val lineChannelAdapter: LineChannelAdapter,
     val engine: PersonalAssistantEngine,
+    val scheduledPromptRepository: ScheduledPromptRepository,
+    val scheduledPromptRunner: ScheduledPromptRunner,
     private val backgroundScope: CoroutineScope,
     private val ownedCloseables: List<AutoCloseable>,
 ) : Closeable {
     override fun close() {
+        runCatching { scheduledPromptRunner.stop() }
         runCatching { backgroundScope.cancel() }
         ownedCloseables.forEach { closeable ->
             runCatching { closeable.close() }
@@ -71,6 +78,7 @@ object AssistantBootstrap {
     fun build(
         config: AssistantConfig,
         vecExtensionPath: String? = null,
+        startScheduler: Boolean = true,
     ): AssistantRuntime {
         val database =
             AssistantDatabase.connect(
@@ -162,6 +170,16 @@ object AssistantBootstrap {
                     apiKey = config.geminiApiKey,
                     baseUrl = GeminiAssistantLlmPort.DEFAULT_BASE_URL,
                 )
+            val scheduledPromptRepository =
+                SqliteScheduledPromptRepository(
+                    sqlite = database.sqlite,
+                    maxActivePerPrincipal = config.maxScheduledPrompts,
+                )
+            val scheduleToolHandler =
+                AssistantScheduleToolHandler(
+                    repository = scheduledPromptRepository,
+                    defaultTimezone = config.timezone,
+                )
             val engine =
                 PersonalAssistantEngine(
                     config = config,
@@ -184,6 +202,7 @@ object AssistantBootstrap {
                             turnLock = PrincipalTurnLock(),
                         ),
                     builtinMcpProvisioner = builtinMcpProvisioner,
+                    scheduleToolHandler = scheduleToolHandler,
                 )
 
             val lineMessagingClient =
@@ -198,6 +217,17 @@ object AssistantBootstrap {
                     messagingClient = lineMessagingClient,
                     dispatchScope = backgroundScope,
                 )
+            val scheduledPromptRunner =
+                ScheduledPromptRunner(
+                    repository = scheduledPromptRepository,
+                    executor = engine,
+                    channelAdapters = mapOf(lineChannelAdapter.channelName to lineChannelAdapter),
+                    scope = backgroundScope,
+                    pollIntervalMs = config.schedulerPollIntervalSeconds * 1_000L,
+                )
+            if (startScheduler) {
+                scheduledPromptRunner.start()
+            }
 
             return AssistantRuntime(
                 config = config,
@@ -205,6 +235,8 @@ object AssistantBootstrap {
                 lineSignatureVerifier = lineSignatureVerifier,
                 lineChannelAdapter = lineChannelAdapter,
                 engine = engine,
+                scheduledPromptRepository = scheduledPromptRepository,
+                scheduledPromptRunner = scheduledPromptRunner,
                 backgroundScope = backgroundScope,
                 ownedCloseables = ownedCloseables.toList(),
             )

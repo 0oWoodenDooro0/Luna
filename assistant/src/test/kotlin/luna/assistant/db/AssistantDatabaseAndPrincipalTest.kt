@@ -49,6 +49,7 @@ class AssistantDatabaseAndPrincipalTest {
                     "personal_memories",
                     "personal_memories_fts",
                     "mcp_bindings",
+                    "assistant_scheduled_prompts",
                 )
             for (expected in expectedTables) {
                 assertTrue(expected in tables, "Expected table '$expected' to exist in SQLite schema, found: $tables")

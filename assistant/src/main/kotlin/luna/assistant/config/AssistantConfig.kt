@@ -24,6 +24,8 @@ data class AssistantConfig(
     val trustedMcpHosts: List<String> = emptyList(),
     val maxMcpBindings: Int = DEFAULT_MAX_MCP_BINDINGS,
     val maxToolSteps: Int = DEFAULT_MAX_TOOL_STEPS,
+    val maxScheduledPrompts: Int = DEFAULT_MAX_SCHEDULED_PROMPTS,
+    val schedulerPollIntervalSeconds: Int = DEFAULT_SCHEDULER_POLL_SECONDS,
     val timezone: ZoneId = ZoneId.of(DEFAULT_TIMEZONE),
     val builtinMcpUrl: String = "",
     val builtinMcpAlias: String = DEFAULT_BUILTIN_MCP_ALIAS,
@@ -65,6 +67,11 @@ data class AssistantConfig(
         const val MAX_MCP_BINDINGS_LIMIT = 20
         const val DEFAULT_MAX_TOOL_STEPS = 15
         const val MAX_TOOL_STEPS_LIMIT = 30
+        const val DEFAULT_MAX_SCHEDULED_PROMPTS = 10
+        const val MAX_SCHEDULED_PROMPTS_LIMIT = 50
+        const val DEFAULT_SCHEDULER_POLL_SECONDS = 30
+        const val MIN_SCHEDULER_POLL_SECONDS = 5
+        const val MAX_SCHEDULER_POLL_SECONDS = 300
         const val DEFAULT_TIMEZONE = "Asia/Taipei"
         const val DEFAULT_BUILTIN_MCP_URL = "http://mcp-server:8081/mcp"
         const val DEFAULT_BUILTIN_MCP_ALIAS = "luna"
@@ -99,6 +106,14 @@ data class AssistantConfig(
             val trustedMcpHosts = env.csv("ASSISTANT_TRUSTED_MCP_HOSTS")
             val maxMcpBindings = env.int("ASSISTANT_MAX_MCP_BINDINGS", DEFAULT_MAX_MCP_BINDINGS, 1..MAX_MCP_BINDINGS_LIMIT)
             val maxToolSteps = env.int("ASSISTANT_MAX_TOOL_STEPS", DEFAULT_MAX_TOOL_STEPS, 1..MAX_TOOL_STEPS_LIMIT)
+            val maxScheduledPrompts =
+                env.int("ASSISTANT_MAX_SCHEDULED_PROMPTS", DEFAULT_MAX_SCHEDULED_PROMPTS, 1..MAX_SCHEDULED_PROMPTS_LIMIT)
+            val schedulerPollIntervalSeconds =
+                env.int(
+                    "ASSISTANT_SCHEDULER_POLL_SECONDS",
+                    DEFAULT_SCHEDULER_POLL_SECONDS,
+                    MIN_SCHEDULER_POLL_SECONDS..MAX_SCHEDULER_POLL_SECONDS,
+                )
             val timezone = parseTimezone(env.string("ASSISTANT_TIMEZONE", DEFAULT_TIMEZONE))
             val rawProvisionSecret = env.string("MCP_INTERNAL_PROVISION_SECRET")?.trim().orEmpty()
             if (rawProvisionSecret.isNotEmpty() && rawProvisionSecret.length < MIN_PROVISION_SECRET_CHARS) {
@@ -134,6 +149,8 @@ data class AssistantConfig(
                 trustedMcpHosts = trustedMcpHosts,
                 maxMcpBindings = maxMcpBindings,
                 maxToolSteps = maxToolSteps,
+                maxScheduledPrompts = maxScheduledPrompts,
+                schedulerPollIntervalSeconds = schedulerPollIntervalSeconds,
                 timezone = timezone,
                 builtinMcpUrl = builtinMcpUrl,
                 builtinMcpAlias = builtinMcpAlias,

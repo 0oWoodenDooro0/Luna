@@ -1,5 +1,6 @@
 package luna.assistant.engine
 
+import luna.assistant.schedule.NotifyMode
 import org.junit.jupiter.api.Test
 import java.time.ZoneId
 import kotlin.test.assertFalse
@@ -165,6 +166,111 @@ class AssistantSystemPromptBuilderTest {
         assertTrue(
             prompt.contains("gmail_trash") && prompt.contains("UNTRUSTED_EMAIL_CONTENT"),
             "Gmail-only prompt must keep Gmail confirmation and untrusted-content guardrails",
+        )
+    }
+
+    @Test
+    fun `build documents schedule tools and confirmation rules in interactive mode only when hasScheduleTools is true`() {
+        val builder =
+            AssistantSystemPromptBuilder(
+                timezone = ZoneId.of("Asia/Taipei"),
+                clockMs = { 1_700_000_000_000L },
+            )
+
+        val withoutSchedule = builder.build(displayName = "Alice", hasScheduleTools = false)
+        assertFalse(
+            withoutSchedule.contains("schedule_create"),
+            "Prompt must not advertise schedule_create when hasScheduleTools is false",
+        )
+
+        val withSchedule = builder.build(displayName = "Alice", hasScheduleTools = true)
+        assertTrue(
+            withSchedule.contains("schedule_create") &&
+                withSchedule.contains("schedule_list") &&
+                withSchedule.contains("schedule_update") &&
+                withSchedule.contains("schedule_delete"),
+            "Interactive prompt with schedule tools must document all four schedule_* tools",
+        )
+        assertTrue(
+            withSchedule.contains("ALWAYS") && withSchedule.contains("CONDITIONAL") && withSchedule.contains("有事項才通知"),
+            "Interactive prompt must explain notify_mode ALWAYS vs CONDITIONAL semantics",
+        )
+        assertTrue(
+            withSchedule.contains("schedule_delete") && withSchedule.contains("確認"),
+            "Interactive prompt must require explicit user confirmation before schedule_delete",
+        )
+        assertFalse(
+            withSchedule.contains(AssistantSystemPromptBuilder.SILENT_SKIP_SENTINEL),
+            "Interactive prompt must not instruct Gemini to emit the scheduled silent-skip sentinel",
+        )
+    }
+
+    @Test
+    fun `build injects unattended guardrails and conditional silent skip guidance for CONDITIONAL scheduled runs`() {
+        val builder =
+            AssistantSystemPromptBuilder(
+                timezone = ZoneId.of("Asia/Taipei"),
+                clockMs = { 1_700_000_000_000L },
+            )
+
+        val prompt =
+            builder.build(
+                hasLedgerTools = true,
+                hasGmailTools = true,
+                hasScheduleTools = true,
+                scheduledRunContext = ScheduledRunPromptContext(title = "每日信箱帳單整理", notifyMode = NotifyMode.CONDITIONAL),
+            )
+
+        assertTrue(prompt.contains("每日信箱帳單整理"), "Scheduled prompt must include schedule title")
+        assertTrue(
+            prompt.contains("自動化排程") && prompt.contains("沒有真人使用者在線"),
+            "Scheduled prompt must state this is an unattended automated run",
+        )
+        assertTrue(
+            prompt.contains("delete_") &&
+                prompt.contains("remove_") &&
+                prompt.contains("memory_forget") &&
+                prompt.contains("gmail_trash") &&
+                prompt.contains("gmail_disconnect"),
+            "Scheduled prompt must list all prohibited destructive tools",
+        )
+        assertTrue(
+            prompt.contains("超過 1 封") && prompt.contains("提案"),
+            "Scheduled prompt must forbid multi-message batch mutations and ask to list proposals instead",
+        )
+        assertTrue(
+            prompt.contains("[[SILENT_SKIP]]"),
+            "CONDITIONAL scheduled prompt must specify the exact [[SILENT_SKIP]] sentinel",
+        )
+        assertFalse(
+            prompt.contains("schedule_create"),
+            "Scheduled prompt must not advertise interactive schedule_create instructions",
+        )
+    }
+
+    @Test
+    fun `build forbids emitting silent skip sentinel when scheduled run notifyMode is ALWAYS`() {
+        val builder =
+            AssistantSystemPromptBuilder(
+                timezone = ZoneId.of("Asia/Taipei"),
+                clockMs = { 1_700_000_000_000L },
+            )
+
+        val prompt =
+            builder.build(
+                hasLedgerTools = true,
+                hasGmailTools = false,
+                scheduledRunContext = ScheduledRunPromptContext(title = "每週支出摘要", notifyMode = NotifyMode.ALWAYS),
+            )
+
+        assertTrue(prompt.contains("每週支出摘要"), "ALWAYS scheduled prompt must include schedule title")
+        assertTrue(
+            prompt.contains("切勿輸出 `[[SILENT_SKIP]]`"),
+            "ALWAYS scheduled prompt must explicitly forbid emitting [[SILENT_SKIP]]",
+        )
+        assertTrue(
+            prompt.contains("務必產出"),
+            "ALWAYS scheduled prompt must instruct always producing a helpful Traditional Chinese reply",
         )
     }
 }

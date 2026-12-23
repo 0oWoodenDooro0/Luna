@@ -257,6 +257,8 @@ object EnvSchemaAuditor {
             EnvVarSchema("ASSISTANT_BUILTIN_MCP_TOOL_PREFIXES", isRequired = false, defaultValue = "ledger_,gmail_", section = 6),
             EnvVarSchema("ASSISTANT_MAX_MCP_BINDINGS", isRequired = false, defaultValue = "5", section = 6),
             EnvVarSchema("ASSISTANT_MAX_TOOL_STEPS", isRequired = false, defaultValue = "15", section = 6),
+            EnvVarSchema("ASSISTANT_MAX_SCHEDULED_PROMPTS", isRequired = false, defaultValue = "10", section = 6),
+            EnvVarSchema("ASSISTANT_SCHEDULER_POLL_SECONDS", isRequired = false, defaultValue = "30", section = 6),
             EnvVarSchema("ASSISTANT_TIMEZONE", isRequired = false, defaultValue = "Asia/Taipei", section = 6),
         )
 

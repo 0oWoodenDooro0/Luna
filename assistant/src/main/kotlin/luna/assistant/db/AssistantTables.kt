@@ -93,3 +93,34 @@ object McpBindingsTable : Table("mcp_bindings") {
         uniqueIndex(assistantUserId, alias)
     }
 }
+
+object AssistantScheduledPromptsTable : Table("assistant_scheduled_prompts") {
+    val id = varchar("id", 36)
+    val assistantUserId = varchar("assistant_user_id", 36).index()
+    val channel = varchar("channel", 32)
+    val externalUserId = varchar("external_user_id", 128)
+    val title = varchar("title", 120)
+    val prompt = text("prompt")
+    val scheduleKind = varchar("schedule_kind", 16)
+    val timezone = varchar("timezone", 64)
+    val timeOfDay = varchar("time_of_day", 5).nullable()
+    val daysOfWeek = text("days_of_week").nullable()
+    val dayOfMonth = integer("day_of_month").nullable()
+    val intervalMinutes = integer("interval_minutes").nullable()
+    val runAt = long("run_at").nullable()
+    val notifyMode = varchar("notify_mode", 16).default("ALWAYS")
+    val status = varchar("status", 16).index()
+    val nextRunAt = long("next_run_at").nullable().index()
+    val lastRunAt = long("last_run_at").nullable()
+    val lastStatus = varchar("last_status", 16).nullable()
+    val lastError = text("last_error").nullable()
+    val consecutiveFailures = integer("consecutive_failures").default(0)
+    val createdAt = long("created_at")
+    val updatedAt = long("updated_at")
+
+    override val primaryKey = PrimaryKey(id)
+
+    init {
+        index(isUnique = false, status, nextRunAt)
+    }
+}

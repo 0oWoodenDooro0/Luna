@@ -5,9 +5,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import luna.assistant.config.AssistantConfig
 import luna.assistant.domain.AssistantPrincipal
 import luna.assistant.domain.InboundTurn
@@ -21,28 +18,21 @@ import luna.assistant.mcp.McpToolCatalog
 import luna.assistant.mcp.McpToolNamespace
 import luna.assistant.memory.AssembledContext
 import luna.assistant.memory.AssistantMemoryToolHandler
-import luna.assistant.memory.ContextAssembler
-import luna.assistant.memory.ContextAssemblyInput
-import luna.assistant.memory.ConversationRecord
 import luna.assistant.memory.ConversationRepository
 import luna.assistant.memory.ConversationTurnDraft
 import luna.assistant.memory.MemoryDistiller
-import luna.assistant.memory.MemoryToolResult
 import luna.assistant.memory.MessageRole
-import luna.assistant.memory.PersonalMemoryHit
 import luna.assistant.memory.PersonalMemoryStore
 import luna.assistant.memory.RollingSummarizer
 import luna.assistant.memory.TokenCalibration
 import luna.assistant.memory.TokenEstimator
-import luna.gemini.AiTraceFailureCategory
+import luna.assistant.schedule.AssistantScheduleToolHandler
+import luna.assistant.schedule.NotifyMode
+import luna.assistant.schedule.ScheduleOwner
+import luna.assistant.schedule.ScheduledPrompt
 import luna.gemini.GeminiEmbeddingClient
-import luna.gemini.GeminiInteractionFunctionCall
-import luna.gemini.GeminiInteractionInput
-import luna.gemini.GeminiInteractionRequest
 import luna.gemini.InteractionExecutionResult
-import luna.gemini.ToolExecutionOutcome
 import org.slf4j.LoggerFactory
-import java.util.Base64
 import java.util.UUID
 
 /** Grouped memory and context dependencies for [PersonalAssistantEngine]. */
@@ -67,9 +57,10 @@ class AssistantEngineRuntime(
  *
  * Coordinates per-principal concurrency serialization, token-budgeted context assembly,
  * per-principal MCP tool discovery (restricted to the configured allowlisted tool prefixes),
- * bounded multi-turn Gemini tool loops, transcript persistence, token calibration, and
- * asynchronous summarization/distillation. Every inbound message—including text starting
- * with `/`—is treated as ordinary natural-language conversation: there are no slash commands.
+ * bounded multi-turn Gemini tool loops, transcript persistence, token calibration,
+ * asynchronous summarization/distillation, and unattended [ScheduledPrompt] execution.
+ * Every inbound message—including text starting with `/`—is treated as ordinary natural-language
+ * conversation: there are no slash commands.
  */
 class PersonalAssistantEngine(
     private val config: AssistantConfig,
@@ -80,14 +71,23 @@ class PersonalAssistantEngine(
     private val llmPort: AssistantLlmPort,
     private val runtime: AssistantEngineRuntime = AssistantEngineRuntime(),
     private val builtinMcpProvisioner: BuiltinMcpProvisioner? = null,
-) : AssistantTurnHandler {
-    private val contextAssembler = ContextAssembler(config.contextTokenBudget, runtime.tokenCalibration)
-    private val systemPromptBuilder = AssistantSystemPromptBuilder(config.timezone, runtime.clockMs)
+    scheduleToolHandler: AssistantScheduleToolHandler? = null,
+) : AssistantTurnHandler,
+    ScheduledPromptExecutor {
     private val memoryToolHandler =
         AssistantMemoryToolHandler(
             memoryStore = memoryServices.memoryStore,
             conversationRepository = memoryServices.conversationRepository,
             embeddingClient = memoryServices.embeddingClient,
+        )
+    private val toolDispatcher = AssistantToolDispatcher(memoryToolHandler, httpMcpClient, scheduleToolHandler)
+    private val contextBuilder =
+        AssistantTurnContextBuilder(
+            config = config,
+            memoryServices = memoryServices,
+            runtime = runtime,
+            toolDispatcher = toolDispatcher,
+            scheduleToolsAvailable = scheduleToolHandler != null,
         )
     private val sessionLock = Any()
     private val activeSessions =
@@ -108,6 +108,21 @@ class PersonalAssistantEngine(
         }
     }
 
+    /** Executes one due [ScheduledPrompt] under the principal's turn lock and unattended guardrails. */
+    override suspend fun handleScheduledPrompt(prompt: ScheduledPrompt): ScheduledPromptRunOutcome =
+        runtime.turnLock.withLock(prompt.owner.assistantUserId) {
+            val principal = principalRepository.findPrincipal(prompt.owner.assistantUserId)
+            if (principal == null) {
+                logger.warn(
+                    "status=DEGRADED scheduled prompt principal not found: scheduleId={} principal={}",
+                    prompt.id,
+                    prompt.owner.assistantUserId,
+                )
+                return@withLock ScheduledPromptRunOutcome.Failed("找不到對應的使用者身分，無法執行排程任務。")
+            }
+            executeScheduledPrompt(principal, prompt)
+        }
+
     private suspend fun handlePrincipalTurn(
         principal: AssistantPrincipal,
         turn: InboundTurn,
@@ -121,46 +136,30 @@ class PersonalAssistantEngine(
             return OutboundReply("請輸入訊息或圖片。")
         }
 
-        val uncompressed = runPreTurnIdleSummarization(principal.id)
-        builtinMcpProvisioner?.ensureProvisioned(principal, turn.channel, turn.externalUserId)
-        val mcpCatalog = discoverPrincipalMcpCatalog(principal.id)
-        val assembled =
-            assembleTurnContext(
-                principalId = principal.id,
-                turn = turn,
-                userText = userText,
-                uncompressed = uncompressed,
-                hasLedgerTools = mcpCatalog.hasToolFamily(LEDGER_TOOL_FAMILY_PREFIX),
-                hasGmailTools = mcpCatalog.hasToolFamily(GMAIL_TOOL_FAMILY_PREFIX),
+        val execution =
+            runExecution(
+                principal = principal,
+                spec =
+                    TurnExecutionSpec(
+                        channel = turn.channel,
+                        externalUserId = turn.externalUserId,
+                        displayName = turn.displayName,
+                        queryText = trimmedText,
+                        userText = userText,
+                        images = turn.images,
+                        receivedAtEpochMs = turn.receivedAtEpochMs,
+                        scheduledRunContext = null,
+                    ),
             )
-        val allTools = memoryToolHandler.toolDeclarations() + mcpCatalog.geminiTools
-        val request = buildInteractionRequest(assembled, turn, userText, allTools)
 
-        val traceEntries = mutableListOf<String>()
-        val result =
-            llmPort.interactWithTools(
-                request = request,
-                maxTurns = config.maxToolSteps,
-            ) { call ->
-                executeToolCall(principal.id, mcpCatalog, call, traceEntries)
-            }
-
-        return when (result) {
+        return when (val result = execution.result) {
             is InteractionExecutionResult.Success -> {
                 val replyText = result.text.trim()
                 if (replyText.isEmpty()) {
                     logger.warn("status=DEGRADED Gemini returned blank text for principal={}", principal.id)
                     OutboundReply("抱歉，我暫時無法產生回覆，請稍後再試。", isError = true)
                 } else {
-                    persistAndSchedulePostTurn(
-                        principalId = principal.id,
-                        turn = turn,
-                        userText = userText,
-                        replyText = replyText,
-                        assembled = assembled,
-                        traceEntries = traceEntries,
-                        promptTokenCount = result.usageMetadata?.promptTokenCount,
-                    )
+                    persistAndSchedulePostTurn(principal.id, execution, replyText, result.usageMetadata?.promptTokenCount)
                     OutboundReply(replyText)
                 }
             }
@@ -187,106 +186,123 @@ class PersonalAssistantEngine(
         }
     }
 
-    private suspend fun runPreTurnIdleSummarization(principalId: String): List<ConversationRecord> {
-        val convRepo = memoryServices.conversationRepository
-        val initial = convRepo.getRecentUncompressed(principalId, RollingSummarizer.MAX_BACKLOG_SCAN)
-        val lastAt = convRepo.getLastMessageTimestamp(principalId)
-        val shouldRoll =
-            memoryServices.rollingSummarizer.shouldSummarize(
-                workingWindowTokens = 0,
-                workingWindowBudget = 0,
-                uncompressedTurnCount = initial.size,
-                lastMessageAtMs = lastAt,
-                nowMs = runtime.clockMs(),
+    private suspend fun executeScheduledPrompt(
+        principal: AssistantPrincipal,
+        prompt: ScheduledPrompt,
+    ): ScheduledPromptRunOutcome {
+        val taggedUserText = "[排程任務：${prompt.content.title}] ${prompt.content.prompt}"
+        val execution =
+            runExecution(
+                principal = principal,
+                spec =
+                    TurnExecutionSpec(
+                        channel = prompt.owner.channel,
+                        externalUserId = prompt.owner.externalUserId,
+                        displayName = null,
+                        queryText = prompt.content.prompt.trim(),
+                        userText = taggedUserText,
+                        images = emptyList(),
+                        receivedAtEpochMs = runtime.clockMs(),
+                        scheduledRunContext = ScheduledRunPromptContext(prompt.content.title, prompt.content.notifyMode),
+                    ),
             )
-        if (!shouldRoll) return initial
 
-        val summaryResult = memoryServices.rollingSummarizer.summarize(principalId)
-        return if (summaryResult.performed) {
-            convRepo.getRecentUncompressed(principalId, RollingSummarizer.MAX_BACKLOG_SCAN)
-        } else {
-            initial
-        }
-    }
-
-    private suspend fun assembleTurnContext(
-        principalId: String,
-        turn: InboundTurn,
-        userText: String,
-        uncompressed: List<ConversationRecord>,
-        hasLedgerTools: Boolean,
-        hasGmailTools: Boolean,
-    ): AssembledContext {
-        val queryText = turn.text.trim()
-        val memoryHits = retrieveTopMemories(principalId, queryText)
-        val memoryBlock =
-            if (memoryHits.isEmpty()) {
-                ""
-            } else {
-                memoryHits.joinToString("\n") { hit ->
-                    "- [${hit.memory.category}] ${hit.memory.content}"
+        return when (val result = execution.result) {
+            is InteractionExecutionResult.Success -> {
+                val replyText = result.text.trim()
+                if (replyText.isEmpty()) {
+                    logger.warn(
+                        "status=DEGRADED scheduled prompt returned blank text: scheduleId={} principal={}",
+                        prompt.id,
+                        principal.id,
+                    )
+                    ScheduledPromptRunOutcome.Failed("模型未產生有效回覆")
+                } else if (replyText == AssistantSystemPromptBuilder.SILENT_SKIP_SENTINEL) {
+                    if (prompt.content.notifyMode == NotifyMode.CONDITIONAL) {
+                        ScheduledPromptRunOutcome.SilentSkip
+                    } else {
+                        logger.warn(
+                            "status=DEGRADED Gemini returned SILENT_SKIP for ALWAYS scheduleId={} principal={}",
+                            prompt.id,
+                            principal.id,
+                        )
+                        ScheduledPromptRunOutcome.Failed("排程回覆無效")
+                    }
+                } else {
+                    persistAndSchedulePostTurn(principal.id, execution, replyText, result.usageMetadata?.promptTokenCount)
+                    ScheduledPromptRunOutcome.Delivered(replyText)
                 }
             }
-        val summaryBlock =
-            memoryServices.conversationRepository
-                .getLatestSummary(principalId)
-                ?.summaryText
-                .orEmpty()
-        val currentTurnDraft =
-            ConversationRecord(
-                id = CURRENT_TURN_SENTINEL_ID,
-                role = MessageRole.USER,
-                content = userText,
-                toolTrace = null,
-                hasImage = turn.images.isNotEmpty(),
-                estimatedTokens = TokenEstimator.estimateTurn(userText, turn.images.size),
-                calibratedTokens = null,
-                summarized = false,
-                sessionId = currentSessionId(principalId),
-                createdAt = turn.receivedAtEpochMs,
-            )
-        return contextAssembler.assemble(
-            ContextAssemblyInput(
-                systemInstruction =
-                    systemPromptBuilder.build(
-                        displayName = turn.displayName,
-                        hasLedgerTools = hasLedgerTools,
-                        hasGmailTools = hasGmailTools,
-                    ),
-                memoryBlock = memoryBlock,
-                summaryBlock = summaryBlock,
-                recentTurns = uncompressed,
-                currentTurn = currentTurnDraft,
-            ),
-        )
-    }
 
-    private suspend fun retrieveTopMemories(
-        principalId: String,
-        queryText: String,
-    ): List<PersonalMemoryHit> {
-        if (queryText.isEmpty()) {
-            return memoryServices.memoryStore.listMemories(principalId, limit = MEMORY_TOP_K).map {
-                PersonalMemoryHit(it, score = 1.0)
+            is InteractionExecutionResult.Error.MaxTurnsExceeded -> {
+                logger.warn(
+                    "status=DEGRADED scheduled prompt exceeded maxTurns={}: scheduleId={} principal={}: {}",
+                    result.maxTurns,
+                    prompt.id,
+                    principal.id,
+                    result.message,
+                )
+                ScheduledPromptRunOutcome.Failed("工具執行步驟過多，請縮小任務範圍後再試。")
+            }
+
+            is InteractionExecutionResult.Error -> {
+                logger.warn(
+                    "status=DEGRADED scheduled prompt failed: scheduleId={} principal={}: {}",
+                    prompt.id,
+                    principal.id,
+                    result.message,
+                )
+                ScheduledPromptRunOutcome.Failed("執行排程任務時發生錯誤，請稍後再試。")
+            }
+
+            is InteractionExecutionResult.FunctionCall -> {
+                logger.warn(
+                    "status=DEGRADED scheduled prompt ended in unresolved FunctionCall: scheduleId={} principal={}",
+                    prompt.id,
+                    principal.id,
+                )
+                ScheduledPromptRunOutcome.Failed("工具執行步驟過多，請縮小任務範圍後再試。")
             }
         }
-        val queryEmbedding =
-            memoryServices.embeddingClient?.let { client ->
-                runCatching { client.embedQuery(queryText) }
-                    .onFailure { err ->
-                        logger.warn(
-                            "status=DEGRADED query embedding failed for principal={}; falling back to lexical memory search: {}",
-                            principalId,
-                            err.message,
-                        )
-                    }.getOrNull()
+    }
+
+    private suspend fun runExecution(
+        principal: AssistantPrincipal,
+        spec: TurnExecutionSpec,
+    ): ExecutionResult {
+        val isScheduled = spec.scheduledRunContext != null
+        val uncompressed = contextBuilder.runPreTurnIdleSummarization(principal.id)
+        builtinMcpProvisioner?.ensureProvisioned(principal, spec.channel, spec.externalUserId)
+        val mcpCatalog = discoverPrincipalMcpCatalog(principal.id)
+        val assembled =
+            contextBuilder.assembleTurnContext(
+                principalId = principal.id,
+                sessionId = currentSessionId(principal.id),
+                spec = spec,
+                uncompressed = uncompressed,
+                mcpCatalog = mcpCatalog,
+            )
+        val allTools =
+            if (isScheduled) {
+                toolDispatcher.buildScheduledTools(mcpCatalog)
+            } else {
+                toolDispatcher.buildInteractiveTools(mcpCatalog)
             }
-        return memoryServices.memoryStore.searchMemories(
-            assistantUserId = principalId,
-            query = queryText,
-            limit = MEMORY_TOP_K,
-            queryEmbedding = queryEmbedding,
-        )
+        val request = contextBuilder.buildInteractionRequest(assembled, spec, allTools)
+        val traceEntries = mutableListOf<String>()
+        val owner = ScheduleOwner(principal.id, spec.channel, spec.externalUserId)
+        val result =
+            llmPort.interactWithTools(request = request, maxTurns = config.maxToolSteps) { call ->
+                toolDispatcher.execute(
+                    principalId = principal.id,
+                    mcpCatalog = mcpCatalog,
+                    call = call,
+                    traceEntries = traceEntries,
+                    scheduleOwner = owner,
+                    enforceUnattendedPolicy = isScheduled,
+                )
+            }
+        return ExecutionResult(spec, assembled, traceEntries, result)
     }
 
     private suspend fun discoverPrincipalMcpCatalog(principalId: String): McpToolCatalog {
@@ -313,132 +329,14 @@ class PersonalAssistantEngine(
         )
     }
 
-    private fun buildInteractionRequest(
-        assembled: AssembledContext,
-        turn: InboundTurn,
-        fallbackUserText: String,
-        tools: List<luna.gemini.GeminiInteractionTool>,
-    ): GeminiInteractionRequest {
-        val fullSystemInstruction =
-            buildString {
-                append(assembled.systemInstruction)
-                if (assembled.memoryBlock.isNotBlank()) {
-                    append("\n\n## 個人長期記憶\n")
-                    append(assembled.memoryBlock)
-                }
-                if (assembled.summaryBlock.isNotBlank()) {
-                    append("\n\n## 過去對話摘要\n")
-                    append(assembled.summaryBlock)
-                }
-            }
-
-        val inputs = mutableListOf<GeminiInteractionInput>()
-        for (image in turn.images) {
-            val b64 = Base64.getEncoder().encodeToString(image.bytes)
-            inputs.add(GeminiInteractionInput.imageData(data = b64, mimeType = image.mimeType))
-        }
-
-        val historicalTurns = assembled.recentTurns.filter { it.id != CURRENT_TURN_SENTINEL_ID }
-        val currentContent =
-            assembled.recentTurns
-                .firstOrNull { it.id == CURRENT_TURN_SENTINEL_ID }
-                ?.content
-                ?: fallbackUserText
-        val promptText =
-            if (historicalTurns.isEmpty()) {
-                currentContent
-            } else {
-                val historyTranscript =
-                    historicalTurns.joinToString("\n") { record ->
-                        val prefix = if (record.hasImage) "[圖片] " else ""
-                        "${record.role.wireName}: $prefix${record.content}"
-                    }
-                buildString {
-                    append("<conversation_history>\n")
-                    append(historyTranscript)
-                    append("\n</conversation_history>\n\n<current_user_message>\n")
-                    append(currentContent)
-                    append("\n</current_user_message>")
-                }
-            }
-        inputs.add(GeminiInteractionInput.text(promptText))
-
-        return GeminiInteractionRequest(
-            model = config.geminiModel,
-            systemInstruction = fullSystemInstruction,
-            input = inputs,
-            tools = tools.takeIf { it.isNotEmpty() },
-            background = false,
-        )
-    }
-
-    private suspend fun executeToolCall(
-        principalId: String,
-        mcpCatalog: McpToolCatalog,
-        call: GeminiInteractionFunctionCall,
-        traceEntries: MutableList<String>,
-    ): ToolExecutionOutcome {
-        if (call.name in MEMORY_TOOL_NAMES) {
-            return when (val result = memoryToolHandler.execute(call.name, call.arguments, principalId)) {
-                is MemoryToolResult.Success -> {
-                    traceEntries.add("${call.name}:ok")
-                    ToolExecutionOutcome.Result(result.payload)
-                }
-
-                is MemoryToolResult.Failure -> {
-                    traceEntries.add("${call.name}:err")
-                    ToolExecutionOutcome.Result(buildJsonObject { put("error", result.message) })
-                }
-            }
-        }
-
-        val target =
-            mcpCatalog.resolve(call.name)
-                ?: return ToolExecutionOutcome.Abort(
-                    message = "Unauthorized or unknown tool '${call.name}' for principal",
-                    failureCategory = AiTraceFailureCategory.PARSE_ERROR,
-                )
-
-        return runCatching {
-            httpMcpClient.callTool(target.binding, target.originalToolName, call.arguments)
-        }.onFailure { err ->
-            logger.warn(
-                "status=DEGRADED MCP callTool failed for principal={} tool={}: {}",
-                principalId,
-                call.name,
-                err.message,
-            )
-        }.fold(
-            onSuccess = { res ->
-                traceEntries.add("${call.name}:${if (res.isError) "err" else "ok"}")
-                ToolExecutionOutcome.Result(
-                    buildJsonObject {
-                        put("isError", res.isError)
-                        put("text", res.text.take(MAX_TOOL_RESULT_CHARS))
-                    },
-                )
-            },
-            onFailure = { err ->
-                traceEntries.add("${call.name}:err")
-                ToolExecutionOutcome.Result(
-                    buildJsonObject {
-                        put("isError", true)
-                        put("error", JsonPrimitive(err.message ?: "MCP tool call failed").content)
-                    },
-                )
-            },
-        )
-    }
-
     private suspend fun persistAndSchedulePostTurn(
         principalId: String,
-        turn: InboundTurn,
-        userText: String,
+        execution: ExecutionResult,
         replyText: String,
-        assembled: AssembledContext,
-        traceEntries: List<String>,
         promptTokenCount: Int?,
     ) {
+        val spec = execution.spec
+        val assembled = execution.assembled
         val sessionId = currentSessionId(principalId)
         val nowMs = runtime.clockMs()
         val convRepo = memoryServices.conversationRepository
@@ -447,13 +345,13 @@ class PersonalAssistantEngine(
                 assistantUserId = principalId,
                 turn =
                     ConversationTurnDraft(
-                        channel = turn.channel,
+                        channel = spec.channel,
                         role = MessageRole.USER,
-                        content = userText,
-                        estimatedTokens = TokenEstimator.estimateTurn(userText, turn.images.size),
+                        content = spec.userText,
+                        estimatedTokens = TokenEstimator.estimateTurn(spec.userText, spec.images.size),
                         sessionId = sessionId,
-                        hasImage = turn.images.isNotEmpty(),
-                        createdAt = turn.receivedAtEpochMs,
+                        hasImage = spec.images.isNotEmpty(),
+                        createdAt = spec.receivedAtEpochMs,
                     ),
             )
 
@@ -465,7 +363,7 @@ class PersonalAssistantEngine(
         }
 
         val compactTrace =
-            traceEntries
+            execution.traceEntries
                 .takeIf { it.isNotEmpty() }
                 ?.joinToString(", ")
                 ?.take(MAX_TOOL_TRACE_CHARS)
@@ -474,7 +372,7 @@ class PersonalAssistantEngine(
             assistantUserId = principalId,
             turn =
                 ConversationTurnDraft(
-                    channel = turn.channel,
+                    channel = spec.channel,
                     role = MessageRole.ASSISTANT,
                     content = replyText,
                     estimatedTokens = TokenEstimator.estimateTurn(replyText),
@@ -521,23 +419,17 @@ class PersonalAssistantEngine(
             activeSessions.getOrPut(principalId) { UUID.randomUUID().toString() }
         }
 
+    private data class ExecutionResult(
+        val spec: TurnExecutionSpec,
+        val assembled: AssembledContext,
+        val traceEntries: List<String>,
+        val result: InteractionExecutionResult,
+    )
+
     companion object {
         private const val IMAGE_PLACEHOLDER = "[Image attached]"
-        private const val CURRENT_TURN_SENTINEL_ID = -1L
-        private const val MEMORY_TOP_K = 8
         private const val MAX_TOOL_TRACE_CHARS = 500
-        private const val MAX_TOOL_RESULT_CHARS = 4_000
         private const val MAX_TRACKED_SESSIONS = 1024
-        private const val LEDGER_TOOL_FAMILY_PREFIX = "ledger_"
-        private const val GMAIL_TOOL_FAMILY_PREFIX = "gmail_"
-
-        private val MEMORY_TOOL_NAMES =
-            setOf(
-                AssistantMemoryToolHandler.TOOL_MEMORY_SAVE,
-                AssistantMemoryToolHandler.TOOL_MEMORY_SEARCH,
-                AssistantMemoryToolHandler.TOOL_MEMORY_FORGET,
-                AssistantMemoryToolHandler.TOOL_HISTORY_SEARCH,
-            )
 
         private val logger = LoggerFactory.getLogger(PersonalAssistantEngine::class.java)
     }
