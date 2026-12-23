@@ -461,7 +461,12 @@ fun checkEnvExampleParity(projectRoot: File): List<String> {
 
     val envContent = envFile.readText()
     val envKeyRegex = Regex("""^\s*(?:#\s*)?([A-Z][A-Z0-9_]+)\s*=""", RegexOption.MULTILINE)
-    val declaredEnvKeys = envKeyRegex.findAll(envContent).map { it.groupValues[1] }.toSet()
+    val envKeyLineNumbers = mutableMapOf<String, MutableList<Int>>()
+    envKeyRegex.findAll(envContent).forEach { match ->
+        val lineNumber = envContent.take(match.range.first).count { it == '\n' } + 1
+        envKeyLineNumbers.getOrPut(match.groupValues[1]) { mutableListOf() }.add(lineNumber)
+    }
+    val declaredEnvKeys = envKeyLineNumbers.keys.toSet()
     if (declaredEnvKeys.isEmpty()) {
         return listOf("[Rule 5: env-example-parity] Declared configuration keys extracted from .env.example must not be empty")
     }
@@ -501,6 +506,22 @@ fun checkEnvExampleParity(projectRoot: File): List<String> {
         )
 
     val violations = mutableListOf<String>()
+
+    val duplicateEnvKeys = envKeyLineNumbers.filterValues { it.size > 1 }
+    if (duplicateEnvKeys.isNotEmpty()) {
+        violations.add(
+            buildString {
+                appendLine(
+                    "[Rule 5: env-example-parity] Duplicate key declarations in .env.example (each key must be declared exactly once, including commented entries):",
+                )
+                duplicateEnvKeys.toSortedMap().forEach { (key, lines) ->
+                    appendLine("  - $key declared ${lines.size} times at line(s): ${lines.joinToString(", ")}")
+                }
+                append("  Remove or rename the extra declarations so a single source of truth remains.")
+            },
+        )
+    }
+
     val declaredAliases = declaredEnvKeys.intersect(legacyFallbackAliases)
     if (declaredAliases.isNotEmpty()) {
         violations.add(
@@ -537,11 +558,19 @@ fun checkEnvExampleParity(projectRoot: File): List<String> {
                 ?.groupValues
                 ?.get(1)
         if (fallbackBlock != null) {
-            val fallbackKeys =
+            val fallbackKeyList =
                 Regex("""EnvVarSchema\(\s*["']([A-Z][A-Z0-9_]+)["']""")
                     .findAll(fallbackBlock)
                     .map { it.groupValues[1] }
-                    .toSet()
+                    .toList()
+            val fallbackKeys = fallbackKeyList.toSet()
+            val duplicateFallbackKeys = fallbackKeyList.groupingBy { it }.eachCount().filterValues { it > 1 }
+            if (duplicateFallbackKeys.isNotEmpty()) {
+                violations.add(
+                    "[Rule 5: env-example-parity] Duplicate key declarations in EnvSchemaAuditor.defaultFallbackSchema() " +
+                        "(libs/config/src/main/kotlin/luna/config/EnvSchema.kt): ${duplicateFallbackKeys.toSortedMap()}",
+                )
+            }
             val missingInFallback = declaredEnvKeys - fallbackKeys
             val extraInFallback = fallbackKeys - declaredEnvKeys
             if (missingInFallback.isNotEmpty() || extraInFallback.isNotEmpty()) {
@@ -1785,6 +1814,172 @@ fun checkChatterPluginTestIsolation(projectRoot: File): List<String> {
     return violations
 }
 
+fun extractFunctionBodyAfter(text: String, signature: String): String? {
+    val signatureIndex = text.indexOf(signature)
+    if (signatureIndex < 0) return null
+    val openBrace = text.indexOf('{', signatureIndex)
+    if (openBrace < 0) return null
+    var depth = 0
+    var index = openBrace
+    while (index < text.length) {
+        when (text[index]) {
+            '{' -> depth++
+            '}' -> {
+                depth--
+                if (depth == 0) return text.substring(openBrace, index + 1)
+            }
+        }
+        index++
+    }
+    return null
+}
+
+fun checkUnattendedDestructiveMcpTools(projectRoot: File): List<String> {
+    // Explicit opt-out escape hatch: tool value -> non-blank justification rationale.
+    val allowlistedDestructiveTools: Map<String, String> = emptyMap()
+
+    val mcpRoot = File(projectRoot, "mcp-server/src/main/kotlin")
+    if (!mcpRoot.isDirectory) {
+        return listOf(
+            "[Rule 25: unattended-destructive-mcp-tools] mcp-server/src/main/kotlin directory must exist " +
+                "to verify destructive tool parity with UnattendedToolPolicy",
+        )
+    }
+
+    val toolConstRegex =
+        Regex("""\b(?:const\s+)?val\s+(TOOL_[A-Z0-9_]+)\s*(?::\s*String\s*)?=\s*"([^"]+)"""")
+    val segmentRegex = Regex("""(?<=[a-z0-9])(?=[A-Z])|[_.-]""")
+    val destructiveVerbs = setOf("delete", "remove", "trash", "disconnect", "drop", "purge")
+
+    data class DiscoveredTool(val constantName: String, val toolValue: String, val location: String)
+
+    val discoveredTools = mutableListOf<DiscoveredTool>()
+    mcpRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+        val relativePath = file.relativeTo(projectRoot).path.replace('\\', '/')
+        val uncommented = stripCommentsOnly(file.readText())
+        toolConstRegex.findAll(uncommented).forEach { match ->
+            val lineNumber = uncommented.take(match.range.first).count { it == '\n' } + 1
+            discoveredTools.add(
+                DiscoveredTool(
+                    constantName = match.groupValues[1],
+                    toolValue = match.groupValues[2],
+                    location = "$relativePath:$lineNumber",
+                ),
+            )
+        }
+    }
+    if (discoveredTools.isEmpty()) {
+        return listOf(
+            "[Rule 25: unattended-destructive-mcp-tools] No TOOL_* string constant declarations found under " +
+                "mcp-server/src/main/kotlin; destructive tool parity checks require them",
+        )
+    }
+
+    fun isDestructive(value: String): Boolean =
+        segmentRegex.split(value).any { it.lowercase() in destructiveVerbs }
+
+    val violations = mutableListOf<String>()
+
+    val discoveredDestructiveValues =
+        discoveredTools.filter { isDestructive(it.toolValue) }.map { it.toolValue }.toSet()
+    for ((toolValue, rationale) in allowlistedDestructiveTools) {
+        if (toolValue !in discoveredDestructiveValues) {
+            violations.add(
+                "[Rule 25: unattended-destructive-mcp-tools] Allowlisted destructive tool '$toolValue' no longer " +
+                    "matches any destructive TOOL_* constant discovered under mcp-server/src/main/kotlin; " +
+                    "remove the stale allowlist entry.",
+            )
+        }
+        if (rationale.isBlank()) {
+            violations.add(
+                "[Rule 25: unattended-destructive-mcp-tools] Allowlisted destructive tool '$toolValue' " +
+                    "must carry a non-blank justification rationale.",
+            )
+        }
+    }
+
+    val policyFile = File(projectRoot, "assistant/src/main/kotlin/luna/assistant/schedule/UnattendedToolPolicy.kt")
+    if (!policyFile.isFile) {
+        violations.add(
+            "[Rule 25: unattended-destructive-mcp-tools] " +
+                "assistant/src/main/kotlin/luna/assistant/schedule/UnattendedToolPolicy.kt must exist " +
+                "to verify destructive tool blocking",
+        )
+        return violations
+    }
+    val policyText = stripCommentsOnly(policyFile.readText())
+
+    fun parseBlockedCollection(declarationRegex: Regex): List<String>? =
+        declarationRegex
+            .find(policyText)
+            ?.groupValues
+            ?.get(1)
+            ?.let { group ->
+                Regex(""""([^"]+)"""")
+                    .findAll(group)
+                    .map { it.groupValues[1].trim().lowercase() }
+                    .toList()
+            }
+
+    val blockedPrefixes = parseBlockedCollection(Regex("""BLOCKED_PREFIXES\s*=\s*listOf\(([^)]*)\)"""))
+    val blockedDestructiveSegments =
+        parseBlockedCollection(Regex("""BLOCKED_DESTRUCTIVE_SEGMENTS\s*=\s*setOf\(([^)]*)\)"""))
+    val blockedExactNames = parseBlockedCollection(Regex("""BLOCKED_EXACT_NAMES\s*=\s*setOf\(([^)]*)\)"""))
+
+    for (
+        (label, parsed) in listOf(
+            "BLOCKED_PREFIXES" to blockedPrefixes,
+            "BLOCKED_DESTRUCTIVE_SEGMENTS" to blockedDestructiveSegments,
+            "BLOCKED_EXACT_NAMES" to blockedExactNames,
+        )
+    ) {
+        if (parsed == null) {
+            violations.add(
+                "[Rule 25: unattended-destructive-mcp-tools] Could not parse $label string literals " +
+                    "from UnattendedToolPolicy.kt",
+            )
+        }
+    }
+
+    val isDisallowedNameBody = extractFunctionBodyAfter(policyText, "fun isDisallowedName")
+    if (
+        isDisallowedNameBody == null ||
+        !isDisallowedNameBody.contains("BLOCKED_PREFIXES") ||
+        !isDisallowedNameBody.contains("BLOCKED_DESTRUCTIVE_SEGMENTS") ||
+        !isDisallowedNameBody.contains("BLOCKED_EXACT_NAMES")
+    ) {
+        violations.add(
+            "[Rule 25: unattended-destructive-mcp-tools] UnattendedToolPolicy.isDisallowedName must reference " +
+                "BLOCKED_PREFIXES, BLOCKED_DESTRUCTIVE_SEGMENTS and BLOCKED_EXACT_NAMES",
+        )
+    }
+
+    if (blockedPrefixes == null || blockedDestructiveSegments == null || blockedExactNames == null) {
+        return violations
+    }
+
+    for (
+        tool in discoveredTools.filter {
+            isDestructive(it.toolValue) && it.toolValue !in allowlistedDestructiveTools
+        }
+    ) {
+        val normalized = tool.toolValue.trim().lowercase()
+        val blocked =
+            normalized in blockedExactNames ||
+                blockedPrefixes.any { normalized.startsWith(it) } ||
+                normalized.split('_', '-', '.').any { it in blockedDestructiveSegments }
+        if (!blocked) {
+            violations.add(
+                "[Rule 25: unattended-destructive-mcp-tools] TOOL constant '${tool.constantName}' " +
+                    "(value '${tool.toolValue}', ${tool.location}) is NOT blocked by UnattendedToolPolicy " +
+                    "(exact names, prefixes, or destructive segments); block it there or add an explicit " +
+                    "allowlist entry with a non-blank rationale.",
+            )
+        }
+    }
+    return violations
+}
+
 tasks.register("lintCodingStandards") {
     group = "verification"
     description = "Enforces mechanical coding and architectural standards without compiling Kotlin sources."
@@ -1816,6 +2011,7 @@ tasks.register("lintCodingStandards") {
                 addAll(checkKordVersionAndGatewayGuards(codingStandardsRoot))
                 addAll(checkNoLocalSpecFiles(codingStandardsRoot))
                 addAll(checkChatterPluginTestIsolation(codingStandardsRoot))
+                addAll(checkUnattendedDestructiveMcpTools(codingStandardsRoot))
             }
 
         if (violations.isNotEmpty()) {
@@ -1824,7 +2020,7 @@ tasks.register("lintCodingStandards") {
                     violations.joinToString("\n\n"),
             )
         }
-        logger.lifecycle("lintCodingStandards: all 24 rules passed.")
+        logger.lifecycle("lintCodingStandards: all 25 rules passed.")
     }
 }
 
