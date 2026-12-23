@@ -396,6 +396,18 @@ _Avoid_: Static login URL, magic link, reusable OAuth link
 External email headers, decoded body text, and extracted attachment text returned to an AI agent inside explicit untrusted-data boundaries to mitigate prompt injection from arbitrary senders.
 _Avoid_: Raw mail dump, trusted context, sanitized mail
 
+**Scheduled Prompt**:
+A user-defined recurring or one-shot automation rule owned by an `Assistant Principal` that periodically triggers `Personal Assistant` with a stored natural-language prompt and proactively pushes the outcome to the originating `Channel Adapter`.
+_Avoid_: Cron job, reminder message, bot timer, Daily Schedule
+
+**Unattended Execution Guardrail**:
+The execution-time safety boundary applied when a `Scheduled Prompt` runs without a live user present, blocking recursive schedule mutations, destructive tools, and multi-item batch mutations so confirmation-required actions are surfaced as proposals in the pushed reply instead of executed automatically.
+_Avoid_: Read-only mode, cron sandbox, prompt-only rule
+
+**Conditional Silent Skip**:
+The notification mode on a `Scheduled Prompt` (`CONDITIONAL` vs. `ALWAYS`) that permits `Personal Assistant` to suppress proactive channel push and transcript persistence when a scheduled check finds nothing actionable to report.
+_Avoid_: Quiet mode, DND filter, empty reply suppression
+
 
 
 
