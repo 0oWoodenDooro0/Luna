@@ -182,9 +182,9 @@ class AssistantScheduleToolHandler(
         } catch (e: IllegalStateException) {
             logger.warn("status=DEGRADED {} failed for principal {}: {}", toolName, userId, e.message)
             ScheduleToolResult.Failure(e.message ?: "$toolName failed")
-        } catch (t: Throwable) {
-            logger.warn("status=DEGRADED {} failed for principal {}: {}", toolName, userId, t.message)
-            ScheduleToolResult.Failure("$toolName failed: ${t.message}")
+        } catch (e: Exception) {
+            logger.warn("status=DEGRADED {} failed for principal {}: {}", toolName, userId, e.message)
+            ScheduleToolResult.Failure("$toolName failed: ${e.message}")
         }
 
     private fun JsonObject.parseScheduleKind(): ScheduleKind = parseKindValue(requireNonBlank("schedule_kind"))

@@ -1,5 +1,6 @@
 package luna.assistant.engine
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -145,6 +146,7 @@ internal class AssistantToolDispatcher(
         return runCatching {
             httpMcpClient.callTool(target.binding, target.originalToolName, call.arguments)
         }.onFailure { err ->
+            if (err is CancellationException) throw err
             logger.warn(
                 "status=DEGRADED MCP callTool failed for principal={} tool={}: {}",
                 principalId,

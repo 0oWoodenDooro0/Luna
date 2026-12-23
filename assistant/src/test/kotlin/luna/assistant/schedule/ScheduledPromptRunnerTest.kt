@@ -290,6 +290,35 @@ class ScheduledPromptRunnerTest {
         }
 
     @Test
+    fun `auto pause notice reports actual consecutive failure count when threshold is customized`() =
+        runTest {
+            val prompt = samplePrompt(title = "自訂門檻任務")
+            val repo =
+                FakeRepository(
+                    claimBehavior = { _, _ -> listOf(DueScheduledPromptClaim.Runnable(prompt)) },
+                    failureThreshold = 3,
+                )
+            repo.seed(prompt)
+            repo.setFailureCount(prompt.id, 2)
+            val executor = FakeExecutor { ScheduledPromptRunOutcome.Failed("upstream error") }
+            val adapter = FakeChannelAdapter()
+            val runner =
+                ScheduledPromptRunner(
+                    repository = repo,
+                    executor = executor,
+                    channelAdapters = mapOf("line" to adapter),
+                    scope = backgroundScope,
+                    clockMs = { baseNowMs },
+                )
+
+            runner.runPollOnce()
+
+            assertEquals(1, adapter.pushes.size, "Auto-paused failure must push one notice")
+            val text = adapter.pushes[0].second.text
+            assertTrue(text.contains("連續失敗 3 次"), "Auto-pause notice must report the actual failure count (3), got: $text")
+        }
+
+    @Test
     fun `push failure on delivered outcome records failure without sending a second error push`() =
         runTest {
             val prompt = samplePrompt()

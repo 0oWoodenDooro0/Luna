@@ -167,7 +167,9 @@ class ScheduledPromptRunner(
     ) {
         val failureOutcome = recordFailureSafely(prompt.id, reason)
         val autoPaused = failureOutcome?.autoPaused == true
-        val notice = formatFailureNotice(prompt.content.title, reason, autoPaused)
+        val consecutiveFailures =
+            failureOutcome?.consecutiveFailures ?: ScheduledPromptRepository.DEFAULT_MAX_CONSECUTIVE_FAILURES
+        val notice = formatFailureNotice(prompt.content.title, reason, autoPaused, consecutiveFailures)
         runCatching {
             adapter.sendPush(prompt.owner.externalUserId, OutboundReply(notice, isError = true))
         }.onFailure { err ->
@@ -216,10 +218,11 @@ class ScheduledPromptRunner(
         title: String,
         reason: String,
         autoPaused: Boolean,
+        consecutiveFailures: Int,
     ): String {
         val base = "排程「$title」執行失敗：$reason"
         if (!autoPaused) return base
-        return "$base\n\n此排程已連續失敗 ${ScheduledPromptRepository.DEFAULT_MAX_CONSECUTIVE_FAILURES} 次並自動暫停，避免重複通知。需要時可隨時在對話中告訴我恢復此排程。"
+        return "$base\n\n此排程已連續失敗 $consecutiveFailures 次並自動暫停，避免重複通知。需要時可隨時在對話中告訴我恢復此排程。"
     }
 
     companion object {

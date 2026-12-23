@@ -15,8 +15,9 @@ sealed interface ToolPolicyDecision {
 
 /**
  * Pure policy enforcing the `Unattended Execution Guardrail` during scheduled prompt runs:
- * - Blocks recursive schedule tools (`schedule_*`), `memory_forget`, destructive prefixes
- *   (`delete_*`, `remove_*`), `gmail_trash`, and `gmail_disconnect` (checking both exposed
+ * - Blocks recursive schedule tools (`schedule_*`), `memory_forget`, destructive tools containing
+ *   a `delete` or `remove` segment (e.g. `delete_*`, `remove_*`, `ledger_delete_entry`,
+ *   `portfolio_delete_trade`), `gmail_trash`, and `gmail_disconnect` (checking both exposed
  *   namespaced `mcp__<alias>__<tool>` names and original MCP tool names).
  * - Blocks multi-message Gmail write/mutation calls (`messageIds` / `message_ids` size > 1 or
  *   malformed non-array values).
@@ -28,8 +29,10 @@ object UnattendedToolPolicy {
     private const val MCP_SEPARATOR = "__"
     private const val MAX_UNATTENDED_GMAIL_BATCH_SIZE = 1
 
-    private val BLOCKED_PREFIXES = listOf("schedule_", "delete_", "remove_")
+    private val BLOCKED_PREFIXES = listOf("schedule_")
+    private val BLOCKED_DESTRUCTIVE_SEGMENTS = setOf("delete", "remove")
     private val BLOCKED_EXACT_NAMES = setOf("memory_forget", "gmail_trash", "gmail_disconnect")
+    private val SEGMENT_DELIMITERS = charArrayOf('_', '-', '.')
     private val GMAIL_MUTATION_TOOLS =
         setOf(
             "gmail_mark_read",
@@ -93,7 +96,9 @@ object UnattendedToolPolicy {
 
     private fun isDisallowedName(toolName: String): Boolean =
         extractNames(toolName).any { candidate ->
-            candidate in BLOCKED_EXACT_NAMES || BLOCKED_PREFIXES.any { candidate.startsWith(it) }
+            candidate in BLOCKED_EXACT_NAMES ||
+                BLOCKED_PREFIXES.any { candidate.startsWith(it) } ||
+                candidate.split(*SEGMENT_DELIMITERS).any { it in BLOCKED_DESTRUCTIVE_SEGMENTS }
         }
 
     private fun candidateNames(

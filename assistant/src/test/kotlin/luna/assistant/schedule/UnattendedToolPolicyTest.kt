@@ -25,6 +25,11 @@ class UnattendedToolPolicyTest {
                 "gmail_disconnect",
                 "mcp__luna__schedule_create",
                 "mcp__luna__memory_forget",
+                "mcp__luna__ledger_delete_entry",
+                "mcp__luna__portfolio_delete_trade",
+                "ledger_delete_entry",
+                "portfolio_delete_trade",
+                "mcp__luna__gmail_remove_label",
                 "mcp__ledger__delete_entry",
                 "mcp__ledger__remove_category",
                 "mcp__gmail__gmail_trash",
@@ -34,6 +39,30 @@ class UnattendedToolPolicyTest {
             assertFalse(
                 UnattendedToolPolicy.isToolAllowedInDeclarations(name),
                 "Declaration '$name' must be blocked during unattended scheduled runs",
+            )
+        }
+    }
+
+    @Test
+    fun `evaluateCall blocks real built-in destructive MCP tools like ledger_delete_entry and portfolio_delete_trade`() {
+        val realDestructiveTools =
+            listOf(
+                "mcp__luna__ledger_delete_entry" to "ledger_delete_entry",
+                "mcp__luna__portfolio_delete_trade" to "portfolio_delete_trade",
+                "mcp__luna__gmail_trash" to "gmail_trash",
+                "mcp__luna__gmail_disconnect" to "gmail_disconnect",
+                "mcp__luna__custom_remove_item" to "custom_remove_item",
+            )
+        for ((exposed, original) in realDestructiveTools) {
+            val exposedOnly = UnattendedToolPolicy.evaluateCall(exposed, null, buildJsonObject {})
+            assertTrue(
+                exposedOnly is ToolPolicyDecision.Blocked,
+                "Exposed destructive tool '$exposed' must be blocked during unattended runs",
+            )
+            val withOriginal = UnattendedToolPolicy.evaluateCall(exposed, original, buildJsonObject {})
+            assertTrue(
+                withOriginal is ToolPolicyDecision.Blocked,
+                "Destructive tool '$exposed' (original '$original') must be blocked during unattended runs",
             )
         }
     }
@@ -248,4 +277,113 @@ class UnattendedToolPolicyTest {
             "Batch mutation must be blocked via originalToolName even when alias contains double underscores",
         )
     }
+
+    @Test
+    fun `exhaustive policy matrix enforces guardrail across all built-in MCP and local tools and argument shapes`() {
+        val allRealTools =
+            listOf(
+                // Local memory tools
+                ToolMatrixEntry("memory_save", null, blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("memory_search", null, blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("history_search", null, blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("memory_forget", null, blockedAlways = true, isGmailMutation = false),
+                // Local schedule tools (all blocked in unattended runs)
+                ToolMatrixEntry("schedule_create", null, blockedAlways = true, isGmailMutation = false),
+                ToolMatrixEntry("schedule_list", null, blockedAlways = true, isGmailMutation = false),
+                ToolMatrixEntry("schedule_update", null, blockedAlways = true, isGmailMutation = false),
+                ToolMatrixEntry("schedule_delete", null, blockedAlways = true, isGmailMutation = false),
+                // Real LedgerPlugin tools
+                ToolMatrixEntry("mcp__luna__ledger_add_entry", "ledger_add_entry", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__ledger_list_entries", "ledger_list_entries", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__ledger_get_summary", "ledger_get_summary", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__ledger_update_entry", "ledger_update_entry", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__ledger_list_categories", "ledger_list_categories", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__ledger_delete_entry", "ledger_delete_entry", blockedAlways = true, isGmailMutation = false),
+                // Real PortfolioPlugin destructive tool
+                ToolMatrixEntry("mcp__luna__portfolio_delete_trade", "portfolio_delete_trade", blockedAlways = true, isGmailMutation = false),
+                // Real GmailPlugin tools
+                ToolMatrixEntry("mcp__luna__gmail_get_auth_url", "gmail_get_auth_url", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_account_status", "gmail_account_status", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_disconnect", "gmail_disconnect", blockedAlways = true, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_search_messages", "gmail_search_messages", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_get_message", "gmail_get_message", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_get_thread", "gmail_get_thread", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_list_labels", "gmail_list_labels", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_get_attachment", "gmail_get_attachment", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_create_label", "gmail_create_label", blockedAlways = false, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_trash", "gmail_trash", blockedAlways = true, isGmailMutation = false),
+                ToolMatrixEntry("mcp__luna__gmail_mark_read", "gmail_mark_read", blockedAlways = false, isGmailMutation = true),
+                ToolMatrixEntry("mcp__luna__gmail_mark_unread", "gmail_mark_unread", blockedAlways = false, isGmailMutation = true),
+                ToolMatrixEntry("mcp__luna__gmail_archive", "gmail_archive", blockedAlways = false, isGmailMutation = true),
+                ToolMatrixEntry("mcp__luna__gmail_unarchive", "gmail_unarchive", blockedAlways = false, isGmailMutation = true),
+                ToolMatrixEntry("mcp__luna__gmail_star", "gmail_star", blockedAlways = false, isGmailMutation = true),
+                ToolMatrixEntry("mcp__luna__gmail_unstar", "gmail_unstar", blockedAlways = false, isGmailMutation = true),
+                ToolMatrixEntry("mcp__luna__gmail_modify_labels", "gmail_modify_labels", blockedAlways = false, isGmailMutation = true),
+                ToolMatrixEntry("mcp__luna__gmail_untrash", "gmail_untrash", blockedAlways = false, isGmailMutation = true),
+            )
+
+        val payloadShapes =
+            listOf(
+                Triple("empty", buildJsonObject {}, false),
+                Triple("null_ids", buildJsonObject { put("messageIds", JsonNull) }, false),
+                Triple("zero_ids", buildJsonObject { put("messageIds", buildJsonArray {}) }, false),
+                Triple("one_id", buildJsonObject { put("messageIds", buildJsonArray { add(JsonPrimitive("m1")) }) }, false),
+                Triple(
+                    "two_ids",
+                    buildJsonObject {
+                        put(
+                            "messageIds",
+                            buildJsonArray {
+                                add(JsonPrimitive("m1"))
+                                add(JsonPrimitive("m2"))
+                            },
+                        )
+                    },
+                    true,
+                ),
+                Triple(
+                    "two_snake_ids",
+                    buildJsonObject {
+                        put(
+                            "message_ids",
+                            buildJsonArray {
+                                add(JsonPrimitive("m1"))
+                                add(JsonPrimitive("m2"))
+                            },
+                        )
+                    },
+                    true,
+                ),
+                Triple("malformed_ids", buildJsonObject { put("messageIds", "m1") }, true),
+            )
+
+        for (entry in allRealTools) {
+            val declAllowed = UnattendedToolPolicy.isToolAllowedInDeclarations(entry.exposed)
+            assertTrue(
+                declAllowed == !entry.blockedAlways,
+                "Declaration policy mismatch for ${entry.exposed}: expected allowed=${!entry.blockedAlways}",
+            )
+            for ((shapeName, args, isBatchOrMalformed) in payloadShapes) {
+                val decision = UnattendedToolPolicy.evaluateCall(entry.exposed, entry.original, args)
+                val expectBlocked = entry.blockedAlways || (entry.isGmailMutation && isBatchOrMalformed)
+                assertTrue(
+                    (decision is ToolPolicyDecision.Blocked) == expectBlocked,
+                    "Policy mismatch for ${entry.exposed} with shape=$shapeName: expected blocked=$expectBlocked, got $decision",
+                )
+                if (!declAllowed) {
+                    assertTrue(
+                        decision is ToolPolicyDecision.Blocked,
+                        "Monotonicity invariant violated: disallowed declaration ${entry.exposed} must never be Allowed on evaluateCall",
+                    )
+                }
+            }
+        }
+    }
+
+    private data class ToolMatrixEntry(
+        val exposed: String,
+        val original: String?,
+        val blockedAlways: Boolean,
+        val isGmailMutation: Boolean,
+    )
 }
