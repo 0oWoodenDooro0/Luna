@@ -411,4 +411,49 @@ class LineChannelAdapterTest {
                 "Only the successful turn must deliver a reply",
             )
         }
+
+    @Test
+    fun `sendPush delivers plain text directly via LINE push endpoint`() =
+        runTest {
+            val engine = FakeTurnEngine()
+            val api = ApiStub(testScheduler)
+            val adapter = LineChannelAdapter(engine, api.client, CoroutineScope(coroutineContext))
+
+            adapter.sendPush("U999", OutboundReply("排程通知內容"))
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(1, api.requests.size, "sendPush must issue exactly one LINE API request")
+            assertEquals("/v2/bot/message/push", api.requests[0].path, "sendPush must call the push endpoint directly")
+            val pushJson = Json.parseToJsonElement(api.requests[0].body).jsonObject
+            assertEquals("U999", pushJson["to"]?.jsonPrimitive?.content, "sendPush must target the specified externalUserId")
+            val message = pushJson["messages"]!!.jsonArray[0].jsonObject
+            assertEquals("text", message["type"]?.jsonPrimitive?.content, "Markdown-free push replies must stay native text")
+            assertEquals("排程通知內容", message["text"]?.jsonPrimitive?.content, "Push text must match reply content")
+        }
+
+    @Test
+    fun `sendPush renders Markdown replies as Flex bubbles`() =
+        runTest {
+            val engine = FakeTurnEngine()
+            val api = ApiStub(testScheduler)
+            val adapter = LineChannelAdapter(engine, api.client, CoroutineScope(coroutineContext))
+
+            adapter.sendPush("U999", OutboundReply("# 每日帳單\n\n- **電費**：1200 元"))
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(1, api.requests.size, "sendPush must issue exactly one LINE API request")
+            assertEquals("/v2/bot/message/push", api.requests[0].path, "sendPush must call the push endpoint directly")
+            val pushJson = Json.parseToJsonElement(api.requests[0].body).jsonObject
+            assertEquals("U999", pushJson["to"]?.jsonPrimitive?.content, "sendPush must target the specified externalUserId")
+            val message = pushJson["messages"]!!.jsonArray[0].jsonObject
+            assertEquals("flex", message["type"]?.jsonPrimitive?.content, "Markdown push replies must render as Flex bubbles")
+            assertTrue(
+                message["altText"]?.jsonPrimitive?.content?.isNotBlank() == true,
+                "Flex push bubbles must carry a non-blank altText",
+            )
+            assertTrue(
+                message["contents"]?.jsonObject?.containsKey("type") == true,
+                "Flex push bubbles must carry contents",
+            )
+        }
 }

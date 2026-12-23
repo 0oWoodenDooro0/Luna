@@ -9,19 +9,30 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import luna.assistant.config.AssistantConfig
 import luna.assistant.line.LineEventDispatcher
 import luna.assistant.line.LineWebhookEvent
+import luna.assistant.schedule.ActiveScheduleCapExceededException
+import luna.assistant.schedule.ScheduleContent
+import luna.assistant.schedule.ScheduleOwner
+import luna.assistant.schedule.ScheduleRule
+import luna.assistant.schedule.ScheduleSpec
+import luna.assistant.schedule.ScheduledPromptDraft
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AssistantServerTest {
@@ -128,11 +139,40 @@ class AssistantServerTest {
         @TempDir tempDir: Path,
     ) {
         val runtime = AssistantBootstrap.build(buildConfig(tempDir))
+        assertTrue(runtime.scheduledPromptRunner.isRunning, "AssistantBootstrap.build must start scheduledPromptRunner by default")
         var stopped = false
         AssistantBootstrap.shutdownServer(
             stopServer = { stopped = true },
             runtime = runtime,
         )
         assertTrue(stopped, "shutdownServer should invoke the HTTP server stop callback")
+        assertFalse(runtime.scheduledPromptRunner.isRunning, "runtime.close() must stop scheduledPromptRunner cleanly")
+    }
+
+    @Test
+    fun `bootstrap wires scheduledPromptRepository with configured cap and respects startScheduler flag`(
+        @TempDir tempDir: Path,
+    ) = runTest {
+        val config = buildConfig(tempDir).copy(maxScheduledPrompts = 1, schedulerPollIntervalSeconds = 60)
+        val runtime = AssistantBootstrap.build(config, startScheduler = false)
+        try {
+            assertFalse(
+                runtime.scheduledPromptRunner.isRunning,
+                "scheduledPromptRunner must stay stopped when startScheduler is false",
+            )
+            val draft =
+                ScheduledPromptDraft(
+                    owner = ScheduleOwner("user-1", "line", "U123"),
+                    content = ScheduleContent("早安", "早安提醒"),
+                    rule = ScheduleRule(ScheduleSpec.Daily(LocalTime.of(8, 0)), ZoneId.of("Asia/Taipei")),
+                )
+            val created = runtime.scheduledPromptRepository.create(draft)
+            assertEquals("早安", created.content.title, "Repository should persist created scheduled prompt")
+            assertThrows<ActiveScheduleCapExceededException> {
+                runtime.scheduledPromptRepository.create(draft.copy(content = ScheduleContent("午安", "午安提醒")))
+            }
+        } finally {
+            runtime.close()
+        }
     }
 }

@@ -89,6 +89,11 @@ interface ChannelAdapter {
         turn: InboundTurn,
         reply: OutboundReply,
     )
+
+    suspend fun sendPush(
+        externalUserId: String,
+        reply: OutboundReply,
+    )
 }
 
 /**

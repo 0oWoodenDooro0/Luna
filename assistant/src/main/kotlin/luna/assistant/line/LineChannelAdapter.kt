@@ -58,6 +58,17 @@ class LineChannelAdapter(
         )
     }
 
+    override suspend fun sendPush(
+        externalUserId: String,
+        reply: OutboundReply,
+    ) {
+        messagingClient.sendMessagesWithPushFallback(
+            replyToken = null,
+            userId = externalUserId,
+            messages = LineMarkdownFlexRenderer.render(reply.text),
+        )
+    }
+
     private suspend fun processEvent(event: LineWebhookEvent) {
         if (event.type != MESSAGE_EVENT_TYPE) {
             log.debug("Ignoring non-message LINE event type={}", event.type)

@@ -1,0 +1,230 @@
+package luna.assistant.schedule
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import luna.assistant.domain.ChannelAdapter
+import luna.assistant.domain.OutboundReply
+import luna.assistant.engine.ScheduledPromptExecutor
+import luna.assistant.engine.ScheduledPromptRunOutcome
+import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Background polling runner that claims due [ScheduledPrompt] records, executes them through
+ * [ScheduledPromptExecutor], delivers results via [ChannelAdapter.sendPush], and records outcomes.
+ *
+ * Every repository, execution, and push failure is isolated with `status=DEGRADED` warning logs so
+ * a single bad job or transient outage never terminates the polling loop.
+ */
+class ScheduledPromptRunner(
+    private val repository: ScheduledPromptRepository,
+    private val executor: ScheduledPromptExecutor,
+    private val channelAdapters: Map<String, ChannelAdapter>,
+    private val scope: CoroutineScope,
+    private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+) {
+    init {
+        require(pollIntervalMs > 0) { "pollIntervalMs must be > 0" }
+    }
+
+    private val pollingJob = AtomicReference<Job?>(null)
+
+    val isRunning: Boolean
+        get() = pollingJob.get()?.isActive == true
+
+    /** Starts the background polling loop. Idempotent when already active. */
+    fun start() {
+        while (true) {
+            val existing = pollingJob.get()
+            if (existing != null && existing.isActive) return
+            val newJob =
+                scope.launch(start = CoroutineStart.LAZY) {
+                    while (isActive) {
+                        runPollOnce()
+                        delay(pollIntervalMs)
+                    }
+                }
+            if (pollingJob.compareAndSet(existing, newJob)) {
+                newJob.start()
+                return
+            }
+            newJob.cancel()
+        }
+    }
+
+    /** Stops the background polling loop cleanly. */
+    fun stop() {
+        pollingJob.getAndSet(null)?.cancel()
+    }
+
+    /** Executes a single poll tick: claims due prompts and processes each sequentially. */
+    suspend fun runPollOnce(): Int {
+        val claims =
+            runCatching {
+                repository.claimDuePrompts(nowMs = clockMs(), limit = MAX_CLAIMS_PER_TICK)
+            }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                log.warn("Scheduled prompt claim poll failed status=DEGRADED err={}", err.message, err)
+                return 0
+            }
+
+        for (claim in claims) {
+            processClaim(claim)
+        }
+        return claims.size
+    }
+
+    private suspend fun processClaim(claim: DueScheduledPromptClaim) {
+        when (claim) {
+            is DueScheduledPromptClaim.Missed -> {
+                val prompt = claim.prompt
+                log.info(
+                    "One-shot scheduled prompt missed grace window and marked MISSED id={} userId={} title={}",
+                    prompt.id,
+                    prompt.owner.assistantUserId,
+                    prompt.content.title,
+                )
+            }
+
+            is DueScheduledPromptClaim.Runnable -> {
+                processRunnablePrompt(claim.prompt)
+            }
+        }
+    }
+
+    private suspend fun processRunnablePrompt(prompt: ScheduledPrompt) {
+        val adapter = channelAdapters[prompt.owner.channel]
+        if (adapter == null) {
+            val reason = "找不到通道 ${prompt.owner.channel}"
+            log.warn(
+                "Scheduled prompt channel adapter missing status=DEGRADED id={} channel={} userId={}",
+                prompt.id,
+                prompt.owner.channel,
+                prompt.owner.assistantUserId,
+            )
+            recordFailureSafely(prompt.id, reason)
+            return
+        }
+
+        val outcome =
+            runCatching {
+                executor.handleScheduledPrompt(prompt)
+            }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                val reason = err.message?.takeIf { it.isNotBlank() } ?: "排程執行發生未預期錯誤"
+                log.warn(
+                    "Scheduled prompt execution threw unexpectedly status=DEGRADED id={} err={}",
+                    prompt.id,
+                    reason,
+                    err,
+                )
+                ScheduledPromptRunOutcome.Failed(reason)
+            }
+
+        when (outcome) {
+            is ScheduledPromptRunOutcome.Delivered -> handleDelivered(prompt, adapter, outcome.replyText)
+            ScheduledPromptRunOutcome.SilentSkip -> recordSilentSkipSafely(prompt.id)
+            is ScheduledPromptRunOutcome.Failed -> handleFailed(prompt, adapter, outcome.reason)
+        }
+    }
+
+    private suspend fun handleDelivered(
+        prompt: ScheduledPrompt,
+        adapter: ChannelAdapter,
+        replyText: String,
+    ) {
+        val pushResult =
+            runCatching {
+                adapter.sendPush(prompt.owner.externalUserId, OutboundReply(replyText))
+            }
+        pushResult
+            .onSuccess {
+                recordSuccessSafely(prompt.id)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                val detail = err.message?.takeIf { it.isNotBlank() } ?: "unknown"
+                log.warn(
+                    "Scheduled prompt push failed status=DEGRADED id={} channel={} err={}",
+                    prompt.id,
+                    prompt.owner.channel,
+                    detail,
+                    err,
+                )
+                recordFailureSafely(prompt.id, "推播傳送失敗: $detail")
+            }
+    }
+
+    private suspend fun handleFailed(
+        prompt: ScheduledPrompt,
+        adapter: ChannelAdapter,
+        reason: String,
+    ) {
+        val failureOutcome = recordFailureSafely(prompt.id, reason)
+        val autoPaused = failureOutcome?.autoPaused == true
+        val notice = formatFailureNotice(prompt.content.title, reason, autoPaused)
+        runCatching {
+            adapter.sendPush(prompt.owner.externalUserId, OutboundReply(notice, isError = true))
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            log.warn(
+                "Scheduled prompt failure notice push failed status=DEGRADED id={} channel={} err={}",
+                prompt.id,
+                prompt.owner.channel,
+                err.message,
+                err,
+            )
+        }
+    }
+
+    private suspend fun recordSuccessSafely(id: String) {
+        runCatching {
+            repository.recordSuccess(id, clockMs())
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            log.warn("Scheduled prompt recordSuccess failed status=DEGRADED id={} err={}", id, err.message, err)
+        }
+    }
+
+    private suspend fun recordSilentSkipSafely(id: String) {
+        runCatching {
+            repository.recordSilentSkip(id, clockMs())
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            log.warn("Scheduled prompt recordSilentSkip failed status=DEGRADED id={} err={}", id, err.message, err)
+        }
+    }
+
+    private suspend fun recordFailureSafely(
+        id: String,
+        reason: String,
+    ): ScheduleFailureOutcome? =
+        runCatching {
+            repository.recordFailure(id, clockMs(), reason)
+        }.getOrElse { err ->
+            if (err is CancellationException) throw err
+            log.warn("Scheduled prompt recordFailure failed status=DEGRADED id={} err={}", id, err.message, err)
+            null
+        }
+
+    private fun formatFailureNotice(
+        title: String,
+        reason: String,
+        autoPaused: Boolean,
+    ): String {
+        val base = "排程「$title」執行失敗：$reason"
+        if (!autoPaused) return base
+        return "$base\n\n此排程已連續失敗 ${ScheduledPromptRepository.DEFAULT_MAX_CONSECUTIVE_FAILURES} 次並自動暫停，避免重複通知。需要時可隨時在對話中告訴我恢復此排程。"
+    }
+
+    companion object {
+        const val DEFAULT_POLL_INTERVAL_MS = 30_000L
+        const val MAX_CLAIMS_PER_TICK = 20
+        private val log = LoggerFactory.getLogger(ScheduledPromptRunner::class.java)
+    }
+}
