@@ -1847,7 +1847,7 @@ fun checkUnattendedDestructiveMcpTools(projectRoot: File): List<String> {
     }
 
     val toolConstRegex =
-        Regex("""\b(?:const\s+)?val\s+(TOOL_[A-Z0-9_]+)\s*(?::\s*String\s*)?=\s*"([^"]+)""")
+        Regex("""\b(?:const\s+)?val\s+(TOOL_[A-Z0-9_]+)\s*(?::\s*String\s*)?=\s*"([^"]+)"""")
     val segmentRegex = Regex("""(?<=[a-z0-9])(?=[A-Z])|[_.-]""")
     val destructiveVerbs = setOf("delete", "remove", "trash", "disconnect", "drop", "purge")
 
@@ -1856,16 +1856,16 @@ fun checkUnattendedDestructiveMcpTools(projectRoot: File): List<String> {
     val discoveredTools = mutableListOf<DiscoveredTool>()
     mcpRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
         val relativePath = file.relativeTo(projectRoot).path.replace('\\', '/')
-        stripCommentsOnly(file.readText()).lineSequence().forEachIndexed { index, line ->
-            toolConstRegex.findAll(line).forEach { match ->
-                discoveredTools.add(
-                    DiscoveredTool(
-                        constantName = match.groupValues[1],
-                        toolValue = match.groupValues[2],
-                        location = "$relativePath:${index + 1}",
-                    ),
-                )
-            }
+        val uncommented = stripCommentsOnly(file.readText())
+        toolConstRegex.findAll(uncommented).forEach { match ->
+            val lineNumber = uncommented.take(match.range.first).count { it == '\n' } + 1
+            discoveredTools.add(
+                DiscoveredTool(
+                    constantName = match.groupValues[1],
+                    toolValue = match.groupValues[2],
+                    location = "$relativePath:$lineNumber",
+                ),
+            )
         }
     }
     if (discoveredTools.isEmpty()) {
@@ -1915,9 +1915,9 @@ fun checkUnattendedDestructiveMcpTools(projectRoot: File): List<String> {
             ?.groupValues
             ?.get(1)
             ?.let { group ->
-                Regex(""""([^"]+)""")
+                Regex(""""([^"]+)"""")
                     .findAll(group)
-                    .map { it.groupValues[1] }
+                    .map { it.groupValues[1].trim().lowercase() }
                     .toList()
             }
 

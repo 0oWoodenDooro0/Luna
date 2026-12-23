@@ -81,15 +81,19 @@ class UnattendedToolPolicyTest {
 
         val toolConstRegex =
             Regex("""\b(?:const\s+)?val\s+(TOOL_[A-Z0-9_]+)\s*(?::\s*String\s*)?=\s*"([^"]+)"""")
+        val commentRegex = Regex("""/\*[\s\S]*?\*/|//[^\n]*""")
         val destructiveVerbs = setOf("delete", "remove", "trash", "disconnect", "drop", "purge")
         val segmentRegex = Regex("""(?<=[a-z0-9])(?=[A-Z])|[_.-]""")
+        // Keep in sync with Rule 25 (checkUnattendedDestructiveMcpTools) allowlistedDestructiveTools if ever populated.
+        val allowlistedDestructiveTools: Map<String, String> = emptyMap()
         val discoveredDestructiveTools =
             buildSet {
                 mcpRoot
                     .walkTopDown()
                     .filter { it.extension == "kt" }
                     .forEach { file ->
-                        toolConstRegex.findAll(file.readText()).forEach { match ->
+                        val uncommented = commentRegex.replace(file.readText(), "")
+                        toolConstRegex.findAll(uncommented).forEach { match ->
                             val toolValue = match.groupValues[2]
                             val segments = segmentRegex.split(toolValue).map { it.lowercase() }
                             if (segments.any { it in destructiveVerbs }) add(toolValue)
@@ -108,7 +112,7 @@ class UnattendedToolPolicyTest {
             "gmail_untrash restores messages and must not be treated as destructive (whole-segment matching)",
         )
 
-        for (tool in discoveredDestructiveTools) {
+        for (tool in discoveredDestructiveTools - allowlistedDestructiveTools.keys) {
             val exposedName = "mcp__luna__$tool"
             assertFalse(
                 UnattendedToolPolicy.isToolAllowedInDeclarations(tool),
