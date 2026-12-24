@@ -53,8 +53,8 @@ interface ScheduledPromptRepository {
     ): ScheduleFailureOutcome
 
     /**
-     * Records the outcome of a manual (user-triggered) run without touching schedule state:
-     * never increments consecutiveFailures and never auto-pauses.
+     * Records a manual (user-triggered) run failure (`lastRunAt`, `lastStatus`, `lastError`)
+     * without modifying `status`, `nextRunAt`, or `consecutiveFailures` (never auto-pauses).
      */
     suspend fun recordManualFailure(
         id: String,

@@ -149,22 +149,14 @@ class ScheduledPromptRunner(
             return
         }
         val notice = "排程「${prompt.content.title}」已手動執行完成，目前沒有需要通知或處理的事項。"
-        runCatching {
-            adapter.sendPush(prompt.owner.externalUserId, OutboundReply(notice))
-        }.onSuccess {
-            recordSilentSkipSafely(prompt.id)
-        }.onFailure { err ->
-            if (err is CancellationException) throw err
-            val detail = err.message?.takeIf { it.isNotBlank() } ?: "unknown"
-            log.warn(
-                "Scheduled prompt silent skip push failed status=DEGRADED id={} channel={} err={}",
-                prompt.id,
-                prompt.owner.channel,
-                detail,
-                err,
-            )
-            recordManualFailureSafely(prompt.id, "推播傳送失敗: $detail")
-        }
+        deliverPushAndRecord(
+            prompt = prompt,
+            adapter = adapter,
+            replyText = notice,
+            isManual = true,
+            failureLabel = "silent skip push",
+            onSuccess = { recordSilentSkipSafely(prompt.id) },
+        )
     }
 
     private suspend fun handleManualFailure(
@@ -229,29 +221,45 @@ class ScheduledPromptRunner(
         replyText: String,
         isManual: Boolean,
     ) {
-        val pushResult =
-            runCatching {
-                adapter.sendPush(prompt.owner.externalUserId, OutboundReply(replyText))
+        deliverPushAndRecord(
+            prompt = prompt,
+            adapter = adapter,
+            replyText = replyText,
+            isManual = isManual,
+            failureLabel = "push",
+            onSuccess = { recordSuccessSafely(prompt.id) },
+        )
+    }
+
+    private suspend fun deliverPushAndRecord(
+        prompt: ScheduledPrompt,
+        adapter: ChannelAdapter,
+        replyText: String,
+        isManual: Boolean,
+        failureLabel: String,
+        onSuccess: suspend () -> Unit,
+    ) {
+        runCatching {
+            adapter.sendPush(prompt.owner.externalUserId, OutboundReply(replyText))
+        }.onSuccess {
+            onSuccess()
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            val detail = err.message?.takeIf { it.isNotBlank() } ?: "unknown"
+            log.warn(
+                "Scheduled prompt {} failed status=DEGRADED id={} channel={} err={}",
+                failureLabel,
+                prompt.id,
+                prompt.owner.channel,
+                detail,
+                err,
+            )
+            if (isManual) {
+                recordManualFailureSafely(prompt.id, "推播傳送失敗: $detail")
+            } else {
+                recordFailureSafely(prompt.id, "推播傳送失敗: $detail")
             }
-        pushResult
-            .onSuccess {
-                recordSuccessSafely(prompt.id)
-            }.onFailure { err ->
-                if (err is CancellationException) throw err
-                val detail = err.message?.takeIf { it.isNotBlank() } ?: "unknown"
-                log.warn(
-                    "Scheduled prompt push failed status=DEGRADED id={} channel={} err={}",
-                    prompt.id,
-                    prompt.owner.channel,
-                    detail,
-                    err,
-                )
-                if (isManual) {
-                    recordManualFailureSafely(prompt.id, "推播傳送失敗: $detail")
-                } else {
-                    recordFailureSafely(prompt.id, "推播傳送失敗: $detail")
-                }
-            }
+        }
     }
 
     private suspend fun handleFailed(

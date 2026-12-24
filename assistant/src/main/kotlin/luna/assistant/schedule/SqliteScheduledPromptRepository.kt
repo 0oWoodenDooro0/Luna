@@ -234,7 +234,7 @@ class SqliteScheduledPromptRepository(
         errorMessage: String,
     ): ScheduleFailureOutcome {
         val scheduleId = id.requireNonBlank("id")
-        val truncatedError = errorMessage.trim().ifEmpty { "Unknown error" }.take(ScheduledPromptRepository.MAX_ERROR_LENGTH)
+        val truncatedError = normalizeErrorMessage(errorMessage)
         val nowMs = clock()
         return sqlite.write {
             val existing = findByIdTx(scheduleId) ?: throw NoSuchElementException("Scheduled prompt not found: $scheduleId")
@@ -275,7 +275,7 @@ class SqliteScheduledPromptRepository(
         errorMessage: String,
     ) {
         val scheduleId = id.requireNonBlank("id")
-        val truncatedError = errorMessage.trim().ifEmpty { "Unknown error" }.take(ScheduledPromptRepository.MAX_ERROR_LENGTH)
+        val truncatedError = normalizeErrorMessage(errorMessage)
         val nowMs = clock()
         sqlite.write {
             T.update(where = { T.id eq scheduleId }) { row ->
@@ -286,6 +286,9 @@ class SqliteScheduledPromptRepository(
             }
         }
     }
+
+    private fun normalizeErrorMessage(errorMessage: String): String =
+        errorMessage.trim().ifEmpty { "Unknown error" }.take(ScheduledPromptRepository.MAX_ERROR_LENGTH)
 
     private suspend fun recordTerminalOutcome(
         id: String,
