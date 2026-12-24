@@ -190,7 +190,7 @@ class ChatterConfigAndPromptBuilderTest {
     @Test
     fun `ChatterConfig Decision loads from EnvReader, validates init invariants, and allows reactionThreshold at or above decision threshold`() {
         val defaults = ChatterConfig()
-        assertEquals("gemini-decision-1", defaults.decision.model)
+        assertEquals("gemini-decision-2", defaults.decision.model)
         assertEquals(0.80, defaults.decision.threshold)
         assertEquals(0.55, defaults.reactionThreshold)
         assertEquals(15_000L, defaults.decision.timeoutMillis)

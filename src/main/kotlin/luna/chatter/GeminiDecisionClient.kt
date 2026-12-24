@@ -1,18 +1,6 @@
 package luna.chatter
+
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.contentType
-import io.ktor.http.isSuccess
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import luna.core.ai.AiAttemptOutcome
 import luna.core.ai.AiAttemptRequest
 import luna.core.ai.AiAttemptStage
@@ -26,20 +14,20 @@ import luna.core.ai.elapsedMillisFromNanos
 import luna.core.ai.withActiveOrStandaloneSession
 import luna.gemini.AiTraceFailureCategory
 import luna.gemini.ChatImageAttachment
-import luna.gemini.GeminiHttpClientFactory
-import luna.gemini.applyGeminiTimeout
+import luna.gemini.GeminiDecisionApiClient
+import luna.gemini.GeminiDecisionApiResult
+import luna.gemini.GeminiDecisionInputBlock
+import luna.gemini.GeminiDecisionQuestion
+import luna.gemini.GeminiDecisionRequest
 import org.slf4j.LoggerFactory
-import java.net.SocketTimeoutException
 
 /**
  * Low-latency Participation Decision client targeting Google Gemini Decisions API
- * (`POST /v1beta/decisions`) using `gemini-decision-1`.
+ * (`POST /v1beta/decisions`, default `gemini-decision-2`) via shared [GeminiDecisionApiClient].
  *
  * Evaluates binary `noul` probabilities over dialogue text and optional low-resolution
- * [ChatImageAttachment] blocks. Enforces fail-closed degradation on timeouts, HTTP 429,
- * HTTP 5xx, non-2xx responses, and parse errors without caching transient failure states.
- * When a multimodal request carrying images fails, emits a descriptive warning and retries
- * once with text-only input before failing closed.
+ * [ChatImageAttachment] blocks while isolating Discord [AiTraceRecorder] tracing and
+ * single text-only retry when a multimodal request fails.
  */
 open class GeminiDecisionClient(
     val config: ChatterConfig = ChatterConfig(),
@@ -47,14 +35,11 @@ open class GeminiDecisionClient(
     val defaultInstructions: String = config.decision.instructions,
     val traceRecorder: AiTraceRecorder = NoOpAiTraceRecorder,
 ) : AutoCloseable {
-    private val ownsHttpClient: Boolean = httpClient == null
-    private val httpClient: HttpClient =
-        httpClient
-            ?: GeminiHttpClientFactory.create(
-                requestTimeoutMs = config.decision.timeoutMillis,
-                connectTimeoutMs = config.decision.timeoutMillis,
-                socketTimeoutMs = config.decision.timeoutMillis,
-            )
+    private val apiClient =
+        GeminiDecisionApiClient(
+            httpClient = httpClient,
+            defaultTimeoutMs = config.decision.timeoutMillis,
+        )
     private val logger = LoggerFactory.getLogger(GeminiDecisionClient::class.java)
 
     private sealed class RequestOutcome {
@@ -133,18 +118,7 @@ open class GeminiDecisionClient(
         return when (val initialOutcome = executeDecisionRequest(state, images, session, variant = initialVariant, activeThreshold = activeThreshold)) {
             is RequestOutcome.Success -> {
                 val decision = initialOutcome.decision
-                if (!decision.shouldParticipate) {
-                    session?.skip(
-                        reason =
-                            "Participation decision skipped (noul=${decision.noul}, " +
-                                "confidence=${decision.confidence}, threshold=$activeThreshold)",
-                    )
-                } else if (isStandalone) {
-                    session?.complete(
-                        finalOutput =
-                            "shouldParticipate=true, noul=${decision.noul}, confidence=${decision.confidence}",
-                    )
-                }
+                recordSuccessOutcome(session, isStandalone, decision, activeThreshold, isRetry = false)
                 decision
             }
 
@@ -168,19 +142,7 @@ open class GeminiDecisionClient(
                     ) {
                         is RequestOutcome.Success -> {
                             val decision = retryOutcome.decision
-                            if (!decision.shouldParticipate) {
-                                session?.skip(
-                                    reason =
-                                        "Participation decision skipped after text-only retry " +
-                                            "(noul=${decision.noul}, confidence=${decision.confidence}, " +
-                                            "threshold=$activeThreshold)",
-                                )
-                            } else if (isStandalone) {
-                                session?.complete(
-                                    finalOutput =
-                                        "shouldParticipate=true, noul=${decision.noul}, confidence=${decision.confidence}",
-                                )
-                            }
+                            recordSuccessOutcome(session, isStandalone, decision, activeThreshold, isRetry = true)
                             decision
                         }
 
@@ -194,6 +156,28 @@ open class GeminiDecisionClient(
                     ParticipationDecision(shouldParticipate = false)
                 }
             }
+        }
+    }
+
+    private fun recordSuccessOutcome(
+        session: AiTraceSession?,
+        isStandalone: Boolean,
+        decision: ParticipationDecision,
+        activeThreshold: Double,
+        isRetry: Boolean,
+    ) {
+        if (!decision.shouldParticipate) {
+            val prefix = if (isRetry) "Participation decision skipped after text-only retry" else "Participation decision skipped"
+            session?.skip(
+                reason =
+                    "$prefix (noul=${decision.noul}, " +
+                        "confidence=${decision.confidence}, threshold=$activeThreshold)",
+            )
+        } else if (isStandalone) {
+            session?.complete(
+                finalOutput =
+                    "shouldParticipate=true, noul=${decision.noul}, confidence=${decision.confidence}",
+            )
         }
     }
 
@@ -227,8 +211,7 @@ open class GeminiDecisionClient(
                 questions =
                     mapOf(
                         QUESTION_SHOULD_PARTICIPATE to
-                            GeminiDecisionQuestion(
-                                type = GeminiDecisionQuestion.TYPE_NOUL,
+                            GeminiDecisionQuestion.noul(
                                 instructions = defaultInstructions.trim().ifBlank { DEFAULT_INSTRUCTIONS },
                             ),
                     ),
@@ -250,44 +233,31 @@ open class GeminiDecisionClient(
                 null
             }
         val startNano = System.nanoTime()
-        var httpStatus: Int? = null
-        var responseRaw: String? = null
+        val apiResult =
+            apiClient.decide(
+                baseUrl = config.cleanBaseUrl,
+                apiKey = config.apiKey,
+                request = requestPayload,
+                timeoutMs = config.decision.timeoutMillis,
+            )
 
-        val outcome: RequestOutcome =
-            try {
-                val response: HttpResponse =
-                    httpClient.post(config.decisionEndpoint) {
-                        header(API_KEY_HEADER, config.apiKey)
-                        contentType(ContentType.Application.Json)
-                        applyGeminiTimeout(
-                            httpClient,
-                            requestTimeoutMs = config.decision.timeoutMillis,
-                            connectTimeoutMs = config.decision.timeoutMillis,
-                            socketTimeoutMs = config.decision.timeoutMillis,
-                        )
-                        setBody(requestPayload)
-                    }
-                httpStatus = response.status.value
-                responseRaw = readBodyTextSafely(response)
-                evaluateResponse(response, responseRaw, activeThreshold)
-            } catch (e: HttpRequestTimeoutException) {
-                val reason = "request timeout after ${config.decision.timeoutMillis}ms: ${e.message}"
-                logger.warn("Gemini Decisions API request timed out after {}ms: {}", config.decision.timeoutMillis, e.message)
-                RequestOutcome.Failure(reason, AiTraceFailureCategory.TIMEOUT, e)
-            } catch (e: SocketTimeoutException) {
-                val reason = "socket timeout after ${config.decision.timeoutMillis}ms: ${e.message}"
-                logger.warn("Gemini Decisions API socket timed out after {}ms: {}", config.decision.timeoutMillis, e.message)
-                RequestOutcome.Failure(reason, AiTraceFailureCategory.TIMEOUT, e)
-            } catch (e: TimeoutCancellationException) {
-                val reason = "coroutine timeout: ${e.message}"
-                logger.warn("Gemini Decisions API coroutine timed out: {}", e.message)
-                RequestOutcome.Failure(reason, AiTraceFailureCategory.TIMEOUT, e)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val reason = "unexpected error: ${e.message}"
-                logger.warn("Unexpected failure invoking Gemini Decisions API: {}", e.message, e)
-                RequestOutcome.Failure(reason, AiTraceFailureCategory.UNEXPECTED_ERROR, e)
+        val (outcome, httpStatus, responseRaw) =
+            when (apiResult) {
+                is GeminiDecisionApiResult.Failure -> {
+                    Triple(
+                        RequestOutcome.Failure(apiResult.reason, apiResult.failureCategory, apiResult.cause),
+                        apiResult.httpStatus,
+                        apiResult.rawBody,
+                    )
+                }
+
+                is GeminiDecisionApiResult.Success -> {
+                    Triple(
+                        evaluateParticipationAnswer(apiResult, activeThreshold),
+                        apiResult.httpStatus,
+                        apiResult.rawBody,
+                    )
+                }
             }
 
         val parsedOutcome =
@@ -315,96 +285,40 @@ open class GeminiDecisionClient(
         return outcome
     }
 
-    private suspend fun readBodyTextSafely(response: HttpResponse): String? =
-        try {
-            response.bodyAsText()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-
-    private fun evaluateResponse(
-        response: HttpResponse,
-        rawBody: String?,
+    private fun evaluateParticipationAnswer(
+        result: GeminiDecisionApiResult.Success,
         activeThreshold: Double,
     ): RequestOutcome {
-        val httpStatus = response.status.value
-
-        return when {
-            response.status == HttpStatusCode.TooManyRequests -> {
-                val retryAfter = response.headers[HttpHeaders.RetryAfter]
-                val reason = "HTTP 429 rate limit exceeded"
-                logger.warn("Gemini Decisions API rate limit exceeded (HTTP 429). Retry-After: {}", retryAfter)
-                RequestOutcome.Failure(reason, AiTraceFailureCategory.RATE_LIMIT)
-            }
-
-            response.status.value >= 500 -> {
-                val errorBody = rawBody.orEmpty()
-                val reason = "HTTP $httpStatus upstream server error"
-                logger.warn("Gemini Decisions API upstream server error (HTTP {}): {}", httpStatus, errorBody)
-                RequestOutcome.Failure(reason, AiTraceFailureCategory.HTTP_ERROR)
-            }
-
-            !response.status.isSuccess() -> {
-                val errorBody = rawBody.orEmpty()
-                val reason = "HTTP $httpStatus: $errorBody"
-                logger.warn("Gemini Decisions API returned HTTP {}: {}", httpStatus, errorBody)
-                RequestOutcome.Failure(reason, AiTraceFailureCategory.HTTP_ERROR)
-            }
-
-            else -> {
-                val parsedResponse =
-                    try {
-                        val bodyText = rawBody?.takeIf { it.isNotBlank() } ?: throw IllegalStateException("empty response body")
-                        jsonParser.decodeFromString<GeminiDecisionResponse>(bodyText)
-                    } catch (ex: Exception) {
-                        val reason = "malformed JSON payload: ${ex.message}"
-                        logger.warn("Failed to parse Gemini Decisions API response payload: {}", ex.message)
-                        return RequestOutcome.Failure(reason, AiTraceFailureCategory.PARSE_ERROR, ex)
-                    }
-
-                if (parsedResponse.error != null) {
-                    val errorMsg = parsedResponse.error.message ?: parsedResponse.error.status ?: "unknown error"
-                    val reason = "API error response: $errorMsg"
-                    logger.warn("Gemini Decisions API reported error: {}", errorMsg)
-                    return RequestOutcome.Failure(reason, AiTraceFailureCategory.HTTP_ERROR)
-                }
-
-                val answer = parsedResponse.answers[QUESTION_SHOULD_PARTICIPATE]
-                if (answer == null) {
-                    val reason = "missing '$QUESTION_SHOULD_PARTICIPATE' answer"
-                    logger.warn("Gemini Decisions response missing question answer for '{}'", QUESTION_SHOULD_PARTICIPATE)
-                    return RequestOutcome.Failure(reason, AiTraceFailureCategory.PARSE_ERROR)
-                }
-
-                val noul = answer.noul
-                if (noul == null || noul.isNaN() || noul.isInfinite()) {
-                    val reason = "missing valid numeric 'noul' score"
-                    logger.warn("Gemini Decisions answer '{}' missing valid numeric 'noul' score", QUESTION_SHOULD_PARTICIPATE)
-                    return RequestOutcome.Failure(reason, AiTraceFailureCategory.PARSE_ERROR)
-                }
-
-                RequestOutcome.Success(
-                    ParticipationDecision(
-                        shouldParticipate = noul >= activeThreshold,
-                        noul = noul,
-                        confidence = answer.confidence,
-                        rawAnswer = answer,
-                    ),
-                )
-            }
+        val answer = result.response.answers[QUESTION_SHOULD_PARTICIPATE]
+        if (answer == null) {
+            val reason = "missing '$QUESTION_SHOULD_PARTICIPATE' answer"
+            logger.warn("Gemini Decisions response missing question answer for '{}'", QUESTION_SHOULD_PARTICIPATE)
+            return RequestOutcome.Failure(reason, AiTraceFailureCategory.PARSE_ERROR)
         }
+
+        val noul = answer.noul
+        if (noul == null || noul.isNaN() || noul.isInfinite()) {
+            val reason = "missing valid numeric 'noul' score"
+            logger.warn("Gemini Decisions answer '{}' missing valid numeric 'noul' score", QUESTION_SHOULD_PARTICIPATE)
+            return RequestOutcome.Failure(reason, AiTraceFailureCategory.PARSE_ERROR)
+        }
+
+        return RequestOutcome.Success(
+            ParticipationDecision(
+                shouldParticipate = noul >= activeThreshold,
+                noul = noul,
+                confidence = answer.confidence,
+                rawAnswer = answer,
+            ),
+        )
     }
 
     override fun close() {
-        if (ownsHttpClient) {
-            httpClient.close()
-        }
+        apiClient.close()
     }
 
     companion object {
-        const val API_KEY_HEADER = "x-goog-api-key"
+        const val API_KEY_HEADER = GeminiDecisionApiClient.API_KEY_HEADER
         const val QUESTION_SHOULD_PARTICIPATE = "should_participate"
 
         const val DEFAULT_INSTRUCTIONS =
@@ -426,6 +340,6 @@ open class GeminiDecisionClient(
                 "(e.g., ok, lol, 我去, 睡著了, 沒看到) with no active Luna thread.\n" +
                 "- [Latest Message] is a bot command or system notice."
 
-        val jsonParser = GeminiHttpClientFactory.json
+        val jsonParser = GeminiDecisionApiClient.jsonParser
     }
 }

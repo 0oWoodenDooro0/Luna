@@ -233,6 +233,8 @@ class GmailPluginTest {
 
             assertFalse(output.isError, "An empty search must not be reported as an error, got: ${output.text}")
             assertEquals(0, payload.intValue("count"), "An empty search must report zero results")
+            assertTrue(payload["messages"]!!.jsonArray.isEmpty(), "An empty search must return messages: []")
+            assertEquals("ok", payload.text("status"), "Backward-compatible status must remain ok")
             assertEquals(
                 "No messages matched the search.",
                 payload.text("results"),

@@ -5,6 +5,7 @@ import kotlinx.serialization.builtins.serializer
 import luna.assistant.db.AssistantJson
 import luna.assistant.db.AssistantScheduledPromptsTable
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.slf4j.LoggerFactory
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.ZoneId
@@ -19,6 +20,7 @@ internal data class EncodedScheduleSpec(
 )
 
 internal object ScheduledPromptRowMapper {
+    private val logger = LoggerFactory.getLogger(ScheduledPromptRowMapper::class.java)
     private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     private val INT_LIST_SERIALIZER = ListSerializer(Int.serializer())
 
@@ -82,8 +84,11 @@ internal object ScheduledPromptRowMapper {
                     ScheduleSpec.Interval(requireNotNull(row[AssistantScheduledPromptsTable.intervalMinutes]))
                 }
             }
+        val scheduleId = row[AssistantScheduledPromptsTable.id]
+        val executionMode = parseExecutionMode(row[AssistantScheduledPromptsTable.executionMode], scheduleId)
+        val pipeline = parsePipeline(row[AssistantScheduledPromptsTable.pipelineJson], scheduleId)
         return ScheduledPrompt(
-            id = row[AssistantScheduledPromptsTable.id],
+            id = scheduleId,
             owner =
                 ScheduleOwner(
                     assistantUserId = row[AssistantScheduledPromptsTable.assistantUserId],
@@ -95,6 +100,8 @@ internal object ScheduledPromptRowMapper {
                     title = row[AssistantScheduledPromptsTable.title],
                     prompt = row[AssistantScheduledPromptsTable.prompt],
                     notifyMode = NotifyMode.valueOf(row[AssistantScheduledPromptsTable.notifyMode]),
+                    executionMode = executionMode,
+                    pipeline = pipeline,
                 ),
             rule = ScheduleRule(spec = spec, timezone = ZoneId.of(row[AssistantScheduledPromptsTable.timezone])),
             state =
@@ -113,4 +120,34 @@ internal object ScheduledPromptRowMapper {
                 ),
         )
     }
+
+    private fun parseExecutionMode(
+        rawMode: String,
+        scheduleId: String,
+    ): ScheduleExecutionMode =
+        ScheduleExecutionMode.entries.firstOrNull { it.name == rawMode }
+            ?: run {
+                logger.warn(
+                    "status=DEGRADED unknown execution_mode={} for scheduleId={}; defaulting to PROMPT",
+                    rawMode,
+                    scheduleId,
+                )
+                ScheduleExecutionMode.PROMPT
+            }
+
+    private fun parsePipeline(
+        rawPipeline: String?,
+        scheduleId: String,
+    ): ScheduledPipeline? =
+        rawPipeline?.let { json ->
+            runCatching {
+                AssistantJson.codec.decodeFromString(ScheduledPipeline.serializer(), json)
+            }.onFailure { error ->
+                logger.warn(
+                    "status=DEGRADED failed to parse pipeline_json for scheduleId={}: {}",
+                    scheduleId,
+                    error.message,
+                )
+            }.getOrNull()
+        }
 }

@@ -93,7 +93,14 @@ class AssistantScheduleToolHandler(
                 repository.create(
                     ScheduledPromptDraft(
                         owner = owner,
-                        content = ScheduleContent(title = title, prompt = effectivePrompt, notifyMode = notifyMode),
+                        content =
+                            ScheduleContent(
+                                title = title,
+                                prompt = effectivePrompt,
+                                notifyMode = notifyMode,
+                                executionMode = refinement?.executionMode ?: ScheduleExecutionMode.PROMPT,
+                                pipeline = refinement?.pipeline,
+                            ),
                         rule = ScheduleRule(spec = spec, timezone = zone),
                     ),
                 )
@@ -149,6 +156,8 @@ class AssistantScheduleToolHandler(
                     refinePromptOrThrow(title ?: existing.content.title, it, availableTools, owner.assistantUserId)
                 }
             val effectivePrompt = refinement?.effectivePrompt ?: rawPrompt
+            val targetMode = if (rawPrompt != null) refinement?.executionMode ?: ScheduleExecutionMode.PROMPT else null
+            val targetPipeline = if (rawPrompt != null) refinement?.pipeline else null
             val updated =
                 repository.update(
                     assistantUserId = owner.assistantUserId,
@@ -161,6 +170,9 @@ class AssistantScheduleToolHandler(
                             spec = spec,
                             timezone = zone,
                             status = status,
+                            executionMode = targetMode,
+                            pipeline = targetPipeline,
+                            clearPipeline = targetMode == ScheduleExecutionMode.PROMPT,
                         ),
                 ) ?: throw IllegalArgumentException("scheduled prompt '$scheduleId' not found")
             withRefinementMetadata(AssistantScheduleToolDeclarations.toJson(updated), refinement)
@@ -192,23 +204,54 @@ class AssistantScheduleToolHandler(
         return when (result) {
             is SchedulePromptRefinementResult.Compatible -> {
                 val polished = result.refinedPrompt.trim()
-                if (polished.isEmpty()) {
-                    logger.warn("status=DEGRADED schedule prompt refiner returned blank refined prompt for principal {}", userId)
-                    PromptRefinementOutcome(
-                        effectivePrompt = rawPrompt,
-                        originalPrompt = rawPrompt,
-                        refined = false,
-                        warnings = emptyList(),
-                        degradedWarning = DEGRADED_REFINEMENT_WARNING,
-                    )
-                } else {
-                    PromptRefinementOutcome(
-                        effectivePrompt = polished,
-                        originalPrompt = rawPrompt,
-                        refined = true,
-                        warnings = result.warnings.map { it.trim() }.filter { it.isNotEmpty() },
-                        degradedWarning = null,
-                    )
+                val warnings = result.warnings.map { it.trim() }.filter { it.isNotEmpty() }
+                when {
+                    result.executionMode == ScheduleExecutionMode.PIPELINE && result.pipeline != null -> {
+                        PromptRefinementOutcome(
+                            effectivePrompt = polished.ifEmpty { result.pipeline.summarizeSteps() },
+                            originalPrompt = rawPrompt,
+                            refined = true,
+                            warnings = warnings,
+                            degradedWarning = null,
+                            executionMode = ScheduleExecutionMode.PIPELINE,
+                            pipeline = result.pipeline,
+                        )
+                    }
+
+                    result.executionMode == ScheduleExecutionMode.PIPELINE -> {
+                        logger.warn(
+                            "status=DEGRADED schedule prompt refiner returned PIPELINE mode without pipeline for principal {}",
+                            userId,
+                        )
+                        PromptRefinementOutcome(
+                            effectivePrompt = polished.ifEmpty { rawPrompt },
+                            originalPrompt = rawPrompt,
+                            refined = polished.isNotEmpty(),
+                            warnings = warnings + GeminiSchedulePromptRefiner.PIPELINE_DEGRADED_FALLBACK_WARNING,
+                            degradedWarning = if (polished.isEmpty()) DEGRADED_REFINEMENT_WARNING else null,
+                        )
+                    }
+
+                    polished.isEmpty() -> {
+                        logger.warn("status=DEGRADED schedule prompt refiner returned blank refined prompt for principal {}", userId)
+                        PromptRefinementOutcome(
+                            effectivePrompt = rawPrompt,
+                            originalPrompt = rawPrompt,
+                            refined = false,
+                            warnings = emptyList(),
+                            degradedWarning = DEGRADED_REFINEMENT_WARNING,
+                        )
+                    }
+
+                    else -> {
+                        PromptRefinementOutcome(
+                            effectivePrompt = polished,
+                            originalPrompt = rawPrompt,
+                            refined = true,
+                            warnings = warnings,
+                            degradedWarning = null,
+                        )
+                    }
                 }
             }
 
@@ -268,6 +311,8 @@ class AssistantScheduleToolHandler(
         val refined: Boolean,
         val warnings: List<String>,
         val degradedWarning: String?,
+        val executionMode: ScheduleExecutionMode = ScheduleExecutionMode.PROMPT,
+        val pipeline: ScheduledPipeline? = null,
     )
 
     private suspend fun deleteSchedule(

@@ -39,6 +39,12 @@ class McpToolCatalog(
 
     /** Resolves a Gemini `function_call` name strictly within this principal's catalog. */
     fun resolve(geminiToolName: String): ResolvedMcpToolTarget? = targetsByGeminiName[geminiToolName]
+
+    /** Resolves the first active tool target whose original MCP name matches [originalToolName]. */
+    fun findByOriginalName(originalToolName: String): ResolvedMcpToolTarget? {
+        val target = originalToolName.trim()
+        return targetsByGeminiName.values.firstOrNull { it.originalToolName.trim() == target }
+    }
 }
 
 /** Helpers for namespacing MCP tools into Gemini function declarations without cross-server collisions. */

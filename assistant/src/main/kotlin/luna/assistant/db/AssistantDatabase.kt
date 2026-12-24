@@ -5,6 +5,7 @@ import luna.sqlite.jdbcConnection
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.slf4j.LoggerFactory
 import java.io.Closeable
+import java.sql.Connection
 
 /**
  * SQLite WAL database lifecycle and schema initializer for the Personal Assistant module.
@@ -49,6 +50,8 @@ class AssistantDatabase(
             embeddingDimensions: Int = DEFAULT_EMBEDDING_DIMENSIONS,
         ): Boolean =
             sqlite.writeBlocking {
+                migrateScheduledPromptsColumns(jdbcConnection())
+
                 @Suppress("DEPRECATION")
                 SchemaUtils.createMissingTablesAndColumns(
                     AssistantPrincipalsTable,
@@ -105,5 +108,29 @@ class AssistantDatabase(
                     )
                 }.getOrDefault(false)
             }
+
+        private fun migrateScheduledPromptsColumns(conn: Connection) {
+            val existingColumns =
+                conn.createStatement().use { stmt ->
+                    stmt.executeQuery("PRAGMA table_info(assistant_scheduled_prompts)").use { rs ->
+                        buildSet {
+                            while (rs.next()) {
+                                add(rs.getString("name"))
+                            }
+                        }
+                    }
+                }
+            if (existingColumns.isEmpty()) return
+            conn.createStatement().use { stmt ->
+                if ("execution_mode" !in existingColumns) {
+                    stmt.execute(
+                        "ALTER TABLE assistant_scheduled_prompts ADD COLUMN execution_mode VARCHAR(16) NOT NULL DEFAULT 'PROMPT'",
+                    )
+                }
+                if ("pipeline_json" !in existingColumns) {
+                    stmt.execute("ALTER TABLE assistant_scheduled_prompts ADD COLUMN pipeline_json TEXT")
+                }
+            }
+        }
     }
 }

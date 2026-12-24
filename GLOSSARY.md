@@ -397,8 +397,16 @@ External email headers, decoded body text, and extracted attachment text returne
 _Avoid_: Raw mail dump, trusted context, sanitized mail
 
 **Scheduled Prompt**:
-A user-defined recurring or one-shot automation rule owned by an `Assistant Principal` that periodically triggers `Personal Assistant` with a stored natural-language prompt and proactively pushes the outcome to the originating `Channel Adapter`.
+A user-defined recurring or one-shot automation rule owned by an `Assistant Principal` that periodically triggers `Personal Assistant` in either free-form `PROMPT` mode or deterministic `Scheduled Pipeline` mode and proactively pushes the outcome to the originating `Channel Adapter`.
 _Avoid_: Cron job, reminder message, bot timer, Daily Schedule
+
+**Scheduled Pipeline**:
+A deterministic, statically-validated linear sequence of typed `Pipeline Block` steps compiled from natural language when configuring a `Scheduled Prompt`, executed without an interactive LLM tool loop to support high-volume repeatable automation safely across principals.
+_Avoid_: Hardcoded script, visual workflow, n8n graph, prompt chain
+
+**Pipeline Block**:
+A coarse-grained, strongly-typed automation step in a `Scheduled Pipeline` declaring explicit input and output contracts (`requires`/`produces`) while encapsulating pagination, batching, decision evaluation, or reversible mutations internally.
+_Avoid_: Raw tool call, expression node, loop primitive
 
 **Unattended Execution Guardrail**:
 The execution-time safety boundary applied when a `Scheduled Prompt` runs without a live user present, blocking recursive schedule mutations, destructive tools, and oversized Gmail batch mutations while permitting bounded reversible organization actions and surfacing blocked actions as proposals in the pushed reply.
