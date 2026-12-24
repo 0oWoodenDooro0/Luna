@@ -85,7 +85,7 @@ class SchedulePromptRefinerTest {
                         availableTools =
                             listOf(
                                 ScheduleToolCapability("mcp__luna__gmail_search_messages", "Search Gmail messages"),
-                                ScheduleToolCapability("mcp__luna__gmail_archive", "Archive messages"),
+                                ScheduleToolCapability("mcp__luna__gmail_archive", "Archive messages " + "x".repeat(300)),
                             ),
                     ),
                 )
@@ -94,6 +94,10 @@ class SchedulePromptRefinerTest {
             assertTrue(capturedBody.contains("幫我每天整理昨天的信並封存"), "Request must include raw prompt")
             assertTrue(capturedBody.contains("mcp__luna__gmail_search_messages"), "Request must include available tool names")
             assertTrue(capturedBody.contains("Archive messages"), "Request must include available tool descriptions")
+            assertTrue(
+                !capturedBody.contains("x".repeat(250)),
+                "Tool description exceeding 240 chars must be truncated in refiner prompt",
+            )
             assertTrue(result is SchedulePromptRefinementResult.Compatible, "Expected Compatible result, got $result")
             assertTrue(result.refinedPrompt.contains("最多 20 封"), "Refined prompt must be preserved")
             assertEquals(listOf("單次批次整理上限為 20 封"), result.warnings, "Blank warnings must be filtered out")
@@ -173,6 +177,24 @@ class SchedulePromptRefinerTest {
             assertTrue(
                 emptyReasons is SchedulePromptRefinementResult.Degraded,
                 "Incompatible result with empty reasons must degrade fail-open",
+            )
+
+            val missingCompatible =
+                refinerResponding(
+                    responseText = geminiSuccessPayload("""{"refined_prompt": "整理信件"}"""),
+                ).refineAndVerify(request)
+            assertTrue(
+                missingCompatible is SchedulePromptRefinementResult.Degraded,
+                "Response omitting compatible boolean must degrade fail-open",
+            )
+
+            val functionCallPayload =
+                """{"id":"int-fc","status":"completed","steps":[{"type":"function_call","call_id":"c1","name":"noop","arguments":{}}]}"""
+            val unexpectedFunctionCall =
+                refinerResponding(responseText = functionCallPayload).refineAndVerify(request)
+            assertTrue(
+                unexpectedFunctionCall is SchedulePromptRefinementResult.Degraded,
+                "Unexpected FunctionCall response must degrade fail-open",
             )
 
             val incompatibleWithoutSuggestion =

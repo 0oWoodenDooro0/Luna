@@ -233,6 +233,37 @@ class AssistantSchedulePromptRefinementTest {
                 assertTrue(threwRes is ScheduleToolResult.Success, "Unexpected refiner error must fail open")
                 assertEquals(false, threwRes.payload["refined"]?.jsonPrimitive?.booleanOrNull)
 
+                val blankCompatibleHandler =
+                    AssistantScheduleToolHandler(
+                        repository = repo,
+                        defaultTimezone = taipei,
+                        clock = { nowMs },
+                        promptRefiner = { SchedulePromptRefinementResult.Compatible("   ") },
+                    )
+                val blankCompatibleRes =
+                    blankCompatibleHandler.execute(
+                        toolName = "schedule_create",
+                        arguments =
+                            buildJsonObject {
+                                put("title", "空白回退測試")
+                                put("prompt", "提醒我休息")
+                                put("schedule_kind", "DAILY")
+                                put("time_of_day", "11:30")
+                            },
+                        owner = alice,
+                    )
+                assertTrue(blankCompatibleRes is ScheduleToolResult.Success, "Blank refinedPrompt must fail open")
+                assertEquals("提醒我休息", blankCompatibleRes.payload["prompt"]?.jsonPrimitive?.content)
+                assertEquals(false, blankCompatibleRes.payload["refined"]?.jsonPrimitive?.booleanOrNull)
+                assertTrue(
+                    blankCompatibleRes.payload["refinement_warning"]
+                        ?.jsonPrimitive
+                        ?.content
+                        .orEmpty()
+                        .isNotBlank(),
+                    "Blank refinedPrompt fallback must surface a non-blank refinement_warning",
+                )
+
                 val cancellingHandler =
                     AssistantScheduleToolHandler(
                         repository = repo,
