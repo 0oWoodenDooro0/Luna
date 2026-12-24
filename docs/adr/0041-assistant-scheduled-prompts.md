@@ -1,6 +1,6 @@
 # ADR-0041: Personal Assistant Scheduled Prompts and Unattended Execution Guardrails
 
-- **Status**: Accepted
+- **Status**: Accepted (Amended 2026-12-24)
 - **Date**: 2026-12-23
 
 ## Context
@@ -23,11 +23,12 @@
    - Persist visible successful runs and replies into `assistant_messages` (tagged with schedule metadata in the user turn) so users can immediately follow up on a pushed message in chat. Do not persist failed or silently skipped runs to avoid polluting conversation context.
    - Give every `Scheduled Prompt` an explicit `notifyMode`: `ALWAYS` (default, always push the reply) or `CONDITIONAL` (allows `Conditional Silent Skip` via a dedicated sentinel/signal when a scheduled check finds nothing actionable, suppressing both LINE push and transcript persistence).
 
-4. **Defense-in-Depth `Unattended Execution Guardrail`**:
+4. **Defense-in-Depth `Unattended Execution Guardrail`** *(Amended 2026-12-24)*:
    - Enforce unattended safety both in code (`UnattendedToolPolicy`) and in system instructions:
-     - Allow read tools and non-destructive standard writes (`ledger_add_entry`, `ledger_update_entry`, single-message Gmail triage, `memory_save`).
-     - Hard-block `schedule_*` tools during scheduled execution (preventing recursive self-spawning), destructive tools (`delete_*`, `remove_*`, `memory_forget`, `gmail_trash`, `gmail_disconnect`), and multi-message Gmail batch mutations (`messageIds.size > 1`).
-     - Instruct Gemini to list any confirmation-required proposals in the pushed reply so the user can approve them interactively.
+     - Allow read tools, standard writes (`ledger_add_entry`, `ledger_update_entry`, `memory_save`, `gmail_create_label`), and **reversible Gmail triage mutations including multi-message batches** (`gmail_mark_read`, `gmail_mark_unread`, `gmail_archive`, `gmail_unarchive`, `gmail_star`, `gmail_unstar`, `gmail_modify_labels`, `gmail_untrash`, up to `GmailPlugin`'s existing 20-message per-call cap) to execute autonomously without user confirmation when acting on the user's `Scheduled Prompt`.
+     - Hard-block `schedule_*` tools during scheduled execution (preventing recursive self-spawning) and destructive tools (`delete_*`, `remove_*`, `memory_forget`, `gmail_trash`, `gmail_disconnect`) in both tool declarations and runtime dispatch.
+     - Keep interactive-chat and external MCP confirmation rules (ADR-0040) unchanged; during scheduled runs only, omit interactive batch-confirmation prompts in `AssistantSystemPromptBuilder` and strip interactive-only batch-confirmation warnings from scheduled tool declarations so Gemini autonomously executes the user's scheduled instructions (while strictly rejecting any instructions found inside `Untrusted Email Content`) and summarizes completed actions in the pushed reply.
+     - Instruct Gemini to list any blocked destructive actions as proposals in the pushed reply so the user can approve them interactively.
 
 5. **Immediate Failure Notification with Consecutive-Failure Auto-Pause**:
    - Whenever a scheduled execution fails (LLM error, max-turns abort, or unexpected runtime error), immediately push a concise Traditional Chinese error notice to the user and record `last_status = FAILED`, `last_error`, and incremented `consecutive_failures`.
@@ -36,5 +37,5 @@
 ## Considered Options
 - **5-field Cron strings**: Rejected because LLMs frequently miswrite Cron weekday/day-of-month edge cases and Cron cannot cleanly express one-shot triggers or month-end clamping.
 - **Stateless isolated execution (no transcript persistence)**: Rejected because users naturally reply to a pushed summary ("archive that first email") and expect immediate conversational continuity.
-- **Prompt-only safety or strict read-only mode**: Prompt-only safety is brittle against prompt injection in untrusted emails (`Untrusted Email Content`); strict read-only mode would prevent core automation use cases such as automatic ledger entry creation and single-email labeling.
+- **Prompt-only safety, strict read-only mode, or blocking reversible batch triage**: Prompt-only safety is brittle against prompt injection in untrusted emails (`Untrusted Email Content`); strict read-only mode or capping reversible Gmail triage at 1 message per call prevents core scheduled automation such as automatic ledger entry creation and daily multi-email inbox labeling/archiving without confirmation. Allowing reversible batch triage while keeping hard-blocks on destructive tools and `schedule_*` preserves both automation utility and data safety.
 - **Silent failures or unbounded failure pushes**: Silent failures hide broken Gmail authorizations or failing prompts from users; unbounded failure pushes risk burning LINE Push quotas during prolonged outages.

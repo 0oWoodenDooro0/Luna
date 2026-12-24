@@ -1,7 +1,5 @@
 package luna.assistant.schedule
 
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
 /** Result of evaluating a tool invocation under [UnattendedToolPolicy]. */
@@ -19,37 +17,24 @@ sealed interface ToolPolicyDecision {
  *   a `delete` or `remove` segment (e.g. `delete_*`, `remove_*`, `ledger_delete_entry`,
  *   `portfolio_delete_trade`), `gmail_trash`, and `gmail_disconnect` (checking both exposed
  *   namespaced `mcp__<alias>__<tool>` names and original MCP tool names).
- * - Blocks multi-message Gmail write/mutation calls (`messageIds` / `message_ids` size > 1 or
- *   malformed non-array values).
  * - Permits read tools, `memory_save`, `ledger_add_entry`, `ledger_update_entry`,
- *   `gmail_create_label`, and single-message Gmail triage (`<= 1` ID).
+ *   `gmail_create_label`, and reversible Gmail triage mutations (including multi-message batches
+ *   up to the MCP server's per-call cap).
  */
 object UnattendedToolPolicy {
     private const val MCP_PREFIX = "mcp__"
     private const val MCP_SEPARATOR = "__"
-    private const val MAX_UNATTENDED_GMAIL_BATCH_SIZE = 1
 
     private val BLOCKED_PREFIXES = listOf("schedule_")
     private val BLOCKED_DESTRUCTIVE_SEGMENTS = setOf("delete", "remove")
     private val BLOCKED_EXACT_NAMES = setOf("memory_forget", "gmail_trash", "gmail_disconnect")
     private val SEGMENT_DELIMITERS = charArrayOf('_', '-', '.')
-    private val GMAIL_MUTATION_TOOLS =
-        setOf(
-            "gmail_mark_read",
-            "gmail_mark_unread",
-            "gmail_archive",
-            "gmail_unarchive",
-            "gmail_star",
-            "gmail_unstar",
-            "gmail_modify_labels",
-            "gmail_untrash",
-        )
-    private val MESSAGE_ID_ARRAY_KEYS = listOf("messageIds", "message_ids")
 
     /** Returns `true` if [toolName] may be declared to Gemini during an unattended scheduled run. */
     fun isToolAllowedInDeclarations(toolName: String): Boolean = !isDisallowedName(toolName)
 
     /** Evaluates whether a specific tool call is permitted during an unattended scheduled run. */
+    @Suppress("UNUSED_PARAMETER")
     fun evaluateCall(
         exposedToolName: String,
         originalToolName: String?,
@@ -62,35 +47,6 @@ object UnattendedToolPolicy {
             )
         }
 
-        val candidates = candidateNames(exposedToolName, originalToolName)
-        if (candidates.any { it in GMAIL_MUTATION_TOOLS }) {
-            for (key in MESSAGE_ID_ARRAY_KEYS) {
-                val value = arguments[key] ?: continue
-                when (value) {
-                    is JsonNull -> {
-                        continue
-                    }
-
-                    is JsonArray -> {
-                        if (value.size > MAX_UNATTENDED_GMAIL_BATCH_SIZE) {
-                            return ToolPolicyDecision.Blocked(
-                                "Batch Gmail mutation '$exposedToolName' with ${value.size} messages is blocked " +
-                                    "during unattended scheduled execution (max $MAX_UNATTENDED_GMAIL_BATCH_SIZE); " +
-                                    "list the proposed changes for user confirmation instead.",
-                            )
-                        }
-                    }
-
-                    else -> {
-                        return ToolPolicyDecision.Blocked(
-                            "Tool '$exposedToolName' has a malformed '$key' argument during unattended " +
-                                "scheduled execution; expected a JSON array of at most $MAX_UNATTENDED_GMAIL_BATCH_SIZE id.",
-                        )
-                    }
-                }
-            }
-        }
-
         return ToolPolicyDecision.Allowed
     }
 
@@ -99,17 +55,6 @@ object UnattendedToolPolicy {
             candidate in BLOCKED_EXACT_NAMES ||
                 BLOCKED_PREFIXES.any { candidate.startsWith(it) } ||
                 candidate.split(*SEGMENT_DELIMITERS).any { it in BLOCKED_DESTRUCTIVE_SEGMENTS }
-        }
-
-    private fun candidateNames(
-        exposedToolName: String,
-        originalToolName: String?,
-    ): Set<String> =
-        buildSet {
-            addAll(extractNames(exposedToolName))
-            if (originalToolName != null) {
-                addAll(extractNames(originalToolName))
-            }
         }
 
     private fun extractNames(toolName: String): List<String> {

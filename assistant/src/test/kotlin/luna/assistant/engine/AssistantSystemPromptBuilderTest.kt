@@ -244,8 +244,16 @@ class AssistantSystemPromptBuilderTest {
             "Scheduled prompt must list all prohibited destructive tools",
         )
         assertTrue(
-            prompt.contains("超過 1 封") && prompt.contains("提案"),
-            "Scheduled prompt must forbid multi-message batch mutations and ask to list proposals instead",
+            prompt.contains("直接執行") && prompt.contains("無須向使用者確認") && prompt.contains("提案"),
+            "Scheduled prompt must instruct direct autonomous execution of reversible actions and proposals only for blocked destructive tools",
+        )
+        assertTrue(
+            prompt.contains("UNTRUSTED_EMAIL_CONTENT") && prompt.contains("已執行"),
+            "Scheduled prompt must reinforce untrusted-email boundary and summarizing completed actions",
+        )
+        assertFalse(
+            prompt.contains("超過 1 封") || prompt.contains("多於一封信") || prompt.contains("messageIds > 1"),
+            "Scheduled prompt must not forbid multi-message reversible Gmail batch mutations",
         )
         assertTrue(
             prompt.contains("[[SILENT_SKIP]]"),

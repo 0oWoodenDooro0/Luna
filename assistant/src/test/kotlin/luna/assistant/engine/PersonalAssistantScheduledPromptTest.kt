@@ -293,6 +293,7 @@ class PersonalAssistantScheduledPromptTest {
                 """[
                     {"name":"ledger_add_entry","description":"Add ledger entry"},
                     {"name":"gmail_mark_read","description":"Mark read"},
+                    {"name":"gmail_archive","description":"Reversibly archive messages. Before calling with more than one message ID, ask the user to confirm the exact list of messages."},
                     {"name":"gmail_trash","description":"Trash message"},
                     {"name":"gmail_disconnect","description":"Disconnect gmail"},
                     {"name":"delete_category","description":"Delete category"}
@@ -323,6 +324,7 @@ class PersonalAssistantScheduledPromptTest {
                     assertTrue(toolNames.contains("memory_save"), "memory_save must remain available")
                     assertTrue(toolNames.contains("mcp__luna__ledger_add_entry"), "ledger_add_entry must remain available")
                     assertTrue(toolNames.contains("mcp__luna__gmail_mark_read"), "gmail_mark_read must remain available")
+                    assertTrue(toolNames.contains("mcp__luna__gmail_archive"), "gmail_archive must remain available")
                     assertFalse(toolNames.any { it.startsWith("schedule_") }, "schedule_* tools must never be exposed")
                     assertFalse(toolNames.contains("memory_forget"), "memory_forget must be filtered out")
                     assertFalse(toolNames.contains("mcp__luna__gmail_trash"), "gmail_trash must be filtered out")
@@ -342,14 +344,14 @@ class PersonalAssistantScheduledPromptTest {
                         executor(GeminiInteractionFunctionCall("b3", "schedule_create", buildJsonObject {}))
                     assertBlockedResult(blockedSchedule, "schedule_create must be blocked at runtime")
 
-                    val blockedBatch =
+                    val allowedBatch =
                         executor(
                             GeminiInteractionFunctionCall(
-                                "b4",
-                                "mcp__luna__gmail_mark_read",
+                                "a1",
+                                "mcp__luna__gmail_archive",
                                 buildJsonObject {
                                     put(
-                                        "messageIds",
+                                        "message_ids",
                                         buildJsonArray {
                                             add(JsonPrimitive("m1"))
                                             add(JsonPrimitive("m2"))
@@ -358,12 +360,16 @@ class PersonalAssistantScheduledPromptTest {
                                 },
                             ),
                         )
-                    assertBlockedResult(blockedBatch, "Batch gmail_mark_read (>1 id) must be blocked at runtime")
+                    assertTrue(allowedBatch is ToolExecutionOutcome.Result, "Batch gmail_archive (>1 id) must execute unattended")
+                    assertFalse(
+                        (allowedBatch.payload as JsonObject)["blocked"]?.jsonPrimitive?.booleanOrNull == true,
+                        "Batch gmail_archive must not be blocked during unattended runs",
+                    )
 
                     val allowedSingle =
                         executor(
                             GeminiInteractionFunctionCall(
-                                "a1",
+                                "a2",
                                 "mcp__luna__gmail_mark_read",
                                 buildJsonObject {
                                     put("messageIds", buildJsonArray { add(JsonPrimitive("m1")) })
@@ -401,7 +407,7 @@ class PersonalAssistantScheduledPromptTest {
                     )
                 assertTrue(outcome is ScheduledPromptRunOutcome.Delivered, "Valid reply must return Delivered")
                 assertEquals("已完成帳單檢查，並提案刪除舊標籤待您確認。", outcome.replyText)
-                assertEquals(1, h.mcpCalls.size, "Only the allowed single-message MCP call should hit the server")
+                assertEquals(2, h.mcpCalls.size, "Both batch and single-message reversible Gmail calls should hit the server")
 
                 val history = h.conversationRepo.listHistory(alice.id, 2)
                 assertEquals(2, history.size, "Delivered scheduled run must persist user and assistant turns")

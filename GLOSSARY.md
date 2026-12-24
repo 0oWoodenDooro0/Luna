@@ -401,7 +401,7 @@ A user-defined recurring or one-shot automation rule owned by an `Assistant Prin
 _Avoid_: Cron job, reminder message, bot timer, Daily Schedule
 
 **Unattended Execution Guardrail**:
-The execution-time safety boundary applied when a `Scheduled Prompt` runs without a live user present, blocking recursive schedule mutations, destructive tools, and multi-item batch mutations so confirmation-required actions are surfaced as proposals in the pushed reply instead of executed automatically.
+The execution-time safety boundary applied when a `Scheduled Prompt` runs without a live user present, permitting read tools, standard writes, and reversible batch triage autonomously while hard-blocking recursive schedule mutations and destructive tools so blocked destructive actions are surfaced as proposals in the pushed reply instead of executed automatically.
 _Avoid_: Read-only mode, cron sandbox, prompt-only rule
 
 **Conditional Silent Skip**:

@@ -135,7 +135,7 @@ class UnattendedToolPolicyTest {
     }
 
     @Test
-    fun `allows read tools memory_save ledger writes gmail_create_label and single-message gmail triage in declarations`() {
+    fun `allows read tools memory_save ledger writes gmail_create_label and reversible gmail triage in declarations`() {
         val allowedNames =
             listOf(
                 "memory_search",
@@ -215,7 +215,7 @@ class UnattendedToolPolicyTest {
     }
 
     @Test
-    fun `evaluateCall blocks gmail write tools when messageIds or message_ids has more than one id or is malformed`() {
+    fun `evaluateCall allows reversible gmail batch mutations with multiple messageIds or message_ids`() {
         val gmailWriteTools =
             listOf(
                 "gmail_mark_read",
@@ -234,6 +234,7 @@ class UnattendedToolPolicyTest {
                     buildJsonArray {
                         add(JsonPrimitive("m1"))
                         add(JsonPrimitive("m2"))
+                        add(JsonPrimitive("m3"))
                     },
                 )
             }
@@ -244,27 +245,33 @@ class UnattendedToolPolicyTest {
                     buildJsonArray {
                         add(JsonPrimitive("m1"))
                         add(JsonPrimitive("m2"))
+                        add(JsonPrimitive("m3"))
                     },
                 )
             }
-        val malformed =
+        val maxServerBatch =
             buildJsonObject {
-                put("messageIds", "m1,m2")
+                put(
+                    "message_ids",
+                    buildJsonArray {
+                        repeat(20) { idx -> add(JsonPrimitive("m$idx")) }
+                    },
+                )
             }
 
         for (tool in gmailWriteTools) {
             val exposed = "mcp__gmail__$tool"
             assertTrue(
-                UnattendedToolPolicy.evaluateCall(exposed, tool, batchCamel) is ToolPolicyDecision.Blocked,
-                "$tool with 2 messageIds must be blocked",
+                UnattendedToolPolicy.evaluateCall(exposed, tool, batchCamel) is ToolPolicyDecision.Allowed,
+                "$tool with multiple messageIds must be allowed in unattended runs",
             )
             assertTrue(
-                UnattendedToolPolicy.evaluateCall(exposed, tool, batchSnake) is ToolPolicyDecision.Blocked,
-                "$tool with 2 message_ids must be blocked",
+                UnattendedToolPolicy.evaluateCall(exposed, tool, batchSnake) is ToolPolicyDecision.Allowed,
+                "$tool with multiple message_ids must be allowed in unattended runs",
             )
             assertTrue(
-                UnattendedToolPolicy.evaluateCall(exposed, tool, malformed) is ToolPolicyDecision.Blocked,
-                "$tool with malformed non-array messageIds must be blocked conservatively",
+                UnattendedToolPolicy.evaluateCall(exposed, tool, maxServerBatch) is ToolPolicyDecision.Allowed,
+                "$tool with 20 message_ids must be allowed in unattended runs",
             )
         }
     }
@@ -332,14 +339,14 @@ class UnattendedToolPolicyTest {
             )
         assertTrue(blockedCase is ToolPolicyDecision.Blocked, "Case-variant Gmail_Trash must be blocked")
 
-        val blockedWithNestedUnderscores =
+        val blockedDestructiveWithNestedUnderscores =
             UnattendedToolPolicy.evaluateCall(
-                exposedToolName = "mcp__a__b__gmail_modify_labels",
-                originalToolName = "gmail_modify_labels",
+                exposedToolName = "mcp__a__b__gmail_trash",
+                originalToolName = "gmail_trash",
                 arguments =
                     buildJsonObject {
                         put(
-                            "messageIds",
+                            "message_ids",
                             buildJsonArray {
                                 add(JsonPrimitive("1"))
                                 add(JsonPrimitive("2"))
@@ -348,8 +355,28 @@ class UnattendedToolPolicyTest {
                     },
             )
         assertTrue(
-            blockedWithNestedUnderscores is ToolPolicyDecision.Blocked,
-            "Batch mutation must be blocked via originalToolName even when alias contains double underscores",
+            blockedDestructiveWithNestedUnderscores is ToolPolicyDecision.Blocked,
+            "Destructive tool must be blocked via originalToolName even when alias contains double underscores",
+        )
+
+        val allowedBatchWithNestedUnderscores =
+            UnattendedToolPolicy.evaluateCall(
+                exposedToolName = "mcp__a__b__gmail_modify_labels",
+                originalToolName = "gmail_modify_labels",
+                arguments =
+                    buildJsonObject {
+                        put(
+                            "message_ids",
+                            buildJsonArray {
+                                add(JsonPrimitive("1"))
+                                add(JsonPrimitive("2"))
+                            },
+                        )
+                    },
+            )
+        assertTrue(
+            allowedBatchWithNestedUnderscores is ToolPolicyDecision.Allowed,
+            "Reversible batch mutation must be allowed even when alias contains double underscores",
         )
     }
 
@@ -439,19 +466,17 @@ class UnattendedToolPolicyTest {
                 declAllowed == !entry.blockedAlways,
                 "Declaration policy mismatch for ${entry.exposed}: expected allowed=${!entry.blockedAlways}",
             )
-            for ((shapeName, args, isBatchOrMalformed) in payloadShapes) {
+            for ((shapeName, args, _) in payloadShapes) {
                 val decision = UnattendedToolPolicy.evaluateCall(entry.exposed, entry.original, args)
-                val expectBlocked = entry.blockedAlways || (entry.isGmailMutation && isBatchOrMalformed)
+                val expectBlocked = entry.blockedAlways
                 assertTrue(
                     (decision is ToolPolicyDecision.Blocked) == expectBlocked,
                     "Policy mismatch for ${entry.exposed} with shape=$shapeName: expected blocked=$expectBlocked, got $decision",
                 )
-                if (!declAllowed) {
-                    assertTrue(
-                        decision is ToolPolicyDecision.Blocked,
-                        "Monotonicity invariant violated: disallowed declaration ${entry.exposed} must never be Allowed on evaluateCall",
-                    )
-                }
+                assertTrue(
+                    (decision is ToolPolicyDecision.Allowed) == declAllowed,
+                    "Declaration/execution parity invariant violated for ${entry.exposed} with shape=$shapeName",
+                )
             }
         }
     }

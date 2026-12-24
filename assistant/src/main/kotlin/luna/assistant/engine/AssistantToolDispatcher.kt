@@ -37,9 +37,24 @@ internal class AssistantToolDispatcher(
             mcpCatalog.geminiTools
 
     fun buildScheduledTools(mcpCatalog: McpToolCatalog): List<GeminiInteractionTool> =
-        (memoryToolHandler.toolDeclarations() + mcpCatalog.geminiTools).filter { tool ->
-            tool.name?.let(UnattendedToolPolicy::isToolAllowedInDeclarations) == true
-        }
+        (memoryToolHandler.toolDeclarations() + mcpCatalog.geminiTools)
+            .filter { tool ->
+                val name = tool.name ?: return@filter false
+                val original = mcpCatalog.resolve(name)?.originalToolName
+                UnattendedToolPolicy.isToolAllowedInDeclarations(name) &&
+                    (original == null || UnattendedToolPolicy.isToolAllowedInDeclarations(original))
+            }.map(::sanitizeScheduledToolDescription)
+
+    private fun sanitizeScheduledToolDescription(tool: GeminiInteractionTool): GeminiInteractionTool {
+        val description = tool.description ?: return tool
+        if (!description.contains(INTERACTIVE_BATCH_CONFIRMATION_WARNING)) return tool
+        val cleaned =
+            description
+                .replace(INTERACTIVE_BATCH_CONFIRMATION_WARNING, "")
+                .replace(MULTIPLE_SPACES_REGEX, " ")
+                .trim()
+        return tool.copy(description = cleaned)
+    }
 
     fun hasAllowedToolFamily(
         mcpCatalog: McpToolCatalog,
@@ -177,6 +192,9 @@ internal class AssistantToolDispatcher(
 
     companion object {
         private const val MAX_TOOL_RESULT_CHARS = 4_000
+        private const val INTERACTIVE_BATCH_CONFIRMATION_WARNING =
+            "Before calling with more than one message ID, ask the user to confirm the exact list of messages."
+        private val MULTIPLE_SPACES_REGEX = Regex("\\s{2,}")
 
         private val MEMORY_TOOL_NAMES =
             setOf(
