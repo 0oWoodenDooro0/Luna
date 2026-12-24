@@ -30,6 +30,7 @@ import luna.assistant.schedule.AssistantScheduleToolHandler
 import luna.assistant.schedule.NotifyMode
 import luna.assistant.schedule.ScheduleExecutionMode
 import luna.assistant.schedule.ScheduleOwner
+import luna.assistant.schedule.ScheduledPipeline
 import luna.assistant.schedule.ScheduledPipelineExecutor
 import luna.assistant.schedule.ScheduledPrompt
 import luna.gemini.GeminiEmbeddingClient
@@ -112,19 +113,42 @@ class PersonalAssistantEngine(
     }
 
     /** Executes one due [ScheduledPrompt] under the principal's turn lock and unattended guardrails. */
-    override suspend fun handleScheduledPrompt(prompt: ScheduledPrompt): ScheduledPromptRunOutcome =
-        runtime.turnLock.withLock(prompt.owner.assistantUserId) {
-            val principal = principalRepository.findPrincipal(prompt.owner.assistantUserId)
-            if (principal == null) {
-                logger.warn(
-                    "status=DEGRADED scheduled prompt principal not found: scheduleId={} principal={}",
-                    prompt.id,
-                    prompt.owner.assistantUserId,
-                )
-                return@withLock ScheduledPromptRunOutcome.Failed("找不到對應的使用者身分，無法執行排程任務。")
+    override suspend fun handleScheduledPrompt(prompt: ScheduledPrompt): ScheduledPromptRunOutcome {
+        val startMs = runtime.clockMs()
+        val result =
+            runtime.turnLock.withLock(prompt.owner.assistantUserId) {
+                val principal = principalRepository.findPrincipal(prompt.owner.assistantUserId)
+                if (principal == null) {
+                    logger.warn(
+                        "status=DEGRADED scheduled prompt principal not found: scheduleId={} principal={}",
+                        prompt.id,
+                        prompt.owner.assistantUserId,
+                    )
+                    ScheduledExecutionResult(
+                        outcome = ScheduledPromptRunOutcome.Failed("找不到對應的使用者身分，無法執行排程任務。"),
+                        toolTrace = "none",
+                    )
+                } else {
+                    executeScheduledPrompt(principal, prompt)
+                }
             }
-            executeScheduledPrompt(principal, prompt)
-        }
+        val outcomeLabel =
+            when (result.outcome) {
+                is ScheduledPromptRunOutcome.Delivered -> "DELIVERED"
+                ScheduledPromptRunOutcome.SilentSkip -> "SILENT_SKIP"
+                is ScheduledPromptRunOutcome.Failed -> "FAILED"
+            }
+        val durationMs = (runtime.clockMs() - startMs).coerceAtLeast(0L)
+        logger.info(
+            "Scheduled prompt executed scheduleId={} mode={} outcome={} toolTrace={} durationMs={}",
+            prompt.id,
+            prompt.content.executionMode,
+            outcomeLabel,
+            result.toolTrace,
+            durationMs,
+        )
+        return result.outcome
+    }
 
     private suspend fun handlePrincipalTurn(
         principal: AssistantPrincipal,
@@ -192,7 +216,7 @@ class PersonalAssistantEngine(
     private suspend fun executeScheduledPrompt(
         principal: AssistantPrincipal,
         prompt: ScheduledPrompt,
-    ): ScheduledPromptRunOutcome {
+    ): ScheduledExecutionResult {
         if (prompt.content.executionMode == ScheduleExecutionMode.PIPELINE) {
             return executeScheduledPipeline(principal, prompt)
         }
@@ -213,63 +237,65 @@ class PersonalAssistantEngine(
                     ),
             )
 
-        return when (val result = execution.result) {
-            is InteractionExecutionResult.Success -> {
-                val replyText = result.text.trim()
-                if (replyText.isEmpty()) {
-                    logger.warn(
-                        "status=DEGRADED scheduled prompt returned blank text: scheduleId={} principal={}",
-                        prompt.id,
-                        principal.id,
-                    )
-                    ScheduledPromptRunOutcome.Failed("模型未產生有效回覆")
-                } else if (replyText == AssistantSystemPromptBuilder.SILENT_SKIP_SENTINEL) {
-                    if (prompt.content.notifyMode == NotifyMode.CONDITIONAL) {
-                        ScheduledPromptRunOutcome.SilentSkip
-                    } else {
+        val outcome =
+            when (val result = execution.result) {
+                is InteractionExecutionResult.Success -> {
+                    val replyText = result.text.trim()
+                    if (replyText.isEmpty()) {
                         logger.warn(
-                            "status=DEGRADED Gemini returned SILENT_SKIP for ALWAYS scheduleId={} principal={}",
+                            "status=DEGRADED scheduled prompt returned blank text: scheduleId={} principal={}",
                             prompt.id,
                             principal.id,
                         )
-                        ScheduledPromptRunOutcome.Failed("排程回覆無效")
+                        ScheduledPromptRunOutcome.Failed("模型未產生有效回覆")
+                    } else if (replyText == AssistantSystemPromptBuilder.SILENT_SKIP_SENTINEL) {
+                        if (prompt.content.notifyMode == NotifyMode.CONDITIONAL) {
+                            ScheduledPromptRunOutcome.SilentSkip
+                        } else {
+                            logger.warn(
+                                "status=DEGRADED Gemini returned SILENT_SKIP for ALWAYS scheduleId={} principal={}",
+                                prompt.id,
+                                principal.id,
+                            )
+                            ScheduledPromptRunOutcome.Failed("排程回覆無效")
+                        }
+                    } else {
+                        persistAndSchedulePostTurn(principal.id, execution, replyText, result.usageMetadata?.promptTokenCount)
+                        ScheduledPromptRunOutcome.Delivered(replyText)
                     }
-                } else {
-                    persistAndSchedulePostTurn(principal.id, execution, replyText, result.usageMetadata?.promptTokenCount)
-                    ScheduledPromptRunOutcome.Delivered(replyText)
+                }
+
+                is InteractionExecutionResult.Error.MaxTurnsExceeded -> {
+                    logger.warn(
+                        "status=DEGRADED scheduled prompt exceeded maxTurns={}: scheduleId={} principal={}: {}",
+                        result.maxTurns,
+                        prompt.id,
+                        principal.id,
+                        result.message,
+                    )
+                    ScheduledPromptRunOutcome.Failed("工具執行步驟過多，請縮小任務範圍後再試。")
+                }
+
+                is InteractionExecutionResult.Error -> {
+                    logger.warn(
+                        "status=DEGRADED scheduled prompt failed: scheduleId={} principal={}: {}",
+                        prompt.id,
+                        principal.id,
+                        result.message,
+                    )
+                    ScheduledPromptRunOutcome.Failed("執行排程任務時發生錯誤，請稍後再試。")
+                }
+
+                is InteractionExecutionResult.FunctionCall -> {
+                    logger.warn(
+                        "status=DEGRADED scheduled prompt ended in unresolved FunctionCall: scheduleId={} principal={}",
+                        prompt.id,
+                        principal.id,
+                    )
+                    ScheduledPromptRunOutcome.Failed("工具執行步驟過多，請縮小任務範圍後再試。")
                 }
             }
-
-            is InteractionExecutionResult.Error.MaxTurnsExceeded -> {
-                logger.warn(
-                    "status=DEGRADED scheduled prompt exceeded maxTurns={}: scheduleId={} principal={}: {}",
-                    result.maxTurns,
-                    prompt.id,
-                    principal.id,
-                    result.message,
-                )
-                ScheduledPromptRunOutcome.Failed("工具執行步驟過多，請縮小任務範圍後再試。")
-            }
-
-            is InteractionExecutionResult.Error -> {
-                logger.warn(
-                    "status=DEGRADED scheduled prompt failed: scheduleId={} principal={}: {}",
-                    prompt.id,
-                    principal.id,
-                    result.message,
-                )
-                ScheduledPromptRunOutcome.Failed("執行排程任務時發生錯誤，請稍後再試。")
-            }
-
-            is InteractionExecutionResult.FunctionCall -> {
-                logger.warn(
-                    "status=DEGRADED scheduled prompt ended in unresolved FunctionCall: scheduleId={} principal={}",
-                    prompt.id,
-                    principal.id,
-                )
-                ScheduledPromptRunOutcome.Failed("工具執行步驟過多，請縮小任務範圍後再試。")
-            }
-        }
+        return ScheduledExecutionResult(outcome, summarizeToolTrace(execution.traceEntries))
     }
 
     private suspend fun runExecution(
@@ -314,7 +340,7 @@ class PersonalAssistantEngine(
     private suspend fun executeScheduledPipeline(
         principal: AssistantPrincipal,
         prompt: ScheduledPrompt,
-    ): ScheduledPromptRunOutcome {
+    ): ScheduledExecutionResult {
         val executor = pipelineExecutor
         if (executor == null) {
             logger.warn(
@@ -322,15 +348,22 @@ class PersonalAssistantEngine(
                 prompt.id,
                 principal.id,
             )
-            return ScheduledPromptRunOutcome.Failed("排程管線執行器尚未啟用，請稍後再試。")
+            return ScheduledExecutionResult(
+                outcome = ScheduledPromptRunOutcome.Failed("排程管線執行器尚未啟用，請稍後再試。"),
+                toolTrace = "none",
+            )
         }
-        if (prompt.content.pipeline == null) {
+        val pipeline = prompt.content.pipeline
+        if (pipeline == null) {
             logger.warn(
                 "status=DEGRADED scheduled pipeline is null: scheduleId={} principal={}",
                 prompt.id,
                 principal.id,
             )
-            return ScheduledPromptRunOutcome.Failed("排程管線設定損毀，請重新建立或更新此排程。")
+            return ScheduledExecutionResult(
+                outcome = ScheduledPromptRunOutcome.Failed("排程管線設定損毀，請重新建立或更新此排程。"),
+                toolTrace = "none",
+            )
         }
         builtinMcpProvisioner?.ensureProvisioned(principal, prompt.owner.channel, prompt.owner.externalUserId)
         val mcpCatalog = discoverPrincipalMcpCatalog(principal.id)
@@ -338,7 +371,21 @@ class PersonalAssistantEngine(
         if (outcome is ScheduledPromptRunOutcome.Delivered) {
             persistPipelineSummaryTurn(principal.id, prompt, outcome.replyText)
         }
-        return outcome
+        return ScheduledExecutionResult(outcome, summarizePipelineTrace(pipeline))
+    }
+
+    private fun formatCompactToolTrace(traceEntries: List<String>): String? =
+        traceEntries
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(", ")
+            ?.take(MAX_TOOL_TRACE_CHARS)
+
+    private fun summarizeToolTrace(traceEntries: List<String>): String = formatCompactToolTrace(traceEntries) ?: "none"
+
+    private fun summarizePipelineTrace(pipeline: ScheduledPipeline): String {
+        val stepNames = pipeline.steps.map { it.stepTypeName }
+        if (stepNames.isEmpty()) return "none"
+        return "pipeline(${stepNames.joinToString(", ")})".take(MAX_TOOL_TRACE_CHARS)
     }
 
     private suspend fun persistPipelineSummaryTurn(
@@ -437,11 +484,7 @@ class PersonalAssistantEngine(
             convRepo.updateCalibratedTokens(principalId, userMessageId, promptTokenCount)
         }
 
-        val compactTrace =
-            execution.traceEntries
-                .takeIf { it.isNotEmpty() }
-                ?.joinToString(", ")
-                ?.take(MAX_TOOL_TRACE_CHARS)
+        val compactTrace = formatCompactToolTrace(execution.traceEntries)
 
         convRepo.appendMessage(
             assistantUserId = principalId,
@@ -499,6 +542,11 @@ class PersonalAssistantEngine(
         val assembled: AssembledContext,
         val traceEntries: List<String>,
         val result: InteractionExecutionResult,
+    )
+
+    private data class ScheduledExecutionResult(
+        val outcome: ScheduledPromptRunOutcome,
+        val toolTrace: String,
     )
 
     companion object {
