@@ -205,6 +205,22 @@ internal object GmailToolSchemas {
             put("count", results.messages.size)
             put("next_page_token", results.nextPageToken)
             put("results", rendered)
+            putJsonArray("messages") {
+                results.messages.forEach { summary ->
+                    add(
+                        buildJsonObject {
+                            put("id", summary.id)
+                            put("thread_id", summary.threadId)
+                            putJsonArray("label_ids") { summary.labelIds.forEach { add(JsonPrimitive(it)) } }
+                            put("from", summary.from?.let { GmailMessageParser.wrapUntrustedContent(it) })
+                            put("to", summary.to?.let { GmailMessageParser.wrapUntrustedContent(it) })
+                            put("subject", summary.subject?.let { GmailMessageParser.wrapUntrustedContent(it) })
+                            put("date", summary.date?.let { GmailMessageParser.wrapUntrustedContent(it) })
+                            put("snippet", summary.snippet?.let { GmailMessageParser.wrapUntrustedContent(it) })
+                        },
+                    )
+                }
+            }
         }
 
     fun messageDetailToJson(detail: GmailMessageDetail): JsonObject =
