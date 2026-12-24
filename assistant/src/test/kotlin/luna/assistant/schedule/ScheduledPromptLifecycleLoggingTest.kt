@@ -82,8 +82,9 @@ class ScheduledPromptLifecycleLoggingTest {
     }
 
     private class FakeRepository(
-        private val claims: List<DueScheduledPromptClaim>,
+        claims: List<DueScheduledPromptClaim>,
     ) : ScheduledPromptRepository {
+        private val pendingClaims = ArrayDeque(claims)
         val successes = mutableListOf<String>()
         val silentSkips = mutableListOf<String>()
         val failures = mutableListOf<String>()
@@ -112,7 +113,11 @@ class ScheduledPromptLifecycleLoggingTest {
         override suspend fun claimDuePrompts(
             nowMs: Long,
             limit: Int,
-        ): List<DueScheduledPromptClaim> = claims
+        ): List<DueScheduledPromptClaim> {
+            if (pendingClaims.isEmpty()) return emptyList()
+            val count = limit.coerceAtMost(pendingClaims.size)
+            return List(count) { pendingClaims.removeFirst() }
+        }
 
         override suspend fun recordSuccess(
             id: String,

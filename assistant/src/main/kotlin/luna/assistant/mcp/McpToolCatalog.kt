@@ -49,18 +49,11 @@ class McpToolCatalog(
 
 /** Helpers for namespacing MCP tools into Gemini function declarations without cross-server collisions. */
 object McpToolNamespace {
-    private const val PREFIX = "mcp__"
-    private const val SEPARATOR = "__"
-    private val INVALID_NAME_CHARS = Regex("[^a-zA-Z0-9_-]")
-
     /** Converts `(alias, toolName)` into a Gemini-safe function name `mcp__<alias>__<sanitizedToolName>`. */
     fun toGeminiName(
         alias: String,
         toolName: String,
-    ): String {
-        val sanitizedTool = toolName.trim().replace(INVALID_NAME_CHARS, "_")
-        return "$PREFIX${alias.trim()}$SEPARATOR$sanitizedTool"
-    }
+    ): String = McpToolNameCodec.format(alias = alias, toolName = toolName)
 
     /**
      * Builds a [McpToolCatalog] for a single principal from their active [bindings] and discovered tools.
