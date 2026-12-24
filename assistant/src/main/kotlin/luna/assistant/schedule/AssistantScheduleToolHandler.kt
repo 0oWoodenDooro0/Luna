@@ -40,6 +40,7 @@ class AssistantScheduleToolHandler(
     private val defaultTimezone: ZoneId = DEFAULT_TIMEZONE,
     private val clock: () -> Long = System::currentTimeMillis,
     private val manualTrigger: ScheduledPromptTrigger? = null,
+    private val promptRefiner: SchedulePromptRefiner? = null,
 ) {
     fun toolDeclarations(): List<GeminiInteractionTool> = AssistantScheduleToolDeclarations.all()
 
@@ -47,6 +48,7 @@ class AssistantScheduleToolHandler(
         toolName: String,
         arguments: JsonObject,
         owner: ScheduleOwner,
+        availableTools: List<ScheduleToolCapability> = emptyList(),
     ): ScheduleToolResult {
         val normalizedOwner =
             ScheduleOwner(
@@ -61,9 +63,9 @@ class AssistantScheduleToolHandler(
             return ScheduleToolResult.Failure("owner assistantUserId, channel, and externalUserId must not be blank")
         }
         return when (toolName.trim()) {
-            TOOL_SCHEDULE_CREATE -> createSchedule(arguments, normalizedOwner)
+            TOOL_SCHEDULE_CREATE -> createSchedule(arguments, normalizedOwner, availableTools)
             TOOL_SCHEDULE_LIST -> listSchedules(normalizedOwner)
-            TOOL_SCHEDULE_UPDATE -> updateSchedule(arguments, normalizedOwner)
+            TOOL_SCHEDULE_UPDATE -> updateSchedule(arguments, normalizedOwner, availableTools)
             TOOL_SCHEDULE_DELETE -> deleteSchedule(arguments, normalizedOwner)
             TOOL_SCHEDULE_RUN_NOW -> runScheduleNow(arguments, normalizedOwner)
             else -> ScheduleToolResult.Failure("unknown tool '$toolName'")
@@ -73,26 +75,29 @@ class AssistantScheduleToolHandler(
     private suspend fun createSchedule(
         arguments: JsonObject,
         owner: ScheduleOwner,
+        availableTools: List<ScheduleToolCapability>,
     ): ScheduleToolResult =
         runToolAction(TOOL_SCHEDULE_CREATE, owner.assistantUserId) {
             val title = arguments.requireNonBlank("title")
             require(title.length <= ScheduledPromptRepository.MAX_TITLE_LENGTH) {
                 "title must be at most ${ScheduledPromptRepository.MAX_TITLE_LENGTH} characters"
             }
-            val prompt = arguments.requireNonBlank("prompt")
+            val rawPrompt = arguments.requireNonBlank("prompt")
             val zone = arguments.parseOptionalTimezone() ?: defaultTimezone
             val notifyMode = arguments.parseOptionalNotifyMode() ?: NotifyMode.ALWAYS
             val kind = arguments.parseScheduleKind()
             val spec = arguments.parseScheduleSpec(kind, zone, clock())
+            val refinement = refinePromptOrThrow(title, rawPrompt, availableTools, owner.assistantUserId)
+            val effectivePrompt = refinement?.effectivePrompt ?: rawPrompt
             val created =
                 repository.create(
                     ScheduledPromptDraft(
                         owner = owner,
-                        content = ScheduleContent(title = title, prompt = prompt, notifyMode = notifyMode),
+                        content = ScheduleContent(title = title, prompt = effectivePrompt, notifyMode = notifyMode),
                         rule = ScheduleRule(spec = spec, timezone = zone),
                     ),
                 )
-            AssistantScheduleToolDeclarations.toJson(created)
+            withRefinementMetadata(AssistantScheduleToolDeclarations.toJson(created), refinement)
         }
 
     private suspend fun listSchedules(owner: ScheduleOwner): ScheduleToolResult =
@@ -111,6 +116,7 @@ class AssistantScheduleToolHandler(
     private suspend fun updateSchedule(
         arguments: JsonObject,
         owner: ScheduleOwner,
+        availableTools: List<ScheduleToolCapability>,
     ): ScheduleToolResult =
         runToolAction(TOOL_SCHEDULE_UPDATE, owner.assistantUserId) {
             val scheduleId = arguments.requireNonBlank("schedule_id")
@@ -123,7 +129,7 @@ class AssistantScheduleToolHandler(
                         "title must be at most ${ScheduledPromptRepository.MAX_TITLE_LENGTH} characters"
                     }
                 }
-            val prompt = arguments.optionalString("prompt")
+            val rawPrompt = arguments.optionalString("prompt")
             val notifyMode = arguments.parseOptionalNotifyMode()
             val status = arguments.parseOptionalEditableStatus()
             val zone = arguments.parseOptionalTimezone()
@@ -138,6 +144,11 @@ class AssistantScheduleToolHandler(
                     val kind = parseKindValue(it)
                     arguments.parseScheduleSpec(kind, effectiveZone, clock())
                 }
+            val refinement =
+                rawPrompt?.let {
+                    refinePromptOrThrow(title ?: existing.content.title, it, availableTools, owner.assistantUserId)
+                }
+            val effectivePrompt = refinement?.effectivePrompt ?: rawPrompt
             val updated =
                 repository.update(
                     assistantUserId = owner.assistantUserId,
@@ -145,15 +156,119 @@ class AssistantScheduleToolHandler(
                     update =
                         ScheduledPromptUpdate(
                             title = title,
-                            prompt = prompt,
+                            prompt = effectivePrompt,
                             notifyMode = notifyMode,
                             spec = spec,
                             timezone = zone,
                             status = status,
                         ),
                 ) ?: throw IllegalArgumentException("scheduled prompt '$scheduleId' not found")
-            AssistantScheduleToolDeclarations.toJson(updated)
+            withRefinementMetadata(AssistantScheduleToolDeclarations.toJson(updated), refinement)
         }
+
+    private suspend fun refinePromptOrThrow(
+        title: String,
+        rawPrompt: String,
+        availableTools: List<ScheduleToolCapability>,
+        userId: String,
+    ): PromptRefinementOutcome? {
+        val refiner = promptRefiner ?: return null
+        val result =
+            try {
+                refiner.refineAndVerify(
+                    SchedulePromptRefinementRequest(
+                        title = title,
+                        prompt = rawPrompt,
+                        availableTools = availableTools,
+                    ),
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                logger.warn("status=DEGRADED schedule prompt refiner failed for principal {}: {}", userId, e.message)
+                SchedulePromptRefinementResult.Degraded(e.message ?: "refiner threw unexpectedly")
+            }
+
+        return when (result) {
+            is SchedulePromptRefinementResult.Compatible -> {
+                val polished = result.refinedPrompt.trim()
+                if (polished.isEmpty()) {
+                    logger.warn("status=DEGRADED schedule prompt refiner returned blank refined prompt for principal {}", userId)
+                    PromptRefinementOutcome(
+                        effectivePrompt = rawPrompt,
+                        originalPrompt = rawPrompt,
+                        refined = false,
+                        warnings = emptyList(),
+                        degradedWarning = DEGRADED_REFINEMENT_WARNING,
+                    )
+                } else {
+                    PromptRefinementOutcome(
+                        effectivePrompt = polished,
+                        originalPrompt = rawPrompt,
+                        refined = true,
+                        warnings = result.warnings.map { it.trim() }.filter { it.isNotEmpty() },
+                        degradedWarning = null,
+                    )
+                }
+            }
+
+            is SchedulePromptRefinementResult.Incompatible -> {
+                val reasonList = result.reasons.map { it.trim() }.filter { it.isNotEmpty() }
+                val message =
+                    buildString {
+                        append("排程內容超出目前排程可用的工具或安全範圍：")
+                        append(reasonList.joinToString("；"))
+                        result.suggestedPrompt?.trim()?.takeIf { it.isNotEmpty() }?.let { suggestion ->
+                            append("\n建議調整方向：").append(suggestion)
+                        }
+                    }
+                throw IllegalArgumentException(message)
+            }
+
+            is SchedulePromptRefinementResult.Degraded -> {
+                PromptRefinementOutcome(
+                    effectivePrompt = rawPrompt,
+                    originalPrompt = rawPrompt,
+                    refined = false,
+                    warnings = emptyList(),
+                    degradedWarning = DEGRADED_REFINEMENT_WARNING,
+                )
+            }
+        }
+    }
+
+    private fun withRefinementMetadata(
+        base: JsonObject,
+        refinement: PromptRefinementOutcome?,
+    ): JsonObject {
+        if (refinement == null) return base
+        return buildJsonObject {
+            for ((k, v) in base) {
+                put(k, v)
+            }
+            put("refined", refinement.refined)
+            if (refinement.refined && refinement.effectivePrompt != refinement.originalPrompt) {
+                put("original_prompt", refinement.originalPrompt)
+            }
+            if (refinement.warnings.isNotEmpty()) {
+                put(
+                    "warnings",
+                    buildJsonArray {
+                        refinement.warnings.forEach { add(JsonPrimitive(it)) }
+                    },
+                )
+            }
+            refinement.degradedWarning?.let { put("refinement_warning", it) }
+        }
+    }
+
+    private data class PromptRefinementOutcome(
+        val effectivePrompt: String,
+        val originalPrompt: String,
+        val refined: Boolean,
+        val warnings: List<String>,
+        val degradedWarning: String?,
+    )
 
     private suspend fun deleteSchedule(
         arguments: JsonObject,
@@ -345,6 +460,8 @@ class AssistantScheduleToolHandler(
         const val TOOL_SCHEDULE_RUN_NOW = "schedule_run_now"
         val DEFAULT_TIMEZONE: ZoneId = ZoneId.of("Asia/Taipei")
 
+        private const val DEGRADED_REFINEMENT_WARNING =
+            "暫時無法透過 AI 檢核與潤飾排程內容，已保留原始設定。"
         private val TIMING_FIELDS = setOf("time_of_day", "days_of_week", "day_of_month", "interval_minutes", "run_at")
         private val TIME_REGEX = Regex("^\\d{2}:\\d{2}$")
         private val STRICT_TIME_FORMATTER: DateTimeFormatter =

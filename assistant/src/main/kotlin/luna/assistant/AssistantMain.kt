@@ -31,6 +31,7 @@ import luna.assistant.memory.SqliteConversationRepository
 import luna.assistant.memory.SqlitePersonalMemoryStore
 import luna.assistant.memory.TokenCalibration
 import luna.assistant.schedule.AssistantScheduleToolHandler
+import luna.assistant.schedule.GeminiSchedulePromptRefiner
 import luna.assistant.schedule.ScheduledPromptRepository
 import luna.assistant.schedule.ScheduledPromptRunner
 import luna.assistant.schedule.ScheduledPromptTrigger
@@ -179,6 +180,13 @@ object AssistantBootstrap {
                     maxActivePerPrincipal = config.maxScheduledPrompts,
                 )
             val runnerRef = AtomicReference<ScheduledPromptTrigger?>(null)
+            val schedulePromptRefiner =
+                GeminiSchedulePromptRefiner(
+                    client = geminiClient,
+                    baseUrl = GeminiAssistantLlmPort.DEFAULT_BASE_URL,
+                    apiKey = config.geminiApiKey,
+                    model = config.geminiModel,
+                )
             val scheduleToolHandler =
                 AssistantScheduleToolHandler(
                     repository = scheduledPromptRepository,
@@ -187,6 +195,7 @@ object AssistantBootstrap {
                         ScheduledPromptTrigger {
                             runnerRef.get()?.triggerNow(it) == true
                         },
+                    promptRefiner = schedulePromptRefiner,
                 )
             val engine =
                 PersonalAssistantEngine(

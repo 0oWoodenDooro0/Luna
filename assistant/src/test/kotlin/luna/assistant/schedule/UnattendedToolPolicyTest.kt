@@ -135,7 +135,7 @@ class UnattendedToolPolicyTest {
     }
 
     @Test
-    fun `allows read tools memory_save ledger writes gmail_create_label and single-message gmail triage in declarations`() {
+    fun `allows read tools memory_save ledger writes gmail_create_label and reversible gmail triage in declarations`() {
         val allowedNames =
             listOf(
                 "memory_search",
@@ -215,7 +215,7 @@ class UnattendedToolPolicyTest {
     }
 
     @Test
-    fun `evaluateCall blocks gmail write tools when messageIds or message_ids has more than one id or is malformed`() {
+    fun `evaluateCall allows reversible gmail write batches up to 20 ids and blocks batches over 20 or malformed args`() {
         val gmailWriteTools =
             listOf(
                 "gmail_mark_read",
@@ -227,25 +227,21 @@ class UnattendedToolPolicyTest {
                 "gmail_modify_labels",
                 "gmail_untrash",
             )
-        val batchCamel =
+        val batchFiveSnake =
             buildJsonObject {
-                put(
-                    "messageIds",
-                    buildJsonArray {
-                        add(JsonPrimitive("m1"))
-                        add(JsonPrimitive("m2"))
-                    },
-                )
+                put("message_ids", buildJsonArray { (1..5).forEach { add(JsonPrimitive("m$it")) } })
             }
-        val batchSnake =
+        val batchTwentyCamel =
             buildJsonObject {
-                put(
-                    "message_ids",
-                    buildJsonArray {
-                        add(JsonPrimitive("m1"))
-                        add(JsonPrimitive("m2"))
-                    },
-                )
+                put("messageIds", buildJsonArray { (1..20).forEach { add(JsonPrimitive("m$it")) } })
+            }
+        val oversizedCamel =
+            buildJsonObject {
+                put("messageIds", buildJsonArray { (1..21).forEach { add(JsonPrimitive("m$it")) } })
+            }
+        val oversizedSnake =
+            buildJsonObject {
+                put("message_ids", buildJsonArray { (1..21).forEach { add(JsonPrimitive("m$it")) } })
             }
         val malformed =
             buildJsonObject {
@@ -255,12 +251,20 @@ class UnattendedToolPolicyTest {
         for (tool in gmailWriteTools) {
             val exposed = "mcp__gmail__$tool"
             assertTrue(
-                UnattendedToolPolicy.evaluateCall(exposed, tool, batchCamel) is ToolPolicyDecision.Blocked,
-                "$tool with 2 messageIds must be blocked",
+                UnattendedToolPolicy.evaluateCall(exposed, tool, batchFiveSnake) is ToolPolicyDecision.Allowed,
+                "$tool with 5 message_ids must be allowed in unattended reversible triage",
             )
             assertTrue(
-                UnattendedToolPolicy.evaluateCall(exposed, tool, batchSnake) is ToolPolicyDecision.Blocked,
-                "$tool with 2 message_ids must be blocked",
+                UnattendedToolPolicy.evaluateCall(exposed, tool, batchTwentyCamel) is ToolPolicyDecision.Allowed,
+                "$tool with 20 messageIds (boundary cap) must be allowed",
+            )
+            assertTrue(
+                UnattendedToolPolicy.evaluateCall(exposed, tool, oversizedCamel) is ToolPolicyDecision.Blocked,
+                "$tool with 21 messageIds must be blocked",
+            )
+            assertTrue(
+                UnattendedToolPolicy.evaluateCall(exposed, tool, oversizedSnake) is ToolPolicyDecision.Blocked,
+                "$tool with 21 message_ids must be blocked",
             )
             assertTrue(
                 UnattendedToolPolicy.evaluateCall(exposed, tool, malformed) is ToolPolicyDecision.Blocked,
@@ -341,15 +345,14 @@ class UnattendedToolPolicyTest {
                         put(
                             "messageIds",
                             buildJsonArray {
-                                add(JsonPrimitive("1"))
-                                add(JsonPrimitive("2"))
+                                (1..21).forEach { add(JsonPrimitive("$it")) }
                             },
                         )
                     },
             )
         assertTrue(
             blockedWithNestedUnderscores is ToolPolicyDecision.Blocked,
-            "Batch mutation must be blocked via originalToolName even when alias contains double underscores",
+            "Oversized batch mutation (>20) must be blocked via originalToolName even when alias contains double underscores",
         )
     }
 
@@ -405,28 +408,23 @@ class UnattendedToolPolicyTest {
                 Triple("zero_ids", buildJsonObject { put("messageIds", buildJsonArray {}) }, false),
                 Triple("one_id", buildJsonObject { put("messageIds", buildJsonArray { add(JsonPrimitive("m1")) }) }, false),
                 Triple(
-                    "two_ids",
+                    "twenty_ids",
                     buildJsonObject {
-                        put(
-                            "messageIds",
-                            buildJsonArray {
-                                add(JsonPrimitive("m1"))
-                                add(JsonPrimitive("m2"))
-                            },
-                        )
+                        put("messageIds", buildJsonArray { (1..20).forEach { add(JsonPrimitive("m$it")) } })
+                    },
+                    false,
+                ),
+                Triple(
+                    "twenty_one_ids",
+                    buildJsonObject {
+                        put("messageIds", buildJsonArray { (1..21).forEach { add(JsonPrimitive("m$it")) } })
                     },
                     true,
                 ),
                 Triple(
-                    "two_snake_ids",
+                    "twenty_one_snake_ids",
                     buildJsonObject {
-                        put(
-                            "message_ids",
-                            buildJsonArray {
-                                add(JsonPrimitive("m1"))
-                                add(JsonPrimitive("m2"))
-                            },
-                        )
+                        put("message_ids", buildJsonArray { (1..21).forEach { add(JsonPrimitive("m$it")) } })
                     },
                     true,
                 ),

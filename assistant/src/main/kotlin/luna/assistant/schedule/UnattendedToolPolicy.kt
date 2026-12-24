@@ -19,15 +19,18 @@ sealed interface ToolPolicyDecision {
  *   a `delete` or `remove` segment (e.g. `delete_*`, `remove_*`, `ledger_delete_entry`,
  *   `portfolio_delete_trade`), `gmail_trash`, and `gmail_disconnect` (checking both exposed
  *   namespaced `mcp__<alias>__<tool>` names and original MCP tool names).
- * - Blocks multi-message Gmail write/mutation calls (`messageIds` / `message_ids` size > 1 or
- *   malformed non-array values).
- * - Permits read tools, `memory_save`, `ledger_add_entry`, `ledger_update_entry`,
- *   `gmail_create_label`, and single-message Gmail triage (`<= 1` ID).
+ * - Permits reversible Gmail organization mutations (`gmail_mark_read`, `gmail_mark_unread`,
+ *   `gmail_archive`, `gmail_unarchive`, `gmail_star`, `gmail_unstar`, `gmail_modify_labels`,
+ *   `gmail_untrash`) up to [MAX_UNATTENDED_GMAIL_BATCH_SIZE] (20, aligned with `GmailPlugin`'s
+ *   `MAX_BATCH_MESSAGE_IDS`) per call, while blocking oversized (`> 20`) or malformed non-array
+ *   `messageIds` / `message_ids` payloads.
+ * - Permits read tools, `memory_save`, `ledger_add_entry`, `ledger_update_entry`, and
+ *   `gmail_create_label`.
  */
 object UnattendedToolPolicy {
     private const val MCP_PREFIX = "mcp__"
     private const val MCP_SEPARATOR = "__"
-    private const val MAX_UNATTENDED_GMAIL_BATCH_SIZE = 1
+    const val MAX_UNATTENDED_GMAIL_BATCH_SIZE = 20
 
     private val BLOCKED_PREFIXES = listOf("schedule_")
     private val BLOCKED_DESTRUCTIVE_SEGMENTS = setOf("delete", "remove")
@@ -74,9 +77,9 @@ object UnattendedToolPolicy {
                     is JsonArray -> {
                         if (value.size > MAX_UNATTENDED_GMAIL_BATCH_SIZE) {
                             return ToolPolicyDecision.Blocked(
-                                "Batch Gmail mutation '$exposedToolName' with ${value.size} messages is blocked " +
-                                    "during unattended scheduled execution (max $MAX_UNATTENDED_GMAIL_BATCH_SIZE); " +
-                                    "list the proposed changes for user confirmation instead.",
+                                "Batch Gmail mutation '$exposedToolName' with ${value.size} messages exceeds the " +
+                                    "unattended scheduled cap (max $MAX_UNATTENDED_GMAIL_BATCH_SIZE per call); " +
+                                    "split into smaller batches or list the remaining proposals for user confirmation.",
                             )
                         }
                     }
@@ -84,7 +87,7 @@ object UnattendedToolPolicy {
                     else -> {
                         return ToolPolicyDecision.Blocked(
                             "Tool '$exposedToolName' has a malformed '$key' argument during unattended " +
-                                "scheduled execution; expected a JSON array of at most $MAX_UNATTENDED_GMAIL_BATCH_SIZE id.",
+                                "scheduled execution; expected a JSON array of at most $MAX_UNATTENDED_GMAIL_BATCH_SIZE ids.",
                         )
                     }
                 }

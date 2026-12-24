@@ -79,7 +79,8 @@ internal object AssistantScheduleToolDeclarations {
             name = AssistantScheduleToolHandler.TOOL_SCHEDULE_CREATE,
             description =
                 "Create a recurring or one-shot Scheduled Prompt that runs automatically " +
-                    "and pushes the result to the user's chat channel.",
+                    "and pushes the result to the user's chat channel. The prompt is automatically " +
+                    "refined and verified against the user's currently available unattended tools before saving.",
             parameters =
                 buildJsonObject {
                     put("type", "object")
@@ -111,7 +112,8 @@ internal object AssistantScheduleToolDeclarations {
             name = AssistantScheduleToolHandler.TOOL_SCHEDULE_UPDATE,
             description =
                 "Update, pause (status=PAUSED), or resume (status=ACTIVE) an existing Scheduled Prompt by schedule_id. " +
-                    "When changing schedule timing, provide schedule_kind together with its required timing fields.",
+                    "When changing schedule timing, provide schedule_kind together with its required timing fields. " +
+                    "When prompt is updated, it is automatically refined and verified against currently available unattended tools.",
             parameters =
                 buildJsonObject {
                     put("type", "object")
