@@ -28,7 +28,9 @@ import luna.assistant.memory.TokenCalibration
 import luna.assistant.memory.TokenEstimator
 import luna.assistant.schedule.AssistantScheduleToolHandler
 import luna.assistant.schedule.NotifyMode
+import luna.assistant.schedule.ScheduleExecutionMode
 import luna.assistant.schedule.ScheduleOwner
+import luna.assistant.schedule.ScheduledPipelineExecutor
 import luna.assistant.schedule.ScheduledPrompt
 import luna.gemini.GeminiEmbeddingClient
 import luna.gemini.InteractionExecutionResult
@@ -72,6 +74,7 @@ class PersonalAssistantEngine(
     private val runtime: AssistantEngineRuntime = AssistantEngineRuntime(),
     private val builtinMcpProvisioner: BuiltinMcpProvisioner? = null,
     scheduleToolHandler: AssistantScheduleToolHandler? = null,
+    private val pipelineExecutor: ScheduledPipelineExecutor? = null,
 ) : AssistantTurnHandler,
     ScheduledPromptExecutor {
     private val memoryToolHandler =
@@ -190,6 +193,9 @@ class PersonalAssistantEngine(
         principal: AssistantPrincipal,
         prompt: ScheduledPrompt,
     ): ScheduledPromptRunOutcome {
+        if (prompt.content.executionMode == ScheduleExecutionMode.PIPELINE) {
+            return executeScheduledPipeline(principal, prompt)
+        }
         val taggedUserText = "[排程任務：${prompt.content.title}] ${prompt.content.prompt}"
         val execution =
             runExecution(
@@ -303,6 +309,75 @@ class PersonalAssistantEngine(
                 )
             }
         return ExecutionResult(spec, assembled, traceEntries, result)
+    }
+
+    private suspend fun executeScheduledPipeline(
+        principal: AssistantPrincipal,
+        prompt: ScheduledPrompt,
+    ): ScheduledPromptRunOutcome {
+        val executor = pipelineExecutor
+        if (executor == null) {
+            logger.warn(
+                "status=DEGRADED scheduled pipeline executor not configured: scheduleId={} principal={}",
+                prompt.id,
+                principal.id,
+            )
+            return ScheduledPromptRunOutcome.Failed("排程管線執行器尚未啟用，請稍後再試。")
+        }
+        if (prompt.content.pipeline == null) {
+            logger.warn(
+                "status=DEGRADED scheduled pipeline is null: scheduleId={} principal={}",
+                prompt.id,
+                principal.id,
+            )
+            return ScheduledPromptRunOutcome.Failed("排程管線設定損毀，請重新建立或更新此排程。")
+        }
+        builtinMcpProvisioner?.ensureProvisioned(principal, prompt.owner.channel, prompt.owner.externalUserId)
+        val mcpCatalog = discoverPrincipalMcpCatalog(principal.id)
+        val outcome = executor.execute(principal, prompt, mcpCatalog)
+        if (outcome is ScheduledPromptRunOutcome.Delivered) {
+            persistPipelineSummaryTurn(principal.id, prompt, outcome.replyText)
+        }
+        return outcome
+    }
+
+    private suspend fun persistPipelineSummaryTurn(
+        principalId: String,
+        prompt: ScheduledPrompt,
+        replyText: String,
+    ) {
+        val sessionId = currentSessionId(principalId)
+        val nowMs = runtime.clockMs()
+        val taggedUserText = "[排程任務：${prompt.content.title}] ${prompt.content.prompt}"
+        val convRepo = memoryServices.conversationRepository
+        convRepo.appendMessage(
+            assistantUserId = principalId,
+            turn =
+                ConversationTurnDraft(
+                    channel = prompt.owner.channel,
+                    role = MessageRole.USER,
+                    content = taggedUserText,
+                    estimatedTokens = TokenEstimator.estimateTurn(taggedUserText),
+                    sessionId = sessionId,
+                    hasImage = false,
+                    createdAt = nowMs,
+                ),
+        )
+        convRepo.appendMessage(
+            assistantUserId = principalId,
+            turn =
+                ConversationTurnDraft(
+                    channel = prompt.owner.channel,
+                    role = MessageRole.ASSISTANT,
+                    content = replyText,
+                    estimatedTokens = TokenEstimator.estimateTurn(replyText),
+                    sessionId = sessionId,
+                    toolTrace = PIPELINE_TOOL_TRACE,
+                    hasImage = false,
+                    createdAt = nowMs,
+                ),
+        )
+        memoryServices.memoryDistiller.scheduleDistillation(principalId)
     }
 
     private suspend fun discoverPrincipalMcpCatalog(principalId: String): McpToolCatalog {
@@ -430,6 +505,7 @@ class PersonalAssistantEngine(
         private const val IMAGE_PLACEHOLDER = "[Image attached]"
         private const val MAX_TOOL_TRACE_CHARS = 500
         private const val MAX_TRACKED_SESSIONS = 1024
+        private const val PIPELINE_TOOL_TRACE = "pipeline:ok"
 
         private val logger = LoggerFactory.getLogger(PersonalAssistantEngine::class.java)
     }
