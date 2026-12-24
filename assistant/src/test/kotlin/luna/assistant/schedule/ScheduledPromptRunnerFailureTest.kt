@@ -265,7 +265,7 @@ class ScheduledPromptRunnerFailureTest {
         }
 
     @Test
-    fun `repository record failure degrades gracefully and returns zero`() =
+    fun `repository record failure degrades gracefully without breaking subsequent claims`() =
         runTest {
             val first = sampleScheduledPrompt(id = "sched-1")
             val second = sampleScheduledPrompt(id = "sched-2")

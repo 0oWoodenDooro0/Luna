@@ -21,6 +21,8 @@ class ScheduledPromptLifecycleLoggingTest {
     private val promptSecret = "SECRET-PROMPT-BODY-9f3a1c"
     private val replySecret = "SECRET-REPLY-BODY-7c1d4e"
 
+    private fun samplePrompt() = sampleScheduledPrompt(prompt = promptSecret)
+
     private fun infoMessages(events: List<ILoggingEvent>): List<String> = events.filter { it.level == Level.INFO }.map { it.formattedMessage.orEmpty() }
 
     private fun assertNoSecretLeak(events: List<ILoggingEvent>) {
@@ -62,7 +64,7 @@ class ScheduledPromptLifecycleLoggingTest {
                 FakeChannelAdapter { _, _ ->
                     nowMs += 250L
                 }
-            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(sampleScheduledPrompt())))
+            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(samplePrompt())))
             val runner =
                 ScheduledPromptRunner(
                     repository = repo,
@@ -95,7 +97,7 @@ class ScheduledPromptLifecycleLoggingTest {
         runTest {
             var nowMs = baseNowMs
             val adapter = FakeChannelAdapter()
-            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(sampleScheduledPrompt())))
+            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(samplePrompt())))
             val runner =
                 ScheduledPromptRunner(
                     repository = repo,
@@ -136,7 +138,7 @@ class ScheduledPromptLifecycleLoggingTest {
                 )
 
             captureRunnerLogs { events ->
-                assertTrue(runner.triggerNow(sampleScheduledPrompt()), "Manual trigger must be accepted")
+                assertTrue(runner.triggerNow(samplePrompt()), "Manual trigger must be accepted")
                 runCurrent()
                 val infos = infoMessages(events)
                 assertTrue(
@@ -161,7 +163,7 @@ class ScheduledPromptLifecycleLoggingTest {
                 FakeChannelAdapter { _, _ ->
                     throw IllegalStateException("channel down")
                 }
-            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(sampleScheduledPrompt())))
+            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(samplePrompt())))
             val runner =
                 ScheduledPromptRunner(
                     repository = repo,
@@ -189,7 +191,7 @@ class ScheduledPromptLifecycleLoggingTest {
         runTest {
             var nowMs = baseNowMs
             val adapter = FakeChannelAdapter()
-            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(sampleScheduledPrompt())))
+            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(samplePrompt())))
             val runner =
                 ScheduledPromptRunner(
                     repository = repo,
@@ -216,7 +218,7 @@ class ScheduledPromptLifecycleLoggingTest {
     fun `missing channel adapter logs completion with MISSING_ADAPTER outcome`() =
         runTest {
             var nowMs = baseNowMs
-            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(sampleScheduledPrompt())))
+            val repo = FakeScheduledPromptRepository(listOf(DueScheduledPromptClaim.Runnable(samplePrompt())))
             val runner =
                 ScheduledPromptRunner(
                     repository = repo,
