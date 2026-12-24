@@ -32,6 +32,11 @@ import org.slf4j.LoggerFactory
 import java.util.Collections
 import java.util.LinkedHashMap
 
+internal data class WebhookHandle(
+    val behavior: WebhookBehavior,
+    val token: String,
+)
+
 class SocialPreviewService(
     private val settingsStorage: PreviewSettingsStorage,
     private val peekClient: SocialPeekClient = SocialPeek.defaultClient,
@@ -45,12 +50,11 @@ class SocialPreviewService(
         internal val URL_REGEX = Regex("""https?://[^\s<>"']+""")
     }
 
-    // Bounded LRU webhook cache: channelId -> (WebhookBehavior, token)
-    private val webhookCache: MutableMap<Snowflake, Pair<WebhookBehavior, String>> =
+    // Bounded LRU webhook cache: channelId -> WebhookHandle
+    private val webhookCache: MutableMap<Snowflake, WebhookHandle> =
         Collections.synchronizedMap(
-            object : LinkedHashMap<Snowflake, Pair<WebhookBehavior, String>>(MAX_WEBHOOK_CACHE_ENTRIES, 0.75f, true) {
-                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Snowflake, Pair<WebhookBehavior, String>>?): Boolean =
-                    size > MAX_WEBHOOK_CACHE_ENTRIES
+            object : LinkedHashMap<Snowflake, WebhookHandle>(MAX_WEBHOOK_CACHE_ENTRIES, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Snowflake, WebhookHandle>?): Boolean = size > MAX_WEBHOOK_CACHE_ENTRIES
             },
         )
 
@@ -161,6 +165,7 @@ class SocialPreviewService(
                             mediaImageUrls = mediaImageUrls,
                         )
                     }.onFailure { e ->
+                        if (e is CancellationException) throw e
                         logger.warn("Webhook replacement failed, falling back to standard embed: {}", e.message)
                     }.getOrDefault(false)
             }
@@ -263,8 +268,8 @@ class SocialPreviewService(
             }
         }
 
-        val webhookPair = getOrCreateWebhook(webhookChannel, kord) ?: return false
-        LunaWebhookRegistry.register(webhookPair.first.id)
+        val webhookHandle = getOrCreateWebhook(webhookChannel, kord) ?: return false
+        LunaWebhookRegistry.register(webhookHandle.behavior.id)
 
         val member = if (rawGuildId != null) message.getAuthorAsMemberOrNull() else null
         val author = message.author
@@ -303,11 +308,11 @@ class SocialPreviewService(
         }
 
         // Try executing, retry once if cached webhook was deleted/invalidated
-        var currentPair = webhookPair
+        var currentHandle = webhookHandle
         val executeResult =
             runCatching {
-                currentPair.first.execute(
-                    token = currentPair.second,
+                currentHandle.behavior.execute(
+                    token = currentHandle.token,
                     threadId = threadId,
                     builder = webhookExecuteBlock,
                 )
@@ -319,11 +324,11 @@ class SocialPreviewService(
 
         if (executeResult.isFailure) {
             webhookCache.remove(webhookChannel.id)
-            val retryPair = getOrCreateWebhook(webhookChannel, kord) ?: return false
-            currentPair = retryPair
-            LunaWebhookRegistry.register(currentPair.first.id)
-            currentPair.first.execute(
-                token = currentPair.second,
+            val retryHandle = getOrCreateWebhook(webhookChannel, kord) ?: return false
+            currentHandle = retryHandle
+            LunaWebhookRegistry.register(currentHandle.behavior.id)
+            currentHandle.behavior.execute(
+                token = currentHandle.token,
                 threadId = threadId,
                 builder = webhookExecuteBlock,
             )
@@ -344,13 +349,12 @@ class SocialPreviewService(
     internal suspend fun getOrCreateWebhook(
         channel: CategorizableChannelBehavior,
         kord: Kord,
-    ): Pair<WebhookBehavior, String>? {
+    ): WebhookHandle? {
         val cached = webhookCache[channel.id]
         if (cached != null) {
-            val (behavior, token) = cached
             // Cache hit: reuse the stored behavior and token without a network round-trip.
-            LunaWebhookRegistry.register(behavior.id)
-            return Pair(behavior, token)
+            LunaWebhookRegistry.register(cached.behavior.id)
+            return cached
         }
 
         // Fetch the webhook list exactly once and match against it.
@@ -369,9 +373,10 @@ class SocialPreviewService(
                 ?: webhooks.firstOrNull { it.name == "Luna Preview" && it.token != null }
 
         if (existing != null && existing.token != null) {
-            webhookCache[channel.id] = existing to existing.token!!
+            val handle = WebhookHandle(existing, existing.token!!)
+            webhookCache[channel.id] = handle
             LunaWebhookRegistry.register(existing.id)
-            return Pair(existing, existing.token!!)
+            return handle
         }
 
         // Create new webhook
@@ -385,9 +390,10 @@ class SocialPreviewService(
             }
 
         if (created.token != null) {
-            webhookCache[channel.id] = created to created.token!!
+            val handle = WebhookHandle(created, created.token!!)
+            webhookCache[channel.id] = handle
             LunaWebhookRegistry.register(created.id)
-            return Pair(created, created.token!!)
+            return handle
         }
 
         return null

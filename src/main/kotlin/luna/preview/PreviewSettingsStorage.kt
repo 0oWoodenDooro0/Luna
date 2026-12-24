@@ -4,6 +4,7 @@ import dev.socialpeek.model.Platform
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import luna.sqlite.SqliteRuntime
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
@@ -69,21 +70,12 @@ class PreviewSettingsStorage(
         val versionBeforeRead = writeVersion.get()
         val loaded =
             sqlite.read {
-                val row =
+                toSettings(
                     GuildPreviewSettingsTable
                         .selectAll()
                         .where(GuildPreviewSettingsTable.guildId eq guildId)
-                        .singleOrNull()
-                if (row == null) {
-                    GuildPreviewSettings()
-                } else {
-                    GuildPreviewSettings(
-                        enabled = row[GuildPreviewSettingsTable.enabled],
-                        disabledPlatforms = parseDisabledPlatforms(row[GuildPreviewSettingsTable.disabledPlatforms]),
-                        cleanUrlEnabled = row[GuildPreviewSettingsTable.cleanUrlEnabled],
-                        webhookReplaceEnabled = row[GuildPreviewSettingsTable.webhookReplaceEnabled],
-                    )
-                }
+                        .singleOrNull(),
+                )
             }
 
         // Only cache when no write landed between our read and now; otherwise a concurrent
@@ -157,17 +149,7 @@ class PreviewSettingsStorage(
                             .where(GuildPreviewSettingsTable.guildId eq guildId)
                             .singleOrNull()
 
-                    val current =
-                        if (existing == null) {
-                            GuildPreviewSettings()
-                        } else {
-                            GuildPreviewSettings(
-                                enabled = existing[GuildPreviewSettingsTable.enabled],
-                                disabledPlatforms = parseDisabledPlatforms(existing[GuildPreviewSettingsTable.disabledPlatforms]),
-                                cleanUrlEnabled = existing[GuildPreviewSettingsTable.cleanUrlEnabled],
-                                webhookReplaceEnabled = existing[GuildPreviewSettingsTable.webhookReplaceEnabled],
-                            )
-                        }
+                    val current = toSettings(existing)
 
                     val next = transform(current)
                     val serializedPlatforms =
@@ -195,13 +177,25 @@ class PreviewSettingsStorage(
                     next
                 }
 
-            cache[guildId] = updated
             writeVersion.incrementAndGet()
+            cache[guildId] = updated
             updated
         }
 
     companion object {
         internal const val MAX_CACHE_ENTRIES = 1_000
+
+        private fun toSettings(row: ResultRow?): GuildPreviewSettings =
+            if (row == null) {
+                GuildPreviewSettings()
+            } else {
+                GuildPreviewSettings(
+                    enabled = row[GuildPreviewSettingsTable.enabled],
+                    disabledPlatforms = parseDisabledPlatforms(row[GuildPreviewSettingsTable.disabledPlatforms]),
+                    cleanUrlEnabled = row[GuildPreviewSettingsTable.cleanUrlEnabled],
+                    webhookReplaceEnabled = row[GuildPreviewSettingsTable.webhookReplaceEnabled],
+                )
+            }
 
         private fun parseDisabledPlatforms(raw: String): Set<Platform> =
             if (raw.isBlank()) {

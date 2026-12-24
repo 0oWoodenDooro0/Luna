@@ -1,5 +1,8 @@
 package luna.preview
 
+import dev.kord.common.entity.DiscordMessage
+import dev.kord.common.entity.Permission
+import dev.kord.common.entity.Permissions
 import dev.kord.common.entity.Snowflake
 import dev.kord.common.entity.optional.OptionalSnowflake
 import dev.kord.core.Kord
@@ -8,14 +11,23 @@ import dev.kord.core.cache.data.MessageData
 import dev.kord.core.entity.Message
 import dev.kord.core.entity.User
 import dev.kord.core.entity.Webhook
+import dev.kord.core.entity.channel.TextChannel
+import dev.kord.rest.request.Request
+import dev.kord.rest.request.RequestHandler
+import dev.kord.rest.service.RestClient
+import dev.kord.rest.service.WebhookService
 import dev.socialpeek.SocialPeek
 import dev.socialpeek.SocialPeekClient
+import dev.socialpeek.model.Author
+import dev.socialpeek.model.PeekPost
 import dev.socialpeek.model.Platform
 import dev.socialpeek.resolver.PlatformResolver
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import luna.core.LunaWebhookRegistry
@@ -24,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SocialPreviewServiceTest {
@@ -206,20 +219,20 @@ class SocialPreviewServiceTest {
 
             val service = SocialPreviewService(settingsStorage = mockk(relaxed = true))
 
-            val pair1 = service.getOrCreateWebhook(channel, kord)
-            assertNotNull(pair1, "Webhook should be resolved on cache miss")
-            assertEquals(webhookId, pair1.first.id)
-            assertEquals("token123", pair1.second)
+            val handle1 = service.getOrCreateWebhook(channel, kord)
+            assertNotNull(handle1, "Webhook should be resolved on cache miss")
+            assertEquals(webhookId, handle1.behavior.id)
+            assertEquals("token123", handle1.token)
             assertTrue(LunaWebhookRegistry.contains(webhookId), "Cache miss must register webhook ID")
 
             // Clear registry to verify cache hit re-registers the webhook ID with zero REST calls.
             LunaWebhookRegistry.clear()
             assertFalse(LunaWebhookRegistry.contains(webhookId), "Registry should be empty after clear")
 
-            val pair2 = service.getOrCreateWebhook(channel, kord)
-            assertNotNull(pair2, "Webhook should be returned from cache on hit")
-            assertEquals(webhookId, pair2.first.id)
-            assertEquals("token123", pair2.second)
+            val handle2 = service.getOrCreateWebhook(channel, kord)
+            assertNotNull(handle2, "Webhook should be returned from cache on hit")
+            assertEquals(webhookId, handle2.behavior.id)
+            assertEquals("token123", handle2.token)
             assertTrue(LunaWebhookRegistry.contains(webhookId), "Cache hit must re-register webhook ID")
 
             // Cache hit must not re-fetch the webhook entity or list over the network.
@@ -243,10 +256,159 @@ class SocialPreviewServiceTest {
 
             val service = SocialPreviewService(settingsStorage = mockk(relaxed = true))
 
-            val pair = service.getOrCreateWebhook(channel, kord)
-            assertNotNull(pair, "Name-matched webhook should be resolved")
-            assertEquals(Snowflake(777L), pair.first.id)
+            val handle = service.getOrCreateWebhook(channel, kord)
+            assertNotNull(handle, "Name-matched webhook should be resolved")
+            assertEquals(Snowflake(777L), handle.behavior.id)
             coVerify(exactly = 1) { channel.webhooks }
+        }
+
+    @Test
+    fun `executeWebhookReplacement evicts stale cached webhook refreshes list and retries once`() =
+        runTest {
+            val selfId = Snowflake(42L)
+            val channelId = Snowflake(2001L)
+            val staleId = Snowflake(3001L)
+            val freshId = Snowflake(3002L)
+
+            val executedPaths = mutableListOf<String>()
+            val discordMessage = mockk<DiscordMessage>(relaxed = true)
+            val requestHandler =
+                object : RequestHandler {
+                    override val token: String = "test-token"
+
+                    @Suppress("UNCHECKED_CAST")
+                    override suspend fun <B : Any, R> handle(request: Request<B, R>): R {
+                        executedPaths.add(request.path)
+                        if (request.path.contains(staleId.toString())) {
+                            throw RuntimeException("404 Unknown Webhook")
+                        }
+                        return discordMessage as R
+                    }
+                }
+            val webhookService = WebhookService(requestHandler)
+            val restClient = mockk<RestClient>()
+            every { restClient.webhook } returns webhookService
+            val kord = mockk<Kord>(relaxed = true)
+            every { kord.selfId } returns selfId
+            every { kord.rest } returns restClient
+
+            val staleWebhook = mockk<Webhook>(relaxed = true)
+            every { staleWebhook.id } returns staleId
+            every { staleWebhook.creatorId } returns selfId
+            every { staleWebhook.name } returns "Luna Preview"
+            every { staleWebhook.token } returns "stale-tok"
+            every { staleWebhook.kord } returns kord
+
+            val freshWebhook = mockk<Webhook>(relaxed = true)
+            every { freshWebhook.id } returns freshId
+            every { freshWebhook.creatorId } returns selfId
+            every { freshWebhook.name } returns "Luna Preview"
+            every { freshWebhook.token } returns "fresh-tok"
+            every { freshWebhook.kord } returns kord
+
+            val channel = mockk<TextChannel>(relaxed = true)
+            every { channel.id } returns channelId
+            coEvery { channel.getEffectivePermissions(selfId) } returns
+                Permissions(Permission.ManageMessages, Permission.ManageWebhooks)
+            every { channel.webhooks } returnsMany listOf(flowOf(staleWebhook), flowOf(freshWebhook))
+
+            val message = mockMessage(content = "https://x.com/a/status/1", guildIdValue = Snowflake(1L))
+            coEvery { message.channel.asChannelOrNull() } returns channel
+            coEvery { message.getAuthorAsMemberOrNull() } returns null
+            every { message.messageReference } returns null
+            coEvery { message.delete(any()) } returns Unit
+
+            val post =
+                PeekPost(
+                    platform = Platform.X,
+                    id = "1",
+                    originalUrl = "https://x.com/a/status/1",
+                    cleanUrl = "https://x.com/a/status/1",
+                    author = Author(username = "kotlin"),
+                    content = "hello",
+                )
+
+            val service = SocialPreviewService(settingsStorage = mockk(relaxed = true))
+
+            // Prime cache with the stale webhook.
+            val primed = service.getOrCreateWebhook(channel, kord)
+            assertNotNull(primed, "Initial webhook lookup should populate cache")
+            assertEquals(staleId, primed.behavior.id)
+
+            // Execute replacement: stale cached webhook fails -> evicted -> refreshed -> retry succeeds.
+            val replaced =
+                service.executeWebhookReplacement(
+                    kord = kord,
+                    message = message,
+                    post = post,
+                    targetUrl = post.cleanUrl,
+                    content = post.cleanUrl,
+                    mediaImageUrls = emptyList(),
+                )
+
+            assertTrue(replaced, "Webhook replacement must succeed after evicting stale cached webhook and retrying")
+            assertEquals(2, executedPaths.size, "Should execute stale webhook once and retry with refreshed webhook once")
+            assertTrue(executedPaths[0].contains(staleId.toString()), "First execution attempt must use stale cached webhook")
+            assertTrue(executedPaths[1].contains(freshId.toString()), "Retry attempt must use refreshed webhook")
+            assertTrue(LunaWebhookRegistry.contains(freshId), "Refreshed webhook ID must be registered in LunaWebhookRegistry")
+            coVerify(exactly = 2) { channel.webhooks }
+            coVerify(exactly = 1) { message.delete(any()) }
+
+            // Subsequent lookup must hit the cache with the refreshed webhook (no 3rd list call).
+            val afterRetry = service.getOrCreateWebhook(channel, kord)
+            assertNotNull(afterRetry, "Refreshed webhook must be cached after retry")
+            assertEquals(freshId, afterRetry.behavior.id)
+            coVerify(exactly = 2) { channel.webhooks }
+        }
+
+    @Test
+    fun `getOrCreateWebhook does not cache transient list or create failures`() =
+        runTest {
+            val kord = mockk<Kord>(relaxed = true)
+            val selfId = Snowflake(42L)
+            every { kord.selfId } returns selfId
+            val service = SocialPreviewService(settingsStorage = mockk(relaxed = true))
+
+            // Case 1: channel.webhooks throws transiently -> returns null without caching, next call recovers.
+            val listFailChannel = mockk<CategorizableChannelBehavior>(relaxed = true)
+            every { listFailChannel.id } returns Snowflake(4001L)
+            val recoveredWebhook = mockk<Webhook>(relaxed = true)
+            every { recoveredWebhook.id } returns Snowflake(5001L)
+            every { recoveredWebhook.creatorId } returns selfId
+            every { recoveredWebhook.name } returns "Luna Preview"
+            every { recoveredWebhook.token } returns "recovered-tok"
+            every { listFailChannel.webhooks } returnsMany
+                listOf(
+                    flow { throw RuntimeException("transient 503") },
+                    flowOf(recoveredWebhook),
+                )
+
+            assertNull(service.getOrCreateWebhook(listFailChannel, kord), "List failure should return null")
+            assertEquals(0, service.webhookCacheSize(), "Transient list failure must not populate webhook cache")
+
+            val recovered = service.getOrCreateWebhook(listFailChannel, kord)
+            assertNotNull(recovered, "Subsequent call after transient list failure should recover")
+            assertEquals(Snowflake(5001L), recovered.behavior.id)
+
+            // Case 2: empty webhook list and createWebhook throws -> returns null without caching.
+            val failingRequestHandler =
+                object : RequestHandler {
+                    override val token: String = "test-token"
+
+                    override suspend fun <B : Any, R> handle(request: Request<B, R>): R = throw RuntimeException("403 Missing Permissions")
+                }
+            val webhookService = WebhookService(failingRequestHandler)
+            val restClient = mockk<RestClient>()
+            every { restClient.webhook } returns webhookService
+            every { kord.rest } returns restClient
+
+            val createFailChannel = mockk<CategorizableChannelBehavior>(relaxed = true)
+            every { createFailChannel.id } returns Snowflake(4002L)
+            every { createFailChannel.kord } returns kord
+            every { createFailChannel.webhooks } returns emptyFlow()
+
+            assertNull(service.getOrCreateWebhook(createFailChannel, kord), "Create failure should return null")
+            assertEquals(1, service.webhookCacheSize(), "Create failure must not add an entry to webhook cache")
         }
 
     @Test
