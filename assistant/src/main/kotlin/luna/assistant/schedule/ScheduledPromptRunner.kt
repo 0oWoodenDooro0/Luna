@@ -1,17 +1,21 @@
 package luna.assistant.schedule
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import luna.assistant.domain.ChannelAdapter
 import luna.assistant.domain.OutboundReply
 import luna.assistant.engine.ScheduledPromptExecutor
 import luna.assistant.engine.ScheduledPromptRunOutcome
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -41,24 +45,40 @@ class ScheduledPromptRunner(
         require(pollIntervalMs > 0) { "pollIntervalMs must be > 0" }
     }
 
-    private val pollingJob = AtomicReference<Job?>(null)
+    private data class PollingHandle(
+        val loopJob: Job,
+        val stopSignal: CompletableDeferred<Unit>,
+    )
+
+    private val pollingHandle = AtomicReference<PollingHandle?>(null)
+    private val stopping = AtomicBoolean(false)
+    private val inFlightManualJobs = AtomicReference<Set<Job>>(emptySet())
 
     val isRunning: Boolean
-        get() = pollingJob.get()?.isActive == true
+        get() {
+            val handle = pollingHandle.get() ?: return false
+            return handle.loopJob.isActive && !handle.stopSignal.isCompleted
+        }
 
     /** Starts the background polling loop. Idempotent when already active. */
     fun start() {
+        stopping.set(false)
         while (true) {
-            val existing = pollingJob.get()
-            if (existing != null && existing.isActive) return
+            val existing = pollingHandle.get()
+            if (existing != null && existing.loopJob.isActive && !existing.stopSignal.isCompleted) return
+            val stopSignal = CompletableDeferred<Unit>()
             val newJob =
                 scope.launch(start = CoroutineStart.LAZY) {
-                    while (isActive) {
-                        runPollOnce()
-                        delay(pollIntervalMs)
+                    while (isActive && !stopSignal.isCompleted) {
+                        runPollOnce(shouldStop = { stopSignal.isCompleted || stopping.get() })
+                        if (stopSignal.isCompleted || stopping.get()) break
+                        withTimeoutOrNull(pollIntervalMs) {
+                            stopSignal.await()
+                        }
                     }
                 }
-            if (pollingJob.compareAndSet(existing, newJob)) {
+            val newHandle = PollingHandle(loopJob = newJob, stopSignal = stopSignal)
+            if (pollingHandle.compareAndSet(existing, newHandle)) {
                 newJob.start()
                 return
             }
@@ -66,21 +86,80 @@ class ScheduledPromptRunner(
         }
     }
 
-    /** Stops the background polling loop cleanly. */
+    /** Immediately stops the background polling loop and cancels in-flight runs. */
     fun stop() {
-        pollingJob.getAndSet(null)?.cancel()
+        stopping.set(true)
+        val handle = pollingHandle.getAndSet(null)
+        handle?.stopSignal?.complete(Unit)
+        handle?.loopJob?.cancel()
+        inFlightManualJobs.get().forEach { it.cancel() }
     }
+
+    /**
+     * Signals the runner to stop claiming new prompts or accepting manual triggers and waits up to
+     * [gracePeriodMs] for any in-flight scheduled or manual prompt execution to finish cleanly.
+     * Force-cancels remaining work if the grace period expires and returns whether all work drained.
+     */
+    suspend fun stopAndDrain(gracePeriodMs: Long = DEFAULT_SHUTDOWN_GRACE_PERIOD_MS): Boolean {
+        require(gracePeriodMs > 0) { "gracePeriodMs must be > 0" }
+        stopping.set(true)
+        val handle = pollingHandle.get()
+        handle?.stopSignal?.complete(Unit)
+        val manualJobs = inFlightManualJobs.get()
+
+        var drained = false
+        var timedOut = false
+        try {
+            val result =
+                withTimeoutOrNull(gracePeriodMs) {
+                    handle?.loopJob?.join()
+                    manualJobs.forEach { it.join() }
+                    true
+                }
+            drained = result == true
+            timedOut = result == null
+        } finally {
+            if (!drained) {
+                if (timedOut) {
+                    log.warn(
+                        "Scheduled prompt runner shutdown drain timed out after {}ms status=DEGRADED; " +
+                            "cancelling remaining in-flight work",
+                        gracePeriodMs,
+                    )
+                }
+                handle?.loopJob?.cancel()
+                inFlightManualJobs.get().forEach { it.cancel() }
+            }
+            if (handle != null) {
+                pollingHandle.compareAndSet(handle, null)
+            }
+        }
+        return drained
+    }
+
+    /** Blocking wrapper around [stopAndDrain] for synchronous shutdown hooks such as [java.io.Closeable.close]. */
+    fun stopAndDrainBlocking(gracePeriodMs: Long = DEFAULT_SHUTDOWN_GRACE_PERIOD_MS): Boolean = runBlocking { stopAndDrain(gracePeriodMs) }
 
     /**
      * Executes [prompt] immediately as a user-triggered manual run: results are pushed to the owner's
      * channel and recorded without mutating schedule status, next run time, or consecutive-failure state.
-     * Returns false when [scope] is no longer active.
+     * Returns false when [scope] is no longer active or the runner is stopping.
      */
     override fun triggerNow(prompt: ScheduledPrompt): Boolean {
-        if (!scope.isActive) return false
-        scope.launch {
-            processRunnablePrompt(prompt, isManual = true)
+        if (stopping.get() || !scope.isActive) return false
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                processRunnablePrompt(prompt, isManual = true)
+            }
+        inFlightManualJobs.updateAndGet { it + job }
+        job.invokeOnCompletion {
+            inFlightManualJobs.updateAndGet { it - job }
         }
+        if (stopping.get()) {
+            job.cancel()
+            return false
+        }
+        job.start()
         return true
     }
 
@@ -211,21 +290,30 @@ class ScheduledPromptRunner(
         }
     }
 
-    /** Executes a single poll tick: claims due prompts and processes each sequentially. */
-    suspend fun runPollOnce(): Int {
-        val claims =
-            runCatching {
-                repository.claimDuePrompts(nowMs = clockMs(), limit = MAX_CLAIMS_PER_TICK)
-            }.getOrElse { err ->
-                if (err is CancellationException) throw err
-                log.warn("Scheduled prompt claim poll failed status=DEGRADED err={}", err.message, err)
-                return 0
-            }
+    /** Executes a single poll tick: claims and processes due prompts one at a time up to [MAX_CLAIMS_PER_TICK]. */
+    suspend fun runPollOnce(): Int = runPollOnce(shouldStop = { stopping.get() })
 
-        for (claim in claims) {
-            processClaim(claim)
+    private suspend fun runPollOnce(shouldStop: () -> Boolean): Int {
+        var processed = 0
+        while (processed < MAX_CLAIMS_PER_TICK && !shouldStop() && currentCoroutineContext().isActive) {
+            val remaining = MAX_CLAIMS_PER_TICK - processed
+            val claims =
+                runCatching {
+                    repository.claimDuePrompts(nowMs = clockMs(), limit = minOf(CLAIM_BATCH_SIZE, remaining))
+                }.getOrElse { err ->
+                    if (err is CancellationException) throw err
+                    log.warn("Scheduled prompt claim poll failed status=DEGRADED err={}", err.message, err)
+                    break
+                }
+            if (claims.isEmpty()) break
+
+            for (claim in claims) {
+                processClaim(claim)
+                processed++
+                if (processed >= MAX_CLAIMS_PER_TICK || shouldStop() || !currentCoroutineContext().isActive) break
+            }
         }
-        return claims.size
+        return processed
     }
 
     private suspend fun processClaim(claim: DueScheduledPromptClaim) {
@@ -378,7 +466,9 @@ class ScheduledPromptRunner(
 
     companion object {
         const val DEFAULT_POLL_INTERVAL_MS = 30_000L
+        const val DEFAULT_SHUTDOWN_GRACE_PERIOD_MS = 5_000L
         const val MAX_CLAIMS_PER_TICK = 20
+        const val CLAIM_BATCH_SIZE = 1
         private val log = LoggerFactory.getLogger(ScheduledPromptRunner::class.java)
     }
 }

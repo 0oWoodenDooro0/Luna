@@ -70,13 +70,12 @@ class ScheduledPromptRunnerTest {
     }
 
     private class FakeRepository(
-        private val claimBehavior: suspend (Long, Int) -> List<DueScheduledPromptClaim> = { _, _ -> emptyList() },
+        claims: List<DueScheduledPromptClaim> = emptyList(),
+        private val claimBehavior: (suspend (Long, Int) -> List<DueScheduledPromptClaim>)? = null,
         private val failureThreshold: Int = ScheduledPromptRepository.DEFAULT_MAX_CONSECUTIVE_FAILURES,
         private val recordSuccessBehavior: suspend (String, Long) -> Unit = { _, _ -> },
-        private val recordSilentSkipBehavior: suspend (String, Long) -> Unit = { _, _ -> },
-        private val recordFailureBehavior: suspend (String, Long, String) -> ScheduleFailureOutcome? = { _, _, _ -> null },
-        private val defaultNowMs: Long = DEFAULT_NOW_MS,
     ) : ScheduledPromptRepository {
+        private val pendingClaims = ArrayDeque(claims)
         val successes = mutableListOf<Pair<String, Long>>()
         val silentSkips = mutableListOf<Pair<String, Long>>()
         val failures = mutableListOf<Triple<String, Long, String>>()
@@ -118,7 +117,10 @@ class ScheduledPromptRunnerTest {
             limit: Int,
         ): List<DueScheduledPromptClaim> {
             claimCalls += nowMs to limit
-            return claimBehavior(nowMs, limit)
+            claimBehavior?.let { return it(nowMs, limit) }
+            if (pendingClaims.isEmpty()) return emptyList()
+            val count = limit.coerceAtMost(pendingClaims.size)
+            return List(count) { pendingClaims.removeFirst() }
         }
 
         override suspend fun recordSuccess(
@@ -135,7 +137,6 @@ class ScheduledPromptRunnerTest {
             runAtMs: Long,
         ) {
             silentSkips += id to runAtMs
-            recordSilentSkipBehavior(id, runAtMs)
             failureCounts[id] = 0
         }
 
@@ -145,7 +146,6 @@ class ScheduledPromptRunnerTest {
             errorMessage: String,
         ): ScheduleFailureOutcome {
             failures += Triple(id, runAtMs, errorMessage)
-            recordFailureBehavior(id, runAtMs, errorMessage)?.let { return it }
             val nextCount = (failureCounts[id] ?: 0) + 1
             failureCounts[id] = nextCount
             val autoPaused = nextCount >= failureThreshold
@@ -155,8 +155,8 @@ class ScheduledPromptRunnerTest {
                     owner = ScheduleOwner("user-1", "line", "U123"),
                     content = ScheduleContent("t", "p"),
                     rule = ScheduleRule(ScheduleSpec.Daily(LocalTime.of(9, 0)), ZoneId.of("Asia/Taipei")),
-                    state = ScheduleState(ScheduledPromptStatus.ACTIVE, defaultNowMs),
-                    timestamps = ScheduleTimestamps(defaultNowMs, defaultNowMs),
+                    state = ScheduleState(ScheduledPromptStatus.ACTIVE, DEFAULT_NOW_MS),
+                    timestamps = ScheduleTimestamps(DEFAULT_NOW_MS, DEFAULT_NOW_MS),
                 )
             val updated =
                 base.copy(
@@ -184,7 +184,7 @@ class ScheduledPromptRunnerTest {
     fun `delivered run pushes reply text and records success`() =
         runTest {
             val prompt = samplePrompt()
-            val repo = FakeRepository(claimBehavior = { _, _ -> listOf(DueScheduledPromptClaim.Runnable(prompt)) })
+            val repo = FakeRepository(claims = listOf(DueScheduledPromptClaim.Runnable(prompt)))
             val executor = FakeExecutor { ScheduledPromptRunOutcome.Delivered("今日無新帳單") }
             val adapter = FakeChannelAdapter()
             val runner =
@@ -213,7 +213,7 @@ class ScheduledPromptRunnerTest {
     fun `silent skip records silent skip without pushing`() =
         runTest {
             val prompt = samplePrompt()
-            val repo = FakeRepository(claimBehavior = { _, _ -> listOf(DueScheduledPromptClaim.Runnable(prompt)) })
+            val repo = FakeRepository(claims = listOf(DueScheduledPromptClaim.Runnable(prompt)))
             val executor = FakeExecutor { ScheduledPromptRunOutcome.SilentSkip }
             val adapter = FakeChannelAdapter()
             val runner =
@@ -238,7 +238,7 @@ class ScheduledPromptRunnerTest {
     fun `failed run records failure and pushes immediate Traditional Chinese error notice`() =
         runTest {
             val prompt = samplePrompt(title = "晨間摘要")
-            val repo = FakeRepository(claimBehavior = { _, _ -> listOf(DueScheduledPromptClaim.Runnable(prompt)) })
+            val repo = FakeRepository(claims = listOf(DueScheduledPromptClaim.Runnable(prompt)))
             repo.seed(prompt)
             val executor = FakeExecutor { ScheduledPromptRunOutcome.Failed("Gemini API timeout") }
             val adapter = FakeChannelAdapter()
@@ -267,7 +267,7 @@ class ScheduledPromptRunnerTest {
     fun `fifth consecutive failure pushes auto pause notice explaining how to resume`() =
         runTest {
             val prompt = samplePrompt(title = "每週報表")
-            val repo = FakeRepository(claimBehavior = { _, _ -> listOf(DueScheduledPromptClaim.Runnable(prompt)) })
+            val repo = FakeRepository(claims = listOf(DueScheduledPromptClaim.Runnable(prompt)))
             repo.seed(prompt)
             repo.setFailureCount(prompt.id, 4)
             val executor = FakeExecutor { ScheduledPromptRunOutcome.Failed("OAuth expired") }
@@ -299,7 +299,7 @@ class ScheduledPromptRunnerTest {
             val prompt = samplePrompt(title = "自訂門檻任務")
             val repo =
                 FakeRepository(
-                    claimBehavior = { _, _ -> listOf(DueScheduledPromptClaim.Runnable(prompt)) },
+                    claims = listOf(DueScheduledPromptClaim.Runnable(prompt)),
                     failureThreshold = 3,
                 )
             repo.seed(prompt)
@@ -326,7 +326,7 @@ class ScheduledPromptRunnerTest {
     fun `push failure on delivered outcome records failure without sending a second error push`() =
         runTest {
             val prompt = samplePrompt()
-            val repo = FakeRepository(claimBehavior = { _, _ -> listOf(DueScheduledPromptClaim.Runnable(prompt)) })
+            val repo = FakeRepository(claims = listOf(DueScheduledPromptClaim.Runnable(prompt)))
             val executor = FakeExecutor { ScheduledPromptRunOutcome.Delivered("報告內容") }
             val adapter = FakeChannelAdapter(pushBehavior = { _, _ -> throw IllegalStateException("LINE 500") })
             val runner =
@@ -361,12 +361,11 @@ class ScheduledPromptRunnerTest {
             val second = samplePrompt(id = "sched-2", title = "第二個")
             val repo =
                 FakeRepository(
-                    claimBehavior = { _, _ ->
+                    claims =
                         listOf(
                             DueScheduledPromptClaim.Runnable(first),
                             DueScheduledPromptClaim.Runnable(second),
-                        )
-                    },
+                        ),
                 )
             val executor =
                 FakeExecutor { prompt ->
@@ -407,12 +406,11 @@ class ScheduledPromptRunnerTest {
             val valid = samplePrompt(id = "sched-ok", channel = "line")
             val repo =
                 FakeRepository(
-                    claimBehavior = { _, _ ->
+                    claims =
                         listOf(
                             DueScheduledPromptClaim.Runnable(missing),
                             DueScheduledPromptClaim.Runnable(valid),
-                        )
-                    },
+                        ),
                 )
             val executor = FakeExecutor { ScheduledPromptRunOutcome.Delivered("done") }
             val adapter = FakeChannelAdapter(channelName = "line")
@@ -442,7 +440,7 @@ class ScheduledPromptRunnerTest {
     fun `unexpected executor exception is converted to Failed outcome and notified`() =
         runTest {
             val prompt = samplePrompt(title = "異常排程")
-            val repo = FakeRepository(claimBehavior = { _, _ -> listOf(DueScheduledPromptClaim.Runnable(prompt)) })
+            val repo = FakeRepository(claims = listOf(DueScheduledPromptClaim.Runnable(prompt)))
             val executor = FakeExecutor { throw IllegalStateException("unexpected boom") }
             val adapter = FakeChannelAdapter()
             val runner =
@@ -470,7 +468,7 @@ class ScheduledPromptRunnerTest {
     fun `missed one-shot claim does not execute push or mutate status`() =
         runTest {
             val missed = samplePrompt(id = "sched-missed")
-            val repo = FakeRepository(claimBehavior = { _, _ -> listOf(DueScheduledPromptClaim.Missed(missed)) })
+            val repo = FakeRepository(claims = listOf(DueScheduledPromptClaim.Missed(missed)))
             val executor = FakeExecutor()
             val adapter = FakeChannelAdapter()
             val runner =
@@ -521,12 +519,11 @@ class ScheduledPromptRunnerTest {
             val second = samplePrompt(id = "sched-2")
             val repo =
                 FakeRepository(
-                    claimBehavior = { _, _ ->
+                    claims =
                         listOf(
                             DueScheduledPromptClaim.Runnable(first),
                             DueScheduledPromptClaim.Runnable(second),
-                        )
-                    },
+                        ),
                     recordSuccessBehavior = { id, _ ->
                         if (id == "sched-1") throw IllegalStateException("transient write failure")
                     },

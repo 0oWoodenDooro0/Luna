@@ -3,6 +3,7 @@ package luna.assistant.schedule
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import luna.assistant.mcp.McpToolNameCodec
 
 /** Result of evaluating a tool invocation under [UnattendedToolPolicy]. */
 sealed interface ToolPolicyDecision {
@@ -28,8 +29,6 @@ sealed interface ToolPolicyDecision {
  *   `gmail_create_label`.
  */
 object UnattendedToolPolicy {
-    private const val MCP_PREFIX = "mcp__"
-    private const val MCP_SEPARATOR = "__"
     const val MAX_UNATTENDED_GMAIL_BATCH_SIZE = 20
 
     private val BLOCKED_PREFIXES = listOf("schedule_")
@@ -118,16 +117,7 @@ object UnattendedToolPolicy {
     internal fun extractNames(toolName: String): List<String> {
         val normalized = toolName.trim().lowercase()
         if (normalized.isEmpty()) return emptyList()
-        val names = mutableListOf(normalized)
-        if (normalized.startsWith(MCP_PREFIX)) {
-            val sepIndex = normalized.indexOf(MCP_SEPARATOR, startIndex = MCP_PREFIX.length)
-            if (sepIndex > MCP_PREFIX.length) {
-                val original = normalized.substring(sepIndex + MCP_SEPARATOR.length)
-                if (original.isNotEmpty()) {
-                    names.add(original)
-                }
-            }
-        }
-        return names
+        val parsed = McpToolNameCodec.parse(normalized)
+        return if (parsed != null) listOf(normalized, parsed.toolName) else listOf(normalized)
     }
 }

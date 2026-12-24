@@ -65,7 +65,7 @@ class AssistantRuntime(
     private val ownedCloseables: List<AutoCloseable>,
 ) : Closeable {
     override fun close() {
-        runCatching { scheduledPromptRunner.stop() }
+        runCatching { scheduledPromptRunner.stopAndDrainBlocking() }
         runCatching { backgroundScope.cancel() }
         ownedCloseables.forEach { closeable ->
             runCatching { closeable.close() }
