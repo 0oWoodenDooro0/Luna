@@ -28,7 +28,7 @@ import kotlin.math.roundToLong
  * @property emojiVisionModel Optional Gemini Vision model for `Custom Emoji Meaning` resolution (strictly opt-in, no fallback).
  * @property maxImages Maximum number of image attachments processed per chatter context (defaults to `10`).
  * @property youtubeApiKey Optional YouTube Data API key for rich video context enrichment.
- * @property decision Nested configuration for `gemini-decision-1` participation evaluation.
+ * @property decision Nested configuration for `gemini-decision-2` participation evaluation.
  * @property filter Nested configuration for `ChatterNoiseFilter` (enable flag, channel whitelist, cooldown).
  * @property memory Nested configuration for `Working Memory Window` and `Long-Term Memory`.
  */
@@ -56,7 +56,7 @@ data class ChatterConfig(
     val schedule: ChatterScheduleConfig = ChatterScheduleConfig(),
 ) {
     /**
-     * Configuration for `gemini-decision-1` participation evaluation (`POST /v1beta/decisions`).
+     * Configuration for `gemini-decision-2` participation evaluation (`POST /v1beta/decisions`).
      */
     data class Decision(
         val model: String = DEFAULT_DECISION_MODEL,
@@ -166,7 +166,7 @@ data class ChatterConfig(
         const val MIN_DEBOUNCE_MAX_MILLIS = 6_000L
         const val MAX_DEBOUNCE_MAX_MILLIS = 8_000L
 
-        const val DEFAULT_DECISION_MODEL = "gemini-decision-1"
+        const val DEFAULT_DECISION_MODEL = luna.gemini.DEFAULT_DECISION_MODEL
         const val DEFAULT_DECISION_THRESHOLD = 0.80
         const val MIN_DECISION_THRESHOLD = 0.0
         const val MAX_DECISION_THRESHOLD = 1.0

@@ -39,7 +39,7 @@ class ChatterAiTraceTest {
                     content =
                         """
                         {
-                          "model": "gemini-decision-1",
+                          "model": "gemini-decision-2",
                           "answers": {
                             "should_participate": {
                               "type": "noul",
@@ -82,7 +82,7 @@ class ChatterAiTraceTest {
 
         val attempt = trace.attempts.single()
         assertEquals(AiAttemptStage.DECISION, attempt.stage)
-        assertEquals("gemini-decision-1", attempt.model)
+        assertEquals("gemini-decision-2", attempt.model)
         assertEquals("https://generativelanguage.googleapis.com/v1beta/decisions", attempt.endpoint)
         assertEquals(200, attempt.httpStatus)
         assertEquals(AiAttemptOutcome.SKIPPED, attempt.parsedOutcome)

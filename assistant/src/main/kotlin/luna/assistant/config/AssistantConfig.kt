@@ -20,6 +20,7 @@ data class AssistantConfig(
     val geminiApiKey: String,
     val geminiModel: String = DEFAULT_GEMINI_MODEL,
     val embeddingModel: String = DEFAULT_EMBEDDING_MODEL,
+    val decisionModel: String = DEFAULT_DECISION_MODEL,
     val contextTokenBudget: Int = DEFAULT_CONTEXT_TOKEN_BUDGET,
     val trustedMcpHosts: List<String> = emptyList(),
     val maxMcpBindings: Int = DEFAULT_MAX_MCP_BINDINGS,
@@ -61,6 +62,7 @@ data class AssistantConfig(
         const val DEFAULT_DB_PATH = ".data/assistant.db"
         const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
+        const val DEFAULT_DECISION_MODEL = luna.gemini.DEFAULT_DECISION_MODEL
         const val DEFAULT_CONTEXT_TOKEN_BUDGET = 24_000
         const val MIN_CONTEXT_TOKEN_BUDGET = 2_000
         const val DEFAULT_MAX_MCP_BINDINGS = 5
@@ -97,6 +99,7 @@ data class AssistantConfig(
                     )
             val geminiModel = env.string("ASSISTANT_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
             val embeddingModel = env.string("ASSISTANT_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
+            val decisionModel = env.string("ASSISTANT_DECISION_MODEL", DEFAULT_DECISION_MODEL)
             val contextTokenBudget =
                 env.int(
                     "ASSISTANT_CONTEXT_TOKEN_BUDGET",
@@ -145,6 +148,7 @@ data class AssistantConfig(
                 geminiApiKey = geminiApiKey,
                 geminiModel = geminiModel,
                 embeddingModel = embeddingModel,
+                decisionModel = decisionModel,
                 contextTokenBudget = contextTokenBudget,
                 trustedMcpHosts = trustedMcpHosts,
                 maxMcpBindings = maxMcpBindings,

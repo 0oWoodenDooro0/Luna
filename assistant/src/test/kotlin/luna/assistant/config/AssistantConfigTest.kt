@@ -43,6 +43,7 @@ class AssistantConfigTest {
         assertEquals("gemini-key", config.geminiApiKey)
         assertEquals("gemini-3.5-flash-lite", config.geminiModel)
         assertEquals("gemini-embedding-001", config.embeddingModel)
+        assertEquals("gemini-decision-2", config.decisionModel)
         assertEquals(24_000, config.contextTokenBudget)
         assertTrue(config.trustedMcpHosts.isEmpty(), "Expected trustedMcpHosts to default to empty list")
         assertEquals(5, config.maxMcpBindings)
@@ -50,6 +51,12 @@ class AssistantConfigTest {
         assertEquals(10, config.maxScheduledPrompts)
         assertEquals(30, config.schedulerPollIntervalSeconds)
         assertEquals(ZoneId.of("Asia/Taipei"), config.timezone)
+    }
+
+    @Test
+    fun `fromEnv allows overriding ASSISTANT_DECISION_MODEL`() {
+        val config = AssistantConfig.fromEnv(baseEnv("ASSISTANT_DECISION_MODEL" to "gemini-decision-custom"))
+        assertEquals("gemini-decision-custom", config.decisionModel)
     }
 
     @Test
