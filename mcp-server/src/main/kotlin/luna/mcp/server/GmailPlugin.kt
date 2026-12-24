@@ -149,7 +149,9 @@ class GmailPlugin(
     private val listLabelsTool =
         createTool(
             name = TOOL_LIST_LABELS,
-            description = "List the Gmail labels available to the connected mailbox with message and unread counts.",
+            description =
+                "List all Gmail labels available to the connected mailbox (custom user labels with type='user' " +
+                    "listed first, followed by built-in system labels with type='system') with message and unread counts.",
             schema = GmailToolSchemas.emptySchema(),
         ) { _, ownerId ->
             val labels = gmailService.listLabels(ownerId)

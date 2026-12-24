@@ -162,10 +162,15 @@ internal class AssistantToolDispatcher(
         }.fold(
             onSuccess = { res ->
                 traceEntries.add("${call.name}:${if (res.isError) "err" else "ok"}")
+                val truncated = res.text.length > MAX_TOOL_RESULT_CHARS
                 ToolExecutionOutcome.Result(
                     buildJsonObject {
                         put("isError", res.isError)
-                        put("text", res.text.take(MAX_TOOL_RESULT_CHARS))
+                        put("text", if (truncated) res.text.take(MAX_TOOL_RESULT_CHARS) else res.text)
+                        if (truncated) {
+                            put("truncated", true)
+                            put("originalLength", res.text.length)
+                        }
                     },
                 )
             },
@@ -182,7 +187,7 @@ internal class AssistantToolDispatcher(
     }
 
     companion object {
-        private const val MAX_TOOL_RESULT_CHARS = 4_000
+        private const val MAX_TOOL_RESULT_CHARS = 32_000
 
         private val MEMORY_TOOL_NAMES =
             setOf(

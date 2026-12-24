@@ -29,6 +29,9 @@ import java.time.format.DateTimeFormatter
  * Untrusted Email Content renderings — never as a raw structural field.
  */
 internal object GmailToolSchemas {
+    private const val USER_LABEL_TYPE = "user"
+    private const val SYSTEM_LABEL_TYPE = "system"
+
     // ---- schemas ----
 
     fun emptySchema(): JsonObject =
@@ -271,6 +274,8 @@ internal object GmailToolSchemas {
         buildJsonObject {
             put("status", "ok")
             put("count", labels.size)
+            put("user_count", labels.count { it.type.equals(USER_LABEL_TYPE, ignoreCase = true) })
+            put("system_count", labels.count { it.type.equals(SYSTEM_LABEL_TYPE, ignoreCase = true) })
             putJsonArray("labels") { labels.forEach { add(labelToJson(it)) } }
         }
 

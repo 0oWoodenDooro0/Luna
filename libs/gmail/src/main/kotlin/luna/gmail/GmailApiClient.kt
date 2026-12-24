@@ -12,14 +12,21 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.appendPathSegments
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.json.Json
+import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
@@ -35,6 +42,12 @@ private const val MAX_ATTACHMENT_RESPONSE_BYTES = 7 * 1024 * 1024
 
 /** Bound on per-label detail hydration so a large label set cannot fan out without limit. */
 private const val MAX_LABEL_HYDRATIONS = 20
+
+/** Bound on concurrent per-label detail hydration requests to keep latency low without bursting. */
+private const val MAX_CONCURRENT_LABEL_HYDRATIONS = 5
+
+private const val USER_LABEL_TYPE = "user"
+private const val SYSTEM_LABEL_TYPE = "system"
 
 private val METADATA_HYDRATION_HEADERS = listOf("From", "To", "Subject", "Date")
 
@@ -52,6 +65,7 @@ class GmailApiClient(
     apiBaseUrl: String = DEFAULT_GMAIL_API_BASE_URL,
     httpClient: HttpClient? = null,
 ) : Closeable {
+    private val logger = LoggerFactory.getLogger(GmailApiClient::class.java)
     private val ownsHttpClient: Boolean = httpClient == null
     private val httpClient: HttpClient = httpClient ?: createGmailApiClient()
     private val closed = AtomicBoolean(false)
@@ -143,7 +157,10 @@ class GmailApiClient(
 
     // ---- R4: labels ----
 
-    /** Lists labels, hydrating per-label detail only for entries missing message/unread counts. */
+    /**
+     * Lists labels with custom user labels ordered before system labels, hydrating per-label
+     * counts (user labels first) while degrading gracefully if individual label lookups fail.
+     */
     internal suspend fun listLabels(accessToken: String): List<GmailLabelDto> {
         val response =
             executeRequest("listLabels") {
@@ -153,8 +170,16 @@ class GmailApiClient(
             }
         ensureSuccess("listLabels", response)
         val listDto = decodeJson("listLabels", response.bodyAsText(), GmailLabelListResponseDto.serializer())
-        return hydrateLabelCounts(accessToken, listDto.labels)
+        val ordered = listDto.labels.sortedBy { labelSortPriority(it.type) }
+        return hydrateLabelCounts(accessToken, ordered)
     }
+
+    private fun labelSortPriority(type: String?): Int =
+        when {
+            type.equals(USER_LABEL_TYPE, ignoreCase = true) -> 0
+            type.equals(SYSTEM_LABEL_TYPE, ignoreCase = true) -> 2
+            else -> 1
+        }
 
     private suspend fun hydrateLabelCounts(
         accessToken: String,
@@ -162,23 +187,52 @@ class GmailApiClient(
     ): List<GmailLabelDto> {
         val needsHydration = labels.filter { it.messagesTotal == null || it.messagesUnread == null }.take(MAX_LABEL_HYDRATIONS)
         if (needsHydration.isEmpty()) return labels
+        val semaphore = Semaphore(MAX_CONCURRENT_LABEL_HYDRATIONS)
         val hydratedById =
-            needsHydration.associate { label ->
-                val detailResponse =
-                    executeRequest("listLabels hydration") {
-                        httpClient.get("$baseUrl/labels/${label.id}") {
-                            header(HttpHeaders.Authorization, "Bearer $accessToken")
+            coroutineScope {
+                needsHydration
+                    .map { label ->
+                        async {
+                            semaphore.withPermit {
+                                hydrateSingleLabel(accessToken, label)
+                            }
                         }
-                    }
-                ensureSuccess("listLabels hydration", detailResponse)
-                label.id to decodeJson("listLabels hydration", detailResponse.bodyAsText(), GmailLabelDto.serializer())
-            }
+                    }.awaitAll()
+            }.filterNotNull()
+                .toMap()
         return labels.map { label ->
             hydratedById[label.id]?.let { detail ->
                 label.copy(messagesTotal = detail.messagesTotal, messagesUnread = detail.messagesUnread)
             } ?: label
         }
     }
+
+    private suspend fun hydrateSingleLabel(
+        accessToken: String,
+        label: GmailLabelDto,
+    ): Pair<String, GmailLabelDto>? =
+        try {
+            val detailResponse =
+                executeRequest("listLabels hydration") {
+                    httpClient.get("$baseUrl/labels") {
+                        header(HttpHeaders.Authorization, "Bearer $accessToken")
+                        url { appendPathSegments(label.id) }
+                    }
+                }
+            ensureSuccess("listLabels hydration", detailResponse)
+            label.id to decodeJson("listLabels hydration", detailResponse.bodyAsText(), GmailLabelDto.serializer())
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (unauthorized: GmailUnauthorizedException) {
+            throw unauthorized
+        } catch (exception: Exception) {
+            logger.warn(
+                "Gmail label detail hydration failed status=DEGRADED labelId={}: {}",
+                label.id,
+                exception.message,
+            )
+            null
+        }
 
     // ---- attachments (metadata-first; the 5 MB size gate lives in the service) ----
 

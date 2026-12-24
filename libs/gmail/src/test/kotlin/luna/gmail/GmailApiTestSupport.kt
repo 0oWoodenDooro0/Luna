@@ -28,6 +28,7 @@ internal class GmailApiStub {
     var labelsStatus: HttpStatusCode = HttpStatusCode.OK
     var labelBody: String = """{"id":"Label_1","name":"Work","messagesTotal":3,"messagesUnread":1}"""
     var labelStatus: HttpStatusCode = HttpStatusCode.OK
+    val labelResponsesById = mutableMapOf<String, Pair<HttpStatusCode, String>>()
     var attachmentBody: String = """{"size":3,"data":"aGV5"}"""
     var attachmentStatus: HttpStatusCode = HttpStatusCode.OK
     var batchModifyStatus: HttpStatusCode = HttpStatusCode.OK
@@ -86,7 +87,13 @@ internal class GmailApiStub {
                 }
 
                 method == HttpMethod.Get && path.matches(Regex("$base/labels/[^/]+")) -> {
-                    respond(bodyFor(labelStatus, labelBody), labelStatus, TEST_JSON_HEADERS)
+                    val labelId = path.substringAfterLast("/")
+                    val override = labelResponsesById[labelId]
+                    if (override != null) {
+                        respond(bodyFor(override.first, override.second), override.first, TEST_JSON_HEADERS)
+                    } else {
+                        respond(bodyFor(labelStatus, labelBody), labelStatus, TEST_JSON_HEADERS)
+                    }
                 }
 
                 method == HttpMethod.Post && path == "$base/labels" -> {

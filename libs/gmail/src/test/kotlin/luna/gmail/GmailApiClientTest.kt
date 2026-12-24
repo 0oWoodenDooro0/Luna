@@ -101,6 +101,68 @@ class GmailApiClientTest {
         }
 
     @Test
+    fun listLabelsOrdersUserLabelsFirstAndPrioritizesUserLabelHydration() =
+        runTest {
+            val systemEntries =
+                (1..22).map { i -> """{"id":"SYS_$i","name":"SYS_$i","type":"system"}""" }
+            val userEntries =
+                listOf(
+                    """{"id":"Label_1","name":"Work","type":"user"}""",
+                    """{"id":"Label_2","name":"Receipts","type":"user"}""",
+                )
+            stub.labelsBody = """{"labels":[${(systemEntries + userEntries).joinToString(",")}]}"""
+            stub.labelResponsesById["Label_1"] =
+                HttpStatusCode.OK to """{"id":"Label_1","name":"Work","type":"user","messagesTotal":11,"messagesUnread":2}"""
+            stub.labelResponsesById["Label_2"] =
+                HttpStatusCode.OK to """{"id":"Label_2","name":"Receipts","type":"user","messagesTotal":7,"messagesUnread":0}"""
+
+            val labels = client.listLabels(TEST_ACCESS_TOKEN)
+
+            assertEquals(24, labels.size, "all system and user labels must be returned")
+            assertEquals("Label_1", labels[0].id, "custom user labels must appear before system labels")
+            assertEquals("Label_2", labels[1].id, "custom user labels must preserve relative order ahead of system labels")
+            assertEquals(11L, labels[0].messagesTotal, "first user label must be hydrated within budget")
+            assertEquals(7L, labels[1].messagesTotal, "second user label must be hydrated within budget")
+            val hydratedIds =
+                stub.requests
+                    .filter { it.url.encodedPath.startsWith("$GMAIL_API_TEST_BASE_PATH/labels/") }
+                    .map { it.url.encodedPath.substringAfterLast("/") }
+            assertTrue("Label_1" in hydratedIds && "Label_2" in hydratedIds, "user labels must be hydrated first, saw $hydratedIds")
+            assertTrue(hydratedIds.size <= 20, "total hydration calls must remain bounded at 20, saw ${hydratedIds.size}")
+        }
+
+    @Test
+    fun listLabelsDegradesGracefullyWhenSingleLabelHydrationFails() =
+        runTest {
+            stub.labelsBody =
+                """{"labels":[{"id":"CHAT","name":"CHAT","type":"system"},{"id":"INBOX","name":"INBOX","type":"system"},{"id":"Label_1","name":"Work","type":"user"}]}"""
+            stub.labelResponsesById["CHAT"] = HttpStatusCode.NotFound to """{"error":{"code":404,"message":"Not Found"}}"""
+            stub.labelResponsesById["INBOX"] =
+                HttpStatusCode.OK to """{"id":"INBOX","name":"INBOX","type":"system","messagesTotal":50,"messagesUnread":4}"""
+            stub.labelResponsesById["Label_1"] =
+                HttpStatusCode.OK to """{"id":"Label_1","name":"Work","type":"user","messagesTotal":9,"messagesUnread":1}"""
+
+            val labels = client.listLabels(TEST_ACCESS_TOKEN)
+
+            assertEquals(3, labels.size, "a single 404 during label hydration must not abort listLabels")
+            val work = labels.first { it.id == "Label_1" }
+            assertEquals(9L, work.messagesTotal, "healthy user label must still receive hydrated counts")
+            val chat = labels.first { it.id == "CHAT" }
+            assertEquals(null, chat.messagesTotal, "failed label hydration must degrade to null count")
+        }
+
+    @Test
+    fun listLabelsPropagatesUnauthorizedDuringHydrationSoTokenRefreshCanRun() =
+        runTest {
+            stub.labelsBody = """{"labels":[{"id":"Label_1","name":"Work","type":"user"}]}"""
+            stub.labelResponsesById["Label_1"] = HttpStatusCode.Unauthorized to """{"error":{"code":401,"message":"Invalid Credentials"}}"""
+
+            assertFailsWith<GmailUnauthorizedException>("401 during label hydration must propagate for token refresh retry") {
+                client.listLabels(TEST_ACCESS_TOKEN)
+            }
+        }
+
+    @Test
     fun getAttachmentReturnsSizeAndData() =
         runTest {
             stub.attachmentBody = """{"size":11,"data":"SGVsbG8gYXR0"}"""

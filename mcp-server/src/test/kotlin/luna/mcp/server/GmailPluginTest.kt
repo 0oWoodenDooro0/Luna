@@ -243,6 +243,41 @@ class GmailPluginTest {
         }
 
     @Test
+    fun `gmail_list_labels returns custom user labels before system labels with counts`() =
+        runTest {
+            harness.seedBinding()
+            harness.apiStub.labelsBody =
+                """{"labels":[""" +
+                """{"id":"INBOX","name":"INBOX","type":"system","messagesTotal":120,"messagesUnread":5},""" +
+                """{"id":"IMPORTANT","name":"IMPORTANT","type":"system","messagesTotal":40,"messagesUnread":2},""" +
+                """{"id":"CATEGORY_UPDATES","name":"CATEGORY_UPDATES","type":"system","messagesTotal":80,"messagesUnread":1},""" +
+                """{"id":"CATEGORY_PERSONAL","name":"CATEGORY_PERSONAL","type":"system","messagesTotal":30,"messagesUnread":0},""" +
+                """{"id":"CATEGORY_PROMOTIONS","name":"CATEGORY_PROMOTIONS","type":"system","messagesTotal":90,"messagesUnread":10},""" +
+                """{"id":"Label_1","name":"工作","type":"user","messagesTotal":12,"messagesUnread":1},""" +
+                """{"id":"Label_2","name":"帳單","type":"user","messagesTotal":6,"messagesUnread":0}""" +
+                """]}"""
+            val handler = McpProtocolHandler(plugins = listOf(newPlugin()))
+
+            val output = callTool(handler, ownerAuth, GmailPlugin.TOOL_LIST_LABELS, buildJsonObject {})
+            val payload = output.json()
+
+            assertFalse(output.isError, "gmail_list_labels must succeed, got: ${output.text}")
+            assertEquals("ok", payload.text("status"), "gmail_list_labels must report status ok")
+            assertEquals(7, payload.intValue("count"), "gmail_list_labels must include both system and custom labels")
+            assertEquals(2, payload.intValue("user_count"), "gmail_list_labels must report custom user label count")
+            assertEquals(5, payload.intValue("system_count"), "gmail_list_labels must report system label count")
+            val labels = payload["labels"]!!.jsonArray
+            assertEquals("Label_1", labels[0].jsonObject.text("id"), "first label must be a custom user label")
+            assertEquals("user", labels[0].jsonObject.text("type"), "first label must have type=user")
+            assertTrue(
+                labels[0].jsonObject.text("name")!!.contains("工作"),
+                "first custom label name must be preserved",
+            )
+            assertEquals("Label_2", labels[1].jsonObject.text("id"), "second label must be the next custom user label")
+            assertEquals("INBOX", labels[2].jsonObject.text("id"), "system labels must follow custom user labels")
+        }
+
+    @Test
     fun `gmail_get_message returns headers body and attachment metadata`() =
         runTest {
             harness.seedBinding()
