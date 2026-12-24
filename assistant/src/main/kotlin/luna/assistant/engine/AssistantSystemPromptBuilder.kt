@@ -109,6 +109,9 @@ class AssistantSystemPromptBuilder(
                 append("建立或修改排程的執行內容（`prompt`）時，系統會自動透過 AI 潤飾排程提示詞並檢核其執行內容與範圍是否符合目前排程可用的工具與無人值守安全規範；")
                 append("若檢核不通過，請向使用者清楚說明不支援的原因與可行的調整建議；")
                 append("建立或更新成功後，請向使用者簡要呈現潤飾後的實際執行內容與任何注意事項（`warnings`），讓使用者確認排程將如何執行。\n")
+                append("對於批次整理 Gmail 郵件的排程，系統可能自動編譯為確定性 `PIPELINE` 模式；")
+                append("當回傳結果包含 `execution_mode == \"PIPELINE\"` 與 `pipeline_summary` 時，")
+                append("請清楚向使用者列出編譯後的執行步驟與關鍵參數（例如日期門檻、分類信心門檻、是否自動封存／標記已讀），方便使用者確認。\n")
             }
             if (scheduledRunContext != null) {
                 appendUnattendedSection(scheduledRunContext, hasGmailTools)

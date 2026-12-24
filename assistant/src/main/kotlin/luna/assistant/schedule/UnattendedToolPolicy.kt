@@ -115,7 +115,7 @@ object UnattendedToolPolicy {
             }
         }
 
-    private fun extractNames(toolName: String): List<String> {
+    internal fun extractNames(toolName: String): List<String> {
         val normalized = toolName.trim().lowercase()
         if (normalized.isEmpty()) return emptyList()
         val names = mutableListOf(normalized)

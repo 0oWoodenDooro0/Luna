@@ -31,12 +31,15 @@ import luna.assistant.memory.SqliteConversationRepository
 import luna.assistant.memory.SqlitePersonalMemoryStore
 import luna.assistant.memory.TokenCalibration
 import luna.assistant.schedule.AssistantScheduleToolHandler
+import luna.assistant.schedule.GeminiPipelineDecisionPort
 import luna.assistant.schedule.GeminiSchedulePromptRefiner
+import luna.assistant.schedule.ScheduledPipelineExecutor
 import luna.assistant.schedule.ScheduledPromptRepository
 import luna.assistant.schedule.ScheduledPromptRunner
 import luna.assistant.schedule.ScheduledPromptTrigger
 import luna.assistant.schedule.SqliteScheduledPromptRepository
 import luna.config.EnvReader
+import luna.gemini.GeminiDecisionApiClient
 import luna.gemini.GeminiEmbeddingClient
 import luna.gemini.GeminiHttpClientFactory
 import luna.gemini.GeminiInteractionClient
@@ -187,6 +190,26 @@ object AssistantBootstrap {
                     apiKey = config.geminiApiKey,
                     model = config.geminiModel,
                 )
+            val decisionHttpClient =
+                GeminiHttpClientFactory.create(
+                    requestTimeoutMs = GeminiDecisionApiClient.DEFAULT_TIMEOUT_MS,
+                    connectTimeoutMs = GeminiDecisionApiClient.DEFAULT_TIMEOUT_MS,
+                    socketTimeoutMs = GeminiDecisionApiClient.DEFAULT_TIMEOUT_MS,
+                    installContentNegotiation = false,
+                )
+            ownedCloseables += decisionHttpClient
+            val decisionApiClient = GeminiDecisionApiClient(httpClient = decisionHttpClient)
+            val pipelineDecisionPort =
+                GeminiPipelineDecisionPort(
+                    apiClient = decisionApiClient,
+                    apiKey = config.geminiApiKey,
+                    model = config.decisionModel,
+                )
+            val scheduledPipelineExecutor =
+                ScheduledPipelineExecutor(
+                    httpMcpClient = httpMcpClient,
+                    decisionPort = pipelineDecisionPort,
+                )
             val scheduleToolHandler =
                 AssistantScheduleToolHandler(
                     repository = scheduledPromptRepository,
@@ -220,6 +243,7 @@ object AssistantBootstrap {
                         ),
                     builtinMcpProvisioner = builtinMcpProvisioner,
                     scheduleToolHandler = scheduleToolHandler,
+                    pipelineExecutor = scheduledPipelineExecutor,
                 )
 
             val lineMessagingClient =

@@ -212,6 +212,10 @@ class AssistantSystemPromptBuilderTest {
             withSchedule.contains("潤飾") && withSchedule.contains("檢核"),
             "Interactive prompt must explain automatic AI prompt refinement and tool-scope verification on schedule creation/update",
         )
+        assertTrue(
+            withSchedule.contains("PIPELINE") && withSchedule.contains("pipeline_summary"),
+            "Interactive prompt must explain presenting compiled PIPELINE steps and key parameters via pipeline_summary",
+        )
         assertFalse(
             withSchedule.contains(AssistantSystemPromptBuilder.SILENT_SKIP_SENTINEL),
             "Interactive prompt must not instruct Gemini to emit the scheduled silent-skip sentinel",
