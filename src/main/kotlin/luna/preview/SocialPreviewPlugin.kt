@@ -24,6 +24,9 @@ class SocialPreviewPlugin(
     var previewCommand: Command? = null
         private set
 
+    var previewService: SocialPreviewService? = null
+        private set
+
     var youtubeApiKey: String? = null
         private set
 
@@ -58,6 +61,8 @@ class SocialPreviewPlugin(
             }
         this.peekClient = client
 
-        SocialPreviewService.register(context.kord, storage, scope = context.pluginScope, peekClient = client)
+        val service = SocialPreviewService(settingsStorage = storage, peekClient = client)
+        previewService = service
+        service.register(context.kord, scope = context.pluginScope)
     }
 }

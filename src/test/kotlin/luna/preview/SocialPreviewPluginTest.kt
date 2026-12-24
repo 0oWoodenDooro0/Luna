@@ -61,6 +61,7 @@ class SocialPreviewPluginTest {
 
             assertNotNull(plugin.settingsStorage)
             assertNotNull(plugin.previewCommand)
+            assertNotNull(plugin.previewService, "initialize should expose the preview service")
             assertEquals("preview", plugin.previewCommand?.name)
 
             // Verify table was initialized in DB by querying and updating through storage and exposed
