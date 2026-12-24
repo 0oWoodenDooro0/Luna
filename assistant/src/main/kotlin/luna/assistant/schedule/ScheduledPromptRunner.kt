@@ -88,6 +88,14 @@ class ScheduledPromptRunner(
         prompt: ScheduledPrompt,
         isManual: Boolean = false,
     ) {
+        val startMs = clockMs()
+        log.info(
+            "Scheduled prompt started scheduleId={} mode={} isManual={} channel={}",
+            prompt.id,
+            prompt.content.executionMode,
+            isManual,
+            prompt.owner.channel,
+        )
         val adapter = channelAdapters[prompt.owner.channel]
         if (adapter == null) {
             val reason = "找不到通道 ${prompt.owner.channel}"
@@ -102,6 +110,7 @@ class ScheduledPromptRunner(
             } else {
                 recordFailureSafely(prompt.id, reason)
             }
+            logCompletion(prompt, isManual, startMs, "MISSING_ADAPTER")
             return
         }
 
@@ -120,36 +129,58 @@ class ScheduledPromptRunner(
                 ScheduledPromptRunOutcome.Failed(reason)
             }
 
-        when (outcome) {
-            is ScheduledPromptRunOutcome.Delivered -> {
-                handleDelivered(prompt, adapter, outcome.replyText, isManual)
-            }
+        val outcomeLabel =
+            when (outcome) {
+                is ScheduledPromptRunOutcome.Delivered -> {
+                    val pushed = handleDelivered(prompt, adapter, outcome.replyText, isManual)
+                    if (pushed) "DELIVERED" else "PUSH_FAILED"
+                }
 
-            ScheduledPromptRunOutcome.SilentSkip -> {
-                handleSilentSkip(prompt, adapter, isManual)
-            }
+                ScheduledPromptRunOutcome.SilentSkip -> {
+                    val pushed = handleSilentSkip(prompt, adapter, isManual)
+                    if (pushed) "SILENT_SKIP" else "PUSH_FAILED"
+                }
 
-            is ScheduledPromptRunOutcome.Failed -> {
-                if (isManual) {
-                    handleManualFailure(prompt, adapter, outcome.reason)
-                } else {
-                    handleFailed(prompt, adapter, outcome.reason)
+                is ScheduledPromptRunOutcome.Failed -> {
+                    if (isManual) {
+                        handleManualFailure(prompt, adapter, outcome.reason)
+                    } else {
+                        handleFailed(prompt, adapter, outcome.reason)
+                    }
+                    "FAILED"
                 }
             }
-        }
+        logCompletion(prompt, isManual, startMs, outcomeLabel)
+    }
+
+    private fun logCompletion(
+        prompt: ScheduledPrompt,
+        isManual: Boolean,
+        startMs: Long,
+        outcomeLabel: String,
+    ) {
+        val durationMs = (clockMs() - startMs).coerceAtLeast(0L)
+        log.info(
+            "Scheduled prompt completed scheduleId={} mode={} isManual={} outcome={} durationMs={}",
+            prompt.id,
+            prompt.content.executionMode,
+            isManual,
+            outcomeLabel,
+            durationMs,
+        )
     }
 
     private suspend fun handleSilentSkip(
         prompt: ScheduledPrompt,
         adapter: ChannelAdapter,
         isManual: Boolean,
-    ) {
+    ): Boolean {
         if (!isManual) {
             recordSilentSkipSafely(prompt.id)
-            return
+            return true
         }
         val notice = "排程「${prompt.content.title}」已手動執行完成，目前沒有需要通知或處理的事項。"
-        deliverPushAndRecord(
+        return deliverPushAndRecord(
             prompt = prompt,
             adapter = adapter,
             replyText = notice,
@@ -220,7 +251,7 @@ class ScheduledPromptRunner(
         adapter: ChannelAdapter,
         replyText: String,
         isManual: Boolean,
-    ) {
+    ): Boolean =
         deliverPushAndRecord(
             prompt = prompt,
             adapter = adapter,
@@ -229,7 +260,6 @@ class ScheduledPromptRunner(
             failureLabel = "push",
             onSuccess = { recordSuccessSafely(prompt.id) },
         )
-    }
 
     private suspend fun deliverPushAndRecord(
         prompt: ScheduledPrompt,
@@ -238,28 +268,35 @@ class ScheduledPromptRunner(
         isManual: Boolean,
         failureLabel: String,
         onSuccess: suspend () -> Unit,
-    ) {
-        runCatching {
-            adapter.sendPush(prompt.owner.externalUserId, OutboundReply(replyText))
-        }.onSuccess {
-            onSuccess()
-        }.onFailure { err ->
-            if (err is CancellationException) throw err
-            val detail = err.message?.takeIf { it.isNotBlank() } ?: "unknown"
-            log.warn(
-                "Scheduled prompt {} failed status=DEGRADED id={} channel={} err={}",
-                failureLabel,
-                prompt.id,
-                prompt.owner.channel,
-                detail,
-                err,
+    ): Boolean {
+        val pushed =
+            runCatching {
+                adapter.sendPush(prompt.owner.externalUserId, OutboundReply(replyText))
+            }.fold(
+                onSuccess = {
+                    onSuccess()
+                    true
+                },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    val detail = err.message?.takeIf { it.isNotBlank() } ?: "unknown"
+                    log.warn(
+                        "Scheduled prompt {} failed status=DEGRADED id={} channel={} err={}",
+                        failureLabel,
+                        prompt.id,
+                        prompt.owner.channel,
+                        detail,
+                        err,
+                    )
+                    if (isManual) {
+                        recordManualFailureSafely(prompt.id, "推播傳送失敗: $detail")
+                    } else {
+                        recordFailureSafely(prompt.id, "推播傳送失敗: $detail")
+                    }
+                    false
+                },
             )
-            if (isManual) {
-                recordManualFailureSafely(prompt.id, "推播傳送失敗: $detail")
-            } else {
-                recordFailureSafely(prompt.id, "推播傳送失敗: $detail")
-            }
-        }
+        return pushed
     }
 
     private suspend fun handleFailed(

@@ -41,6 +41,17 @@ data class ScheduledPipeline(
 
 @Serializable
 sealed interface PipelineStep {
+    /** Stable serialized block type identifier safe for operational logs. */
+    val stepTypeName: String
+        get() =
+            when (this) {
+                is GmailFetchLabels -> "gmail_fetch_labels"
+                is GmailFetchMessages -> "gmail_fetch_messages"
+                is DecisionFilterEmails -> "decision_filter_emails"
+                is DecisionChoiceLabel -> "decision_choice_label"
+                is GmailApplyLabels -> "gmail_apply_labels"
+            }
+
     @Serializable
     @SerialName("gmail_fetch_labels")
     data class GmailFetchLabels(
