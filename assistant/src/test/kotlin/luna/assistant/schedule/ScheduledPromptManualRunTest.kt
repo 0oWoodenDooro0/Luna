@@ -5,8 +5,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import luna.assistant.domain.ChannelAdapter
-import luna.assistant.domain.InboundTurn
-import luna.assistant.domain.OutboundReply
 import luna.assistant.engine.ScheduledPromptExecutor
 import luna.assistant.engine.ScheduledPromptRunOutcome
 import org.junit.jupiter.api.Test
@@ -15,123 +13,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ScheduledPromptManualRunTest {
-    private val baseNowMs = 1_700_000_000_000L
-
-    private fun samplePrompt(
-        id: String = "sched-1",
-        title: String = "每日帳單檢查",
-        channel: String = "line",
-    ) = ScheduledPrompt(
-        id = id,
-        owner = ScheduleOwner(assistantUserId = "user-1", channel = channel, externalUserId = "U123"),
-        content = ScheduleContent(title = title, prompt = "檢查新帳單"),
-        rule = ScheduleRule(ScheduleSpec.Daily(java.time.LocalTime.of(9, 0)), java.time.ZoneId.of("Asia/Taipei")),
-        state = ScheduleState(status = ScheduledPromptStatus.ACTIVE, nextRunAtMs = baseNowMs),
-        timestamps = ScheduleTimestamps(createdAtMs = baseNowMs - 60_000L, updatedAtMs = baseNowMs - 60_000L),
-    )
-
-    private class FakeChannelAdapter(
-        private val pushBehavior: suspend (String, OutboundReply) -> Unit = { _, _ -> },
-    ) : ChannelAdapter {
-        override val channelName: String = "line"
-        val pushes = mutableListOf<Pair<String, OutboundReply>>()
-
-        override suspend fun sendReply(
-            turn: InboundTurn,
-            reply: OutboundReply,
-        ) = Unit
-
-        override suspend fun sendPush(
-            externalUserId: String,
-            reply: OutboundReply,
-        ) {
-            pushes += externalUserId to reply
-            pushBehavior(externalUserId, reply)
-        }
-    }
-
-    private class FakeExecutor(
-        private val behavior: suspend (ScheduledPrompt) -> ScheduledPromptRunOutcome = {
-            ScheduledPromptRunOutcome.Delivered("OK")
-        },
-    ) : ScheduledPromptExecutor {
-        val executedIds = mutableListOf<String>()
-
-        override suspend fun handleScheduledPrompt(prompt: ScheduledPrompt): ScheduledPromptRunOutcome {
-            executedIds += prompt.id
-            return behavior(prompt)
-        }
-    }
-
-    private class FakeRepository : ScheduledPromptRepository {
-        val claimCalls = mutableListOf<Long>()
-        val successes = mutableListOf<Pair<String, Long>>()
-        val silentSkips = mutableListOf<Pair<String, Long>>()
-        val failures = mutableListOf<Triple<String, Long, String>>()
-        val manualFailures = mutableListOf<Triple<String, Long, String>>()
-
-        override suspend fun create(draft: ScheduledPromptDraft): ScheduledPrompt = error("unused")
-
-        override suspend fun listByPrincipal(assistantUserId: String): List<ScheduledPrompt> = error("unused")
-
-        override suspend fun findById(
-            assistantUserId: String,
-            id: String,
-        ): ScheduledPrompt? = error("unused")
-
-        override suspend fun update(
-            assistantUserId: String,
-            id: String,
-            update: ScheduledPromptUpdate,
-        ): ScheduledPrompt? = error("unused")
-
-        override suspend fun delete(
-            assistantUserId: String,
-            id: String,
-        ): Boolean = error("unused")
-
-        override suspend fun claimDuePrompts(
-            nowMs: Long,
-            limit: Int,
-        ): List<DueScheduledPromptClaim> {
-            claimCalls += nowMs
-            return emptyList()
-        }
-
-        override suspend fun recordSuccess(
-            id: String,
-            runAtMs: Long,
-        ) {
-            successes += id to runAtMs
-        }
-
-        override suspend fun recordSilentSkip(
-            id: String,
-            runAtMs: Long,
-        ) {
-            silentSkips += id to runAtMs
-        }
-
-        override suspend fun recordFailure(
-            id: String,
-            runAtMs: Long,
-            errorMessage: String,
-        ): ScheduleFailureOutcome {
-            failures += Triple(id, runAtMs, errorMessage)
-            error("Manual runs must never route through recordFailure")
-        }
-
-        override suspend fun recordManualFailure(
-            id: String,
-            runAtMs: Long,
-            errorMessage: String,
-        ) {
-            manualFailures += Triple(id, runAtMs, errorMessage)
-        }
-    }
-
     private fun runner(
-        repo: FakeRepository,
+        repo: ScheduledPromptRepository,
         executor: ScheduledPromptExecutor,
         adapter: ChannelAdapter?,
         scope: CoroutineScope,
@@ -140,15 +23,15 @@ class ScheduledPromptManualRunTest {
         executor = executor,
         channelAdapters = adapter?.let { mapOf(it.channelName to it) } ?: emptyMap(),
         scope = scope,
-        clockMs = { baseNowMs },
+        clockMs = { DEFAULT_SCHEDULE_TEST_NOW_MS },
     )
 
     @Test
-    fun `triggerNow executes prompt pushes delivery and records success without claiming`() =
+    fun `triggerNow executes prompt pushes delivery and records success`() =
         runTest {
-            val prompt = samplePrompt()
-            val repo = FakeRepository()
-            val executor = FakeExecutor { ScheduledPromptRunOutcome.Delivered("今日無新帳單") }
+            val prompt = sampleScheduledPrompt()
+            val repo = FakeScheduledPromptRepository(failOnRecordFailure = true)
+            val executor = FakeScheduledPromptExecutor { ScheduledPromptRunOutcome.Delivered("今日無新帳單") }
             val adapter = FakeChannelAdapter()
             val subject = runner(repo, executor, adapter, backgroundScope)
 
@@ -161,17 +44,21 @@ class ScheduledPromptManualRunTest {
             assertEquals("U123", adapter.pushes[0].first, "Push must target the prompt owner's externalUserId")
             assertEquals("今日無新帳單", adapter.pushes[0].second.text, "Push text must match the delivered reply")
             assertFalse(adapter.pushes[0].second.isError, "Manual delivery push must not be marked as an error")
-            assertEquals(listOf("sched-1" to baseNowMs), repo.successes, "Manual delivery must record success")
+            assertEquals(
+                listOf("sched-1" to DEFAULT_SCHEDULE_TEST_NOW_MS),
+                repo.successes,
+                "Manual delivery must record success",
+            )
             assertTrue(repo.claimCalls.isEmpty(), "triggerNow must not claim due prompts")
             assertTrue(repo.manualFailures.isEmpty(), "Manual delivery must not record a manual failure")
         }
 
     @Test
-    fun `triggerNow on silent skip pushes concise completion notice and records silent skip`() =
+    fun `triggerNow on silent skip pushes concise notice and records silent skip`() =
         runTest {
-            val prompt = samplePrompt(title = "晨間摘要")
-            val repo = FakeRepository()
-            val executor = FakeExecutor { ScheduledPromptRunOutcome.SilentSkip }
+            val prompt = sampleScheduledPrompt(title = "晨間摘要")
+            val repo = FakeScheduledPromptRepository(failOnRecordFailure = true)
+            val executor = FakeScheduledPromptExecutor { ScheduledPromptRunOutcome.SilentSkip }
             val adapter = FakeChannelAdapter()
             val subject = runner(repo, executor, adapter, backgroundScope)
 
@@ -183,7 +70,11 @@ class ScheduledPromptManualRunTest {
             assertTrue(text.contains("沒有需要通知或處理的事項"), "Silent skip notice must explain there is nothing to act on")
             assertTrue(text.contains("晨間摘要"), "Silent skip notice must include the schedule title")
             assertFalse(adapter.pushes[0].second.isError, "Silent skip notice must not be marked as an error")
-            assertEquals(listOf("sched-1" to baseNowMs), repo.silentSkips, "Manual silent skip must record silent skip")
+            assertEquals(
+                listOf("sched-1" to DEFAULT_SCHEDULE_TEST_NOW_MS),
+                repo.silentSkips,
+                "Manual silent skip must record silent skip",
+            )
             assertTrue(repo.successes.isEmpty(), "Manual silent skip must not record success")
             assertTrue(repo.manualFailures.isEmpty(), "Manual silent skip must not record a failure")
         }
@@ -191,12 +82,12 @@ class ScheduledPromptManualRunTest {
     @Test
     fun `triggerNow on silent skip push failure records manual failure instead of silent skip`() =
         runTest {
-            val repo = FakeRepository()
-            val executor = FakeExecutor { ScheduledPromptRunOutcome.SilentSkip }
+            val repo = FakeScheduledPromptRepository(failOnRecordFailure = true)
+            val executor = FakeScheduledPromptExecutor { ScheduledPromptRunOutcome.SilentSkip }
             val adapter = FakeChannelAdapter(pushBehavior = { _, _ -> throw IllegalStateException("LINE 500") })
             val subject = runner(repo, executor, adapter, backgroundScope)
 
-            assertTrue(subject.triggerNow(samplePrompt()), "triggerNow must accept the manual run")
+            assertTrue(subject.triggerNow(sampleScheduledPrompt()), "triggerNow must accept the manual run")
             runCurrent()
             assertEquals(1, repo.manualFailures.size, "Silent skip push failure must record a manual failure")
             assertTrue(
@@ -213,11 +104,11 @@ class ScheduledPromptManualRunTest {
         }
 
     @Test
-    fun `triggerNow on failed outcome records manual failure and pushes error notice without auto pause`() =
+    fun `triggerNow on failed outcome records manual failure and notifies`() =
         runTest {
-            val prompt = samplePrompt(title = "每週報表")
-            val repo = FakeRepository()
-            val executor = FakeExecutor { ScheduledPromptRunOutcome.Failed("OAuth expired") }
+            val prompt = sampleScheduledPrompt(title = "每週報表")
+            val repo = FakeScheduledPromptRepository(failOnRecordFailure = true)
+            val executor = FakeScheduledPromptExecutor { ScheduledPromptRunOutcome.Failed("OAuth expired") }
             val adapter = FakeChannelAdapter()
             val subject = runner(repo, executor, adapter, backgroundScope)
 
@@ -238,12 +129,15 @@ class ScheduledPromptManualRunTest {
     @Test
     fun `triggerNow on unexpected executor exception records manual failure and notifies`() =
         runTest {
-            val repo = FakeRepository()
-            val executor = FakeExecutor { throw IllegalStateException("unexpected boom") }
+            val repo = FakeScheduledPromptRepository(failOnRecordFailure = true)
+            val executor = FakeScheduledPromptExecutor { throw IllegalStateException("unexpected boom") }
             val adapter = FakeChannelAdapter()
             val subject = runner(repo, executor, adapter, backgroundScope)
 
-            assertTrue(subject.triggerNow(samplePrompt(title = "異常排程")), "triggerNow must accept the manual run")
+            assertTrue(
+                subject.triggerNow(sampleScheduledPrompt(title = "異常排程")),
+                "triggerNow must accept the manual run",
+            )
             runCurrent()
             assertEquals(1, repo.manualFailures.size, "Executor exception must record a manual failure")
             assertTrue(
@@ -258,12 +152,12 @@ class ScheduledPromptManualRunTest {
     @Test
     fun `triggerNow on delivered push failure records manual failure`() =
         runTest {
-            val repo = FakeRepository()
-            val executor = FakeExecutor { ScheduledPromptRunOutcome.Delivered("報告內容") }
+            val repo = FakeScheduledPromptRepository(failOnRecordFailure = true)
+            val executor = FakeScheduledPromptExecutor { ScheduledPromptRunOutcome.Delivered("報告內容") }
             val adapter = FakeChannelAdapter(pushBehavior = { _, _ -> throw IllegalStateException("push unavailable") })
             val subject = runner(repo, executor, adapter, backgroundScope)
 
-            assertTrue(subject.triggerNow(samplePrompt()), "triggerNow must accept the manual run")
+            assertTrue(subject.triggerNow(sampleScheduledPrompt()), "triggerNow must accept the manual run")
             runCurrent()
             assertEquals(1, adapter.pushes.size, "Runner must not send a second error push to a failing transport")
             assertEquals(1, repo.manualFailures.size, "Delivery push failure must record a manual failure")
@@ -278,9 +172,9 @@ class ScheduledPromptManualRunTest {
     @Test
     fun `triggerNow with missing channel adapter records manual failure and skips execution`() =
         runTest {
-            val prompt = samplePrompt(channel = "telegram")
-            val repo = FakeRepository()
-            val executor = FakeExecutor { ScheduledPromptRunOutcome.Delivered("done") }
+            val prompt = sampleScheduledPrompt(channel = "telegram")
+            val repo = FakeScheduledPromptRepository(failOnRecordFailure = true)
+            val executor = FakeScheduledPromptExecutor { ScheduledPromptRunOutcome.Delivered("done") }
             val adapter = FakeChannelAdapter()
             val subject = runner(repo, executor, adapter, backgroundScope)
 
@@ -301,15 +195,15 @@ class ScheduledPromptManualRunTest {
     @Test
     fun `triggerNow returns false when scope is inactive`() =
         runTest {
-            val repo = FakeRepository()
-            val executor = FakeExecutor { ScheduledPromptRunOutcome.Delivered("late") }
+            val repo = FakeScheduledPromptRepository(failOnRecordFailure = true)
+            val executor = FakeScheduledPromptExecutor { ScheduledPromptRunOutcome.Delivered("late") }
             val adapter = FakeChannelAdapter()
             val job = Job()
             val inactiveScope = CoroutineScope(job)
             job.cancel()
             val subject = runner(repo, executor, adapter, inactiveScope)
 
-            val triggered = subject.triggerNow(samplePrompt())
+            val triggered = subject.triggerNow(sampleScheduledPrompt())
 
             assertFalse(triggered, "triggerNow must reject manual runs when the scope is no longer active")
             runCurrent()

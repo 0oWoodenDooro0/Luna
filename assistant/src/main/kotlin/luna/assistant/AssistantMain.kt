@@ -49,23 +49,33 @@ import java.util.concurrent.atomic.AtomicReference
 import io.ktor.client.engine.cio.CIO as ClientCIO
 import io.ktor.server.cio.CIO as ServerCIO
 
+/** Grouped LINE channel collaborators for [AssistantRuntime]. */
+class AssistantLineRuntime(
+    val signatureVerifier: LineSignatureVerifier,
+    val channelAdapter: LineChannelAdapter,
+)
+
+/** Grouped schedule collaborators for [AssistantRuntime]. */
+class AssistantScheduleRuntime(
+    val repository: ScheduledPromptRepository,
+    val runner: ScheduledPromptRunner,
+    val toolHandler: AssistantScheduleToolHandler,
+)
+
 /**
  * Live composition-root handle holding all resources owned by the Personal Assistant service.
  */
 class AssistantRuntime(
     val config: AssistantConfig,
     val database: AssistantDatabase,
-    val lineSignatureVerifier: LineSignatureVerifier,
-    val lineChannelAdapter: LineChannelAdapter,
+    val line: AssistantLineRuntime,
     val engine: PersonalAssistantEngine,
-    val scheduledPromptRepository: ScheduledPromptRepository,
-    val scheduledPromptRunner: ScheduledPromptRunner,
-    val scheduleToolHandler: AssistantScheduleToolHandler,
+    val schedule: AssistantScheduleRuntime,
     private val backgroundScope: CoroutineScope,
     private val ownedCloseables: List<AutoCloseable>,
 ) : Closeable {
     override fun close() {
-        runCatching { scheduledPromptRunner.stopAndDrainBlocking() }
+        runCatching { schedule.runner.stopAndDrainBlocking() }
         runCatching { backgroundScope.cancel() }
         ownedCloseables.forEach { closeable ->
             runCatching { closeable.close() }
@@ -274,12 +284,18 @@ object AssistantBootstrap {
             return AssistantRuntime(
                 config = config,
                 database = database,
-                lineSignatureVerifier = lineSignatureVerifier,
-                lineChannelAdapter = lineChannelAdapter,
+                line =
+                    AssistantLineRuntime(
+                        signatureVerifier = lineSignatureVerifier,
+                        channelAdapter = lineChannelAdapter,
+                    ),
                 engine = engine,
-                scheduledPromptRepository = scheduledPromptRepository,
-                scheduledPromptRunner = scheduledPromptRunner,
-                scheduleToolHandler = scheduleToolHandler,
+                schedule =
+                    AssistantScheduleRuntime(
+                        repository = scheduledPromptRepository,
+                        runner = scheduledPromptRunner,
+                        toolHandler = scheduleToolHandler,
+                    ),
                 backgroundScope = backgroundScope,
                 ownedCloseables = ownedCloseables.toList(),
             )
@@ -336,8 +352,8 @@ fun main() {
     val server =
         embeddedServer(ServerCIO, port = config.port, host = "0.0.0.0") {
             assistantServerModule(
-                lineSignatureVerifier = runtime.lineSignatureVerifier,
-                lineEventDispatcher = runtime.lineChannelAdapter,
+                lineSignatureVerifier = runtime.line.signatureVerifier,
+                lineEventDispatcher = runtime.line.channelAdapter,
             )
         }
 
