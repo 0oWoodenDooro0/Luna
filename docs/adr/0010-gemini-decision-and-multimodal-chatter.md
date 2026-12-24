@@ -1,6 +1,6 @@
 # Gemini Decision 1 Participation Evaluation and Multimodal Chatter Pipeline
 
-Status: partially superseded by [ADR 0012](0012-interactions-api-url-context-and-no-fallback.md) (`ChatterGenerator` `:generateContent`, `GenericWebResolver` `primaryUrl` scraping, `file_data`, and sequential `ChatterGenerator` fallbacks are replaced by `/v1beta/interactions`, `url_context`, and strict no-fallback execution; `GeminiDecisionClient` on `/v1beta/decisions` remains active)
+Status: partially superseded by [ADR 0012](0012-interactions-api-url-context-and-no-fallback.md) and [ADR 0042](0042-composable-scheduled-pipelines-and-decision-v2.md) (`ChatterGenerator` `:generateContent`, `GenericWebResolver` `primaryUrl` scraping, `file_data`, and sequential `ChatterGenerator` fallbacks are replaced by `/v1beta/interactions`, `url_context`, and strict no-fallback execution; `GeminiDecisionClient` on `/v1beta/decisions` is shared via `:libs:gemini` and its default model is upgraded from `gemini-decision-1` to `gemini-decision-2`)
 
 ## Context
 
