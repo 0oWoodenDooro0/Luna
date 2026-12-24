@@ -285,11 +285,10 @@ internal class GmailPipelineMcpGateway(
         const val UNTRUSTED_EMAIL_CONTENT_CLOSE = "<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
 
         /**
-         * Mirrors the `luna.gmail.GmailLabelType` wire values across the decoupled MCP JSON
-         * boundary; :assistant never depends on :libs:gmail directly.
+         * Mirrors `luna.gmail.GmailLabelType.USER.wireValue` across the decoupled MCP JSON
+         * boundary so `:assistant` stays decoupled from `:libs:gmail`.
          */
         const val LABEL_TYPE_USER = "user"
-        const val LABEL_TYPE_SYSTEM = "system"
         private const val STATUS_OK = "ok"
         private const val STATUS_AUTHORIZATION_REQUIRED = "authorization_required"
 

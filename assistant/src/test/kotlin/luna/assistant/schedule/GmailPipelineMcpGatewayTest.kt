@@ -167,7 +167,6 @@ class GmailPipelineMcpGatewayTest {
         assertFalse(label("bogus").isUserLabel, "unknown wire value must not classify as a user label")
         assertFalse(label("").isUserLabel, "empty type must not classify as a user label")
         assertEquals("user", GmailPipelineMcpGateway.LABEL_TYPE_USER, "gateway constant must mirror the luna.gmail.GmailLabelType.USER wire value")
-        assertEquals("system", GmailPipelineMcpGateway.LABEL_TYPE_SYSTEM, "gateway constant must mirror the luna.gmail.GmailLabelType.SYSTEM wire value")
     }
 
     @Test
