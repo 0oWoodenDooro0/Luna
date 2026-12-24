@@ -71,7 +71,7 @@ class GeminiDecisionApiClient(
                     setBody(requestJson)
                 }
             val httpStatus = response.status.value
-            val rawBody = readBodyTextSafely(response)
+            val rawBody = readBodyTextSafely(response, httpStatus, cleanApiKey)
             evaluateResponse(response, httpStatus, rawBody, cleanApiKey)
         } catch (e: HttpRequestTimeoutException) {
             val reason = sanitize("request timeout after ${timeoutMs}ms: ${e.message}", cleanApiKey)
@@ -268,12 +268,24 @@ class GeminiDecisionApiClient(
         return request.copy(model = cleanModel, questions = normalizedQuestions)
     }
 
-    private suspend fun readBodyTextSafely(response: HttpResponse): String? =
+    private suspend fun readBodyTextSafely(
+        response: HttpResponse,
+        httpStatus: Int,
+        apiKey: String,
+    ): String? =
         try {
             response.bodyAsText()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            val causeType = e::class.simpleName ?: e::class.java.name
+            val errDetail = sanitize(e.message, apiKey).ifBlank { "no message" }
+            logger.warn(
+                "Gemini Decisions API response body read failed status=DEGRADED httpStatus={} cause={} err={}",
+                httpStatus,
+                causeType,
+                errDetail,
+            )
             null
         }
 
