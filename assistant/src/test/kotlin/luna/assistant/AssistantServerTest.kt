@@ -68,7 +68,7 @@ class AssistantServerTest {
         try {
             application {
                 assistantServerModule(
-                    lineSignatureVerifier = runtime.lineSignatureVerifier,
+                    lineSignatureVerifier = runtime.line.signatureVerifier,
                     lineEventDispatcher = LineEventDispatcher { },
                 )
             }
@@ -95,7 +95,7 @@ class AssistantServerTest {
         try {
             application {
                 assistantServerModule(
-                    lineSignatureVerifier = runtime.lineSignatureVerifier,
+                    lineSignatureVerifier = runtime.line.signatureVerifier,
                     lineEventDispatcher = LineEventDispatcher { captured += it },
                 )
             }
@@ -145,7 +145,7 @@ class AssistantServerTest {
         val runtime = AssistantBootstrap.build(buildConfig(tempDir), startScheduler = false)
         val owner = ScheduleOwner("user-1", "line", "U123")
         val created =
-            runtime.scheduledPromptRepository.create(
+            runtime.schedule.repository.create(
                 ScheduledPromptDraft(
                     owner = owner,
                     content = ScheduleContent("早安", "早安提醒"),
@@ -154,7 +154,7 @@ class AssistantServerTest {
             )
 
         val openResult =
-            runtime.scheduleToolHandler.execute(
+            runtime.schedule.toolHandler.execute(
                 toolName = "schedule_run_now",
                 arguments = buildJsonObject { put("schedule_id", created.id) },
                 owner = owner,
@@ -169,7 +169,7 @@ class AssistantServerTest {
         runtime.close()
 
         val closedResult =
-            runtime.scheduleToolHandler.execute(
+            runtime.schedule.toolHandler.execute(
                 toolName = "schedule_run_now",
                 arguments = buildJsonObject { put("schedule_id", created.id) },
                 owner = owner,
@@ -182,14 +182,14 @@ class AssistantServerTest {
         @TempDir tempDir: Path,
     ) {
         val runtime = AssistantBootstrap.build(buildConfig(tempDir))
-        assertTrue(runtime.scheduledPromptRunner.isRunning, "AssistantBootstrap.build must start scheduledPromptRunner by default")
+        assertTrue(runtime.schedule.runner.isRunning, "AssistantBootstrap.build must start scheduledPromptRunner by default")
         var stopped = false
         AssistantBootstrap.shutdownServer(
             stopServer = { stopped = true },
             runtime = runtime,
         )
         assertTrue(stopped, "shutdownServer should invoke the HTTP server stop callback")
-        assertFalse(runtime.scheduledPromptRunner.isRunning, "runtime.close() must stop scheduledPromptRunner cleanly")
+        assertFalse(runtime.schedule.runner.isRunning, "runtime.close() must stop scheduledPromptRunner cleanly")
     }
 
     @Test
@@ -200,7 +200,7 @@ class AssistantServerTest {
         val runtime = AssistantBootstrap.build(config, startScheduler = false)
         try {
             assertFalse(
-                runtime.scheduledPromptRunner.isRunning,
+                runtime.schedule.runner.isRunning,
                 "scheduledPromptRunner must stay stopped when startScheduler is false",
             )
             val draft =
@@ -209,10 +209,10 @@ class AssistantServerTest {
                     content = ScheduleContent("早安", "早安提醒"),
                     rule = ScheduleRule(ScheduleSpec.Daily(LocalTime.of(8, 0)), ZoneId.of("Asia/Taipei")),
                 )
-            val created = runtime.scheduledPromptRepository.create(draft)
+            val created = runtime.schedule.repository.create(draft)
             assertEquals("早安", created.content.title, "Repository should persist created scheduled prompt")
             assertThrows<ActiveScheduleCapExceededException> {
-                runtime.scheduledPromptRepository.create(draft.copy(content = ScheduleContent("午安", "午安提醒")))
+                runtime.schedule.repository.create(draft.copy(content = ScheduleContent("午安", "午安提醒")))
             }
         } finally {
             runtime.close()
