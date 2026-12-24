@@ -19,6 +19,7 @@ internal object AssistantScheduleToolDeclarations {
             listTool(),
             updateTool(),
             deleteTool(),
+            runNowTool(),
         )
 
     fun toJson(prompt: ScheduledPrompt): JsonObject =
@@ -134,6 +135,32 @@ internal object AssistantScheduleToolDeclarations {
                                 buildJsonObject {
                                     put("type", "string")
                                     put("description", "Id of the scheduled prompt to delete.")
+                                },
+                            )
+                        },
+                    )
+                    put("required", buildJsonArray { add(JsonPrimitive("schedule_id")) })
+                },
+        )
+
+    private fun runNowTool(): GeminiInteractionTool =
+        GeminiInteractionTool.function(
+            name = AssistantScheduleToolHandler.TOOL_SCHEDULE_RUN_NOW,
+            description =
+                "Immediately trigger an out-of-band execution of an existing Scheduled Prompt owned by the current " +
+                    "user by schedule_id, without changing its status or next scheduled run time. The result will " +
+                    "be pushed to the user's chat channel once execution finishes.",
+            parameters =
+                buildJsonObject {
+                    put("type", "object")
+                    put(
+                        "properties",
+                        buildJsonObject {
+                            put(
+                                "schedule_id",
+                                buildJsonObject {
+                                    put("type", "string")
+                                    put("description", "Id of the scheduled prompt to run immediately.")
                                 },
                             )
                         },

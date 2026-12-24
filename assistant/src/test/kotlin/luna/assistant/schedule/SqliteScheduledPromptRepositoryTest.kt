@@ -215,6 +215,70 @@ class SqliteScheduledPromptRepositoryTest {
         }
 
     @Test
+    fun `recordManualFailure records run state without pausing or rescheduling`() =
+        runTest {
+            val repository = repo()
+            val created = repository.create(draft())
+            val runAt = epoch(2026, 12, 23, 9, 0)
+
+            // Drive to maxConsecutiveFailures - 1 (4 of 5) so a manual failure must NOT auto-pause
+            repeat(4) { idx -> repository.recordFailure(created.id, runAt + idx, "auto-$idx") }
+
+            repository.recordManualFailure(created.id, runAt + 10, "  manual boom  ")
+            val afterManual = repository.findById("alice", created.id)!!
+            assertEquals(runAt + 10, afterManual.state.lastRunAtMs, "Manual failure must stamp lastRunAt with runAtMs")
+            assertEquals(ScheduledRunStatus.FAILED, afterManual.state.lastStatus, "Manual failure must mark lastStatus FAILED")
+            assertEquals("manual boom", afterManual.state.lastError, "Manual failure error must be trimmed")
+            assertEquals(ScheduledPromptStatus.ACTIVE, afterManual.state.status, "Manual failure must never change schedule status")
+            assertEquals(4, afterManual.state.consecutiveFailures, "Manual failure must not increment consecutiveFailures")
+            assertEquals(
+                created.state.nextRunAtMs,
+                afterManual.state.nextRunAtMs,
+                "Manual failure must leave nextRunAt untouched",
+            )
+
+            // Blank errors normalize to Unknown error
+            repository.recordManualFailure(created.id, runAt + 20, "   ")
+            val afterBlank = repository.findById("alice", created.id)!!
+            assertEquals("Unknown error", afterBlank.state.lastError, "Blank manual failure error must normalize to Unknown error")
+
+            // Overlong errors truncate at MAX_ERROR_LENGTH
+            repository.recordManualFailure(created.id, runAt + 30, "x".repeat(ScheduledPromptRepository.MAX_ERROR_LENGTH + 50))
+            val afterLong = repository.findById("alice", created.id)!!
+            assertEquals(
+                ScheduledPromptRepository.MAX_ERROR_LENGTH,
+                afterLong.state.lastError?.length,
+                "Manual failure error must truncate at MAX_ERROR_LENGTH",
+            )
+            assertEquals(ScheduledPromptStatus.ACTIVE, afterLong.state.status, "Repeated manual failures must never auto-pause")
+        }
+
+    @Test
+    fun `recordManualFailure works on paused schedules and rejects blank ids`() =
+        runTest {
+            val repository = repo()
+            val created = repository.create(draft())
+            repository.update("alice", created.id, ScheduledPromptUpdate(status = ScheduledPromptStatus.PAUSED))
+
+            repository.recordManualFailure(created.id, 123L, "boom")
+            val after = repository.findById("alice", created.id)!!
+            assertEquals(ScheduledPromptStatus.PAUSED, after.state.status, "Manual failure must not resume a paused schedule")
+            assertNull(after.state.nextRunAtMs, "Manual failure must not set a next run time on paused schedules")
+            assertEquals(ScheduledRunStatus.FAILED, after.state.lastStatus, "Manual failure on paused schedule still records FAILED run status")
+
+            // Active schedule keeps its status and schedule time
+            val active = repository.create(draft(title = "Active"))
+            repository.recordManualFailure(active.id, 456L, "boom")
+            val afterActive = repository.findById("alice", active.id)!!
+            assertEquals(ScheduledPromptStatus.ACTIVE, afterActive.state.status, "Manual failure must keep ACTIVE status")
+            assertNotNull(afterActive.state.nextRunAtMs, "Manual failure must keep the scheduled next run time")
+
+            assertFailsWith<IllegalArgumentException> {
+                repository.recordManualFailure("   ", 789L, "boom")
+            }
+        }
+
+    @Test
     fun `persists weekly and monthly specs accurately and rejects invalid inputs`() =
         runTest {
             val repository = repo()

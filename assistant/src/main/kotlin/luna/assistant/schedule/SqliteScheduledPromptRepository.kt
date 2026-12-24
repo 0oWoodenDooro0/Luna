@@ -269,6 +269,24 @@ class SqliteScheduledPromptRepository(
         }
     }
 
+    override suspend fun recordManualFailure(
+        id: String,
+        runAtMs: Long,
+        errorMessage: String,
+    ) {
+        val scheduleId = id.requireNonBlank("id")
+        val truncatedError = errorMessage.trim().ifEmpty { "Unknown error" }.take(ScheduledPromptRepository.MAX_ERROR_LENGTH)
+        val nowMs = clock()
+        sqlite.write {
+            T.update(where = { T.id eq scheduleId }) { row ->
+                row[lastRunAt] = runAtMs
+                row[lastStatus] = ScheduledRunStatus.FAILED.name
+                row[lastError] = truncatedError
+                row[updatedAt] = nowMs
+            }
+        }
+    }
+
     private suspend fun recordTerminalOutcome(
         id: String,
         runAtMs: Long,

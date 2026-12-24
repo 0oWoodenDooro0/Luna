@@ -20,6 +20,7 @@ class UnattendedToolPolicyTest {
                 "schedule_list",
                 "schedule_update",
                 "schedule_delete",
+                "schedule_run_now",
                 "memory_forget",
                 "delete_note",
                 "remove_item",
@@ -196,6 +197,14 @@ class UnattendedToolPolicyTest {
             )
         assertTrue(scheduleCall is ToolPolicyDecision.Blocked, "schedule_create must be blocked in unattended runs")
 
+        val runNowCall =
+            UnattendedToolPolicy.evaluateCall(
+                exposedToolName = "schedule_run_now",
+                originalToolName = null,
+                arguments = buildJsonObject { put("schedule_id", "s-1") },
+            )
+        assertTrue(runNowCall is ToolPolicyDecision.Blocked, "schedule_run_now must be blocked in unattended runs")
+
         val forgetCall =
             UnattendedToolPolicy.evaluateCall(
                 exposedToolName = "memory_forget",
@@ -358,6 +367,7 @@ class UnattendedToolPolicyTest {
                 ToolMatrixEntry("schedule_list", null, blockedAlways = true, isGmailMutation = false),
                 ToolMatrixEntry("schedule_update", null, blockedAlways = true, isGmailMutation = false),
                 ToolMatrixEntry("schedule_delete", null, blockedAlways = true, isGmailMutation = false),
+                ToolMatrixEntry("schedule_run_now", null, blockedAlways = true, isGmailMutation = false),
                 // Real LedgerPlugin tools
                 ToolMatrixEntry("mcp__luna__ledger_add_entry", "ledger_add_entry", blockedAlways = false, isGmailMutation = false),
                 ToolMatrixEntry("mcp__luna__ledger_list_entries", "ledger_list_entries", blockedAlways = false, isGmailMutation = false),

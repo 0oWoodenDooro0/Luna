@@ -94,11 +94,13 @@ class AssistantSystemPromptBuilder(
             }
             if (hasScheduleTools && scheduledRunContext == null) {
                 append("- 排程任務管理工具：可使用 `schedule_create`（建立單次或重複排程）、")
-                append("`schedule_list`（列出目前排程）、`schedule_update`（修改排程內容、時間、通知模式或暫停／恢復）")
-                append("與 `schedule_delete`（刪除排程）。\n")
+                append("`schedule_list`（列出目前排程）、`schedule_update`（修改排程內容、時間、通知模式或暫停／恢復）、")
+                append("`schedule_delete`（刪除排程）與 `schedule_run_now`（立即手動執行指定排程）。\n")
                 append("建立或更新排程時，預設使用 `notify_mode = ALWAYS`（每次執行都推播回覆）；")
                 append("只有在使用者明確要求「有事項才通知」、「沒事不要吵」等條件式通知時，")
                 append("才設為 `notify_mode = CONDITIONAL`。\n")
+                append("`schedule_run_now` 會立即在背景下執行指定的排程並推送結果，")
+                append("但不會改變排程狀態或下次執行時間；若不知道 schedule_id，請先用 `schedule_list` 查詢。\n")
                 append("呼叫 `schedule_delete` 刪除排程之前，必須先向使用者說明將刪除的排程名稱與內容，")
                 append("並取得使用者的明確口頭確認後才可執行。\n")
             }

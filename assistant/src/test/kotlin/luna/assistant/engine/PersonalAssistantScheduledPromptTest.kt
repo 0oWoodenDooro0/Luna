@@ -52,7 +52,9 @@ import luna.assistant.schedule.ScheduleSpec
 import luna.assistant.schedule.ScheduleState
 import luna.assistant.schedule.ScheduleTimestamps
 import luna.assistant.schedule.ScheduledPrompt
+import luna.assistant.schedule.ScheduledPromptDraft
 import luna.assistant.schedule.ScheduledPromptStatus
+import luna.assistant.schedule.ScheduledPromptTrigger
 import luna.assistant.schedule.SqliteScheduledPromptRepository
 import luna.gemini.GeminiInteractionFunctionCall
 import luna.gemini.GeminiInteractionRequest
@@ -125,6 +127,7 @@ class PersonalAssistantScheduledPromptTest {
     private fun newHarness(
         llmPort: AssistantLlmPort,
         clockMs: () -> Long = { 10_000_000L },
+        manualTrigger: ScheduledPromptTrigger? = null,
         mcpToolsJson: String = "[]",
     ): Harness {
         val dbPath = tempDir.resolve("sched-${System.nanoTime()}.db").toString()
@@ -159,7 +162,13 @@ class PersonalAssistantScheduledPromptTest {
         val memoryStore = SqlitePersonalMemoryStore(db)
         val conversationRepo = SqliteConversationRepository(db.sqlite)
         val scheduleRepo = SqliteScheduledPromptRepository(db.sqlite, clock = clockMs)
-        val scheduleToolHandler = AssistantScheduleToolHandler(scheduleRepo, ZoneId.of("Asia/Taipei"), clock = clockMs)
+        val scheduleToolHandler =
+            AssistantScheduleToolHandler(
+                repository = scheduleRepo,
+                defaultTimezone = ZoneId.of("Asia/Taipei"),
+                clock = clockMs,
+                manualTrigger = manualTrigger,
+            )
         val summarizer = RollingSummarizer(conversationRepo, SummaryGenerator { "rolling summary" })
         val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val distiller =
@@ -470,6 +479,63 @@ class PersonalAssistantScheduledPromptTest {
                     )
                 }
                 assertEquals(0, h.conversationRepo.listHistory(alice.id, 10).size, "Failed scheduled runs must never persist")
+            }
+        }
+
+    @Test
+    fun `schedule_run_now queues the owned schedule interactively and stays blocked unattended`() =
+        runTest {
+            var scheduleId: String? = null
+            val triggered = mutableListOf<ScheduledPrompt>()
+            val outcomes = mutableListOf<ToolExecutionOutcome>()
+            val llm =
+                FakeLlmPort {
+                    _,
+                    _,
+                    executor,
+                    ->
+                    outcomes +=
+                        executor(
+                            GeminiInteractionFunctionCall(
+                                "rn1",
+                                "schedule_run_now",
+                                buildJsonObject { put("schedule_id", scheduleId.orEmpty()) },
+                            ),
+                        )
+                    InteractionExecutionResult.Success("int-rn", "已立即執行")
+                }
+
+            newHarness(
+                llm,
+                manualTrigger =
+                    ScheduledPromptTrigger {
+                        triggered += it
+                        true
+                    },
+            ).use { h ->
+                val alice = h.principalRepo.resolveOrCreate("line", "U-alice")
+                val created =
+                    h.scheduleRepo.create(
+                        ScheduledPromptDraft(
+                            owner = ScheduleOwner(alice.id, "line", "U-alice"),
+                            content = ScheduleContent("帳單檢查", "檢查新帳單"),
+                            rule = ScheduleRule(ScheduleSpec.Daily(LocalTime.of(9, 0)), ZoneId.of("Asia/Taipei")),
+                        ),
+                    )
+                scheduleId = created.id
+
+                h.engine.handleTurn(
+                    InboundTurn("line", "U-alice", text = "立即執行帳單檢查", receivedAtEpochMs = 10_000_000L),
+                )
+                h.engine.handleScheduledPrompt(samplePrompt(alice.id))
+
+                val interactive = outcomes[0]
+                assertTrue(interactive is ToolExecutionOutcome.Result, "Interactive schedule_run_now must produce a tool result")
+                val interactivePayload = interactive.payload as JsonObject
+                assertEquals(true, interactivePayload["queued"]?.jsonPrimitive?.booleanOrNull, "Interactive schedule_run_now must report queued")
+                assertEquals(created.id, interactivePayload["schedule_id"]?.jsonPrimitive?.content, "Interactive result must name the schedule")
+                assertBlockedResult(outcomes[1], "Unattended schedule_run_now must be blocked")
+                assertEquals(listOf(created.id), triggered.map { it.id }, "Only the interactive run may reach the manual trigger")
             }
         }
 

@@ -55,10 +55,10 @@ class AssistantScheduleToolHandlerTest {
     private fun ScheduleToolResult.Success.stringField(name: String): String = payload[name]!!.jsonPrimitive.content
 
     @Test
-    fun `declarations expose the four schedule management tools`() {
+    fun `declarations expose the five schedule management tools`() {
         val declarations = handler().toolDeclarations()
         assertEquals(
-            setOf("schedule_create", "schedule_list", "schedule_update", "schedule_delete"),
+            setOf("schedule_create", "schedule_list", "schedule_update", "schedule_delete", "schedule_run_now"),
             declarations.map { it.name }.toSet(),
         )
         assertTrue(
@@ -455,6 +455,12 @@ class AssistantScheduleToolHandlerTest {
                             runAtMs: Long,
                             errorMessage: String,
                         ): ScheduleFailureOutcome = error("db down")
+
+                        override suspend fun recordManualFailure(
+                            id: String,
+                            runAtMs: Long,
+                            errorMessage: String,
+                        ) = error("db down")
                     },
                 )
 

@@ -15,6 +15,14 @@ import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicReference
 
 /**
+ * Seam for triggering an immediate [ScheduledPrompt] execution outside the polling loop.
+ * Returns whether the trigger was accepted (false when the owning scope is no longer active).
+ */
+fun interface ScheduledPromptTrigger {
+    fun triggerNow(prompt: ScheduledPrompt): Boolean
+}
+
+/**
  * Background polling runner that claims due [ScheduledPrompt] records, executes them through
  * [ScheduledPromptExecutor], delivers results via [ChannelAdapter.sendPush], and records outcomes.
  *
@@ -28,7 +36,7 @@ class ScheduledPromptRunner(
     private val scope: CoroutineScope,
     private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
     private val clockMs: () -> Long = System::currentTimeMillis,
-) {
+) : ScheduledPromptTrigger {
     init {
         require(pollIntervalMs > 0) { "pollIntervalMs must be > 0" }
     }
@@ -61,6 +69,123 @@ class ScheduledPromptRunner(
     /** Stops the background polling loop cleanly. */
     fun stop() {
         pollingJob.getAndSet(null)?.cancel()
+    }
+
+    /**
+     * Executes [prompt] immediately as a user-triggered manual run: results are pushed to the owner's
+     * channel and recorded without mutating schedule status, next run time, or consecutive-failure state.
+     * Returns false when [scope] is no longer active.
+     */
+    override fun triggerNow(prompt: ScheduledPrompt): Boolean {
+        if (!scope.isActive) return false
+        scope.launch {
+            processRunnablePrompt(prompt, isManual = true)
+        }
+        return true
+    }
+
+    private suspend fun processRunnablePrompt(
+        prompt: ScheduledPrompt,
+        isManual: Boolean = false,
+    ) {
+        val adapter = channelAdapters[prompt.owner.channel]
+        if (adapter == null) {
+            val reason = "找不到通道 ${prompt.owner.channel}"
+            log.warn(
+                "Scheduled prompt channel adapter missing status=DEGRADED id={} channel={} userId={}",
+                prompt.id,
+                prompt.owner.channel,
+                prompt.owner.assistantUserId,
+            )
+            if (isManual) {
+                recordManualFailureSafely(prompt.id, reason)
+            } else {
+                recordFailureSafely(prompt.id, reason)
+            }
+            return
+        }
+
+        val outcome =
+            runCatching {
+                executor.handleScheduledPrompt(prompt)
+            }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                val reason = err.message?.takeIf { it.isNotBlank() } ?: "排程執行發生未預期錯誤"
+                log.warn(
+                    "Scheduled prompt execution threw unexpectedly status=DEGRADED id={} err={}",
+                    prompt.id,
+                    reason,
+                    err,
+                )
+                ScheduledPromptRunOutcome.Failed(reason)
+            }
+
+        when (outcome) {
+            is ScheduledPromptRunOutcome.Delivered -> {
+                handleDelivered(prompt, adapter, outcome.replyText, isManual)
+            }
+
+            ScheduledPromptRunOutcome.SilentSkip -> {
+                handleSilentSkip(prompt, adapter, isManual)
+            }
+
+            is ScheduledPromptRunOutcome.Failed -> {
+                if (isManual) {
+                    handleManualFailure(prompt, adapter, outcome.reason)
+                } else {
+                    handleFailed(prompt, adapter, outcome.reason)
+                }
+            }
+        }
+    }
+
+    private suspend fun handleSilentSkip(
+        prompt: ScheduledPrompt,
+        adapter: ChannelAdapter,
+        isManual: Boolean,
+    ) {
+        if (!isManual) {
+            recordSilentSkipSafely(prompt.id)
+            return
+        }
+        val notice = "排程「${prompt.content.title}」已手動執行完成，目前沒有需要通知或處理的事項。"
+        runCatching {
+            adapter.sendPush(prompt.owner.externalUserId, OutboundReply(notice))
+        }.onSuccess {
+            recordSilentSkipSafely(prompt.id)
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            val detail = err.message?.takeIf { it.isNotBlank() } ?: "unknown"
+            log.warn(
+                "Scheduled prompt silent skip push failed status=DEGRADED id={} channel={} err={}",
+                prompt.id,
+                prompt.owner.channel,
+                detail,
+                err,
+            )
+            recordManualFailureSafely(prompt.id, "推播傳送失敗: $detail")
+        }
+    }
+
+    private suspend fun handleManualFailure(
+        prompt: ScheduledPrompt,
+        adapter: ChannelAdapter,
+        reason: String,
+    ) {
+        recordManualFailureSafely(prompt.id, reason)
+        val notice = "排程「${prompt.content.title}」手動執行失敗：$reason"
+        runCatching {
+            adapter.sendPush(prompt.owner.externalUserId, OutboundReply(notice, isError = true))
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            log.warn(
+                "Scheduled prompt manual failure notice push failed status=DEGRADED id={} channel={} err={}",
+                prompt.id,
+                prompt.owner.channel,
+                err.message,
+                err,
+            )
+        }
     }
 
     /** Executes a single poll tick: claims due prompts and processes each sequentially. */
@@ -98,46 +223,11 @@ class ScheduledPromptRunner(
         }
     }
 
-    private suspend fun processRunnablePrompt(prompt: ScheduledPrompt) {
-        val adapter = channelAdapters[prompt.owner.channel]
-        if (adapter == null) {
-            val reason = "找不到通道 ${prompt.owner.channel}"
-            log.warn(
-                "Scheduled prompt channel adapter missing status=DEGRADED id={} channel={} userId={}",
-                prompt.id,
-                prompt.owner.channel,
-                prompt.owner.assistantUserId,
-            )
-            recordFailureSafely(prompt.id, reason)
-            return
-        }
-
-        val outcome =
-            runCatching {
-                executor.handleScheduledPrompt(prompt)
-            }.getOrElse { err ->
-                if (err is CancellationException) throw err
-                val reason = err.message?.takeIf { it.isNotBlank() } ?: "排程執行發生未預期錯誤"
-                log.warn(
-                    "Scheduled prompt execution threw unexpectedly status=DEGRADED id={} err={}",
-                    prompt.id,
-                    reason,
-                    err,
-                )
-                ScheduledPromptRunOutcome.Failed(reason)
-            }
-
-        when (outcome) {
-            is ScheduledPromptRunOutcome.Delivered -> handleDelivered(prompt, adapter, outcome.replyText)
-            ScheduledPromptRunOutcome.SilentSkip -> recordSilentSkipSafely(prompt.id)
-            is ScheduledPromptRunOutcome.Failed -> handleFailed(prompt, adapter, outcome.reason)
-        }
-    }
-
     private suspend fun handleDelivered(
         prompt: ScheduledPrompt,
         adapter: ChannelAdapter,
         replyText: String,
+        isManual: Boolean,
     ) {
         val pushResult =
             runCatching {
@@ -156,7 +246,11 @@ class ScheduledPromptRunner(
                     detail,
                     err,
                 )
-                recordFailureSafely(prompt.id, "推播傳送失敗: $detail")
+                if (isManual) {
+                    recordManualFailureSafely(prompt.id, "推播傳送失敗: $detail")
+                } else {
+                    recordFailureSafely(prompt.id, "推播傳送失敗: $detail")
+                }
             }
     }
 
@@ -199,6 +293,18 @@ class ScheduledPromptRunner(
         }.onFailure { err ->
             if (err is CancellationException) throw err
             log.warn("Scheduled prompt recordSilentSkip failed status=DEGRADED id={} err={}", id, err.message, err)
+        }
+    }
+
+    private suspend fun recordManualFailureSafely(
+        id: String,
+        reason: String,
+    ) {
+        runCatching {
+            repository.recordManualFailure(id, clockMs(), reason)
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            log.warn("Scheduled prompt recordManualFailure failed status=DEGRADED id={} err={}", id, err.message, err)
         }
     }
 
