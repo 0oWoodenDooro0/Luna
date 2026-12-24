@@ -7,6 +7,7 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -129,6 +130,51 @@ class GmailApiClientTest {
                     .map { it.url.encodedPath.substringAfterLast("/") }
             assertTrue("Label_1" in hydratedIds && "Label_2" in hydratedIds, "user labels must be hydrated first, saw $hydratedIds")
             assertTrue(hydratedIds.size <= 20, "total hydration calls must remain bounded at 20, saw ${hydratedIds.size}")
+        }
+
+    @Test
+    fun labelTypeFromWireResolvesKnownValuesCaseInsensitivelyAndRejectsUnknowns() {
+        assertEquals(GmailLabelType.USER, GmailLabelType.fromWire("user"), "exact user wire value must map to USER")
+        assertEquals(GmailLabelType.USER, GmailLabelType.fromWire("USER"), "upper-case user wire value must map to USER")
+        assertEquals(GmailLabelType.USER, GmailLabelType.fromWire("User"), "mixed-case user wire value must map to USER")
+        assertEquals(GmailLabelType.SYSTEM, GmailLabelType.fromWire("system"), "exact system wire value must map to SYSTEM")
+        assertEquals(GmailLabelType.SYSTEM, GmailLabelType.fromWire("SYSTEM"), "upper-case system wire value must map to SYSTEM")
+        assertEquals(null, GmailLabelType.fromWire(null), "null type must not resolve to a label type")
+        assertEquals(null, GmailLabelType.fromWire(""), "blank type must not resolve to a label type")
+        assertEquals(null, GmailLabelType.fromWire("   "), "whitespace-only type must not resolve to a label type")
+        assertEquals(null, GmailLabelType.fromWire("CATEGORY_USER"), "unknown type must not resolve to a label type")
+        assertTrue(GmailLabelType.USER.matches("user"), "USER must match its exact wire value")
+        assertTrue(GmailLabelType.USER.matches("USER"), "USER must match mixed-case wire values")
+        assertFalse(GmailLabelType.USER.matches("system"), "USER must not match the system wire value")
+        assertFalse(GmailLabelType.USER.matches(null), "USER must not match a null type")
+        assertTrue(GmailLabelType.SYSTEM.matches("System"), "SYSTEM must match mixed-case wire values")
+        assertFalse(GmailLabelType.SYSTEM.matches("user"), "SYSTEM must not match the user wire value")
+    }
+
+    @Test
+    fun listLabelsOrdersUserLabelsFirstAcrossCaseVariantsAndBucketsUnknownTypesBeforeSystem() =
+        runTest {
+            stub.labelsBody =
+                """
+                {
+                  "labels": [
+                    {"id": "SYS_1", "name": "SYS_1", "type": "SYSTEM"},
+                    {"id": "Label_1", "name": "Work", "type": "user"},
+                    {"id": "WEIRD", "name": "Weird", "type": "bogus"},
+                    {"id": "Label_2", "name": "Receipts", "type": "USER"},
+                    {"id": "NO_TYPE", "name": "NoType"}
+                  ]
+                }
+                """.trimIndent()
+
+            val labels = client.listLabels(TEST_ACCESS_TOKEN)
+
+            val ids = labels.map { it.id }
+            assertEquals(
+                listOf("Label_1", "Label_2", "WEIRD", "NO_TYPE", "SYS_1"),
+                ids,
+                "mixed-case user labels must sort first, unknown/null types next, system labels last",
+            )
         }
 
     @Test

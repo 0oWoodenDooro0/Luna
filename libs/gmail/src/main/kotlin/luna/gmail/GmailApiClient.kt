@@ -46,9 +46,6 @@ private const val MAX_LABEL_HYDRATIONS = 20
 /** Bound on concurrent per-label detail hydration requests to keep latency low without bursting. */
 private const val MAX_CONCURRENT_LABEL_HYDRATIONS = 5
 
-private const val USER_LABEL_TYPE = "user"
-private const val SYSTEM_LABEL_TYPE = "system"
-
 private val METADATA_HYDRATION_HEADERS = listOf("From", "To", "Subject", "Date")
 
 private val GMAIL_JSON = Json { ignoreUnknownKeys = true }
@@ -175,10 +172,10 @@ class GmailApiClient(
     }
 
     private fun labelSortPriority(type: String?): Int =
-        when {
-            type.equals(USER_LABEL_TYPE, ignoreCase = true) -> 0
-            type.equals(SYSTEM_LABEL_TYPE, ignoreCase = true) -> 2
-            else -> 1
+        when (GmailLabelType.fromWire(type)) {
+            GmailLabelType.USER -> 0
+            null -> 1
+            GmailLabelType.SYSTEM -> 2
         }
 
     private suspend fun hydrateLabelCounts(
