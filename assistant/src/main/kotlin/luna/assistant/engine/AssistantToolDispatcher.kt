@@ -39,7 +39,8 @@ internal class AssistantToolDispatcher(
 
     fun buildScheduledTools(mcpCatalog: McpToolCatalog): List<GeminiInteractionTool> =
         (memoryToolHandler.toolDeclarations() + mcpCatalog.geminiTools).filter { tool ->
-            tool.name?.let(UnattendedToolPolicy::isToolAllowedInDeclarations) == true
+            val name = tool.name ?: return@filter false
+            isAllowedScheduledTool(name, mcpCatalog.resolve(name)?.originalToolName)
         }
 
     fun hasAllowedToolFamily(
@@ -50,11 +51,17 @@ internal class AssistantToolDispatcher(
         if (!enforceUnattendedPolicy) return mcpCatalog.hasToolFamily(prefix)
         return mcpCatalog.geminiTools.any { tool ->
             val name = tool.name ?: return@any false
-            if (!UnattendedToolPolicy.isToolAllowedInDeclarations(name)) return@any false
             val original = mcpCatalog.resolve(name)?.originalToolName ?: return@any false
-            original.trim().startsWith(prefix) && UnattendedToolPolicy.isToolAllowedInDeclarations(original)
+            original.trim().startsWith(prefix) && isAllowedScheduledTool(name, original)
         }
     }
+
+    private fun isAllowedScheduledTool(
+        exposedName: String,
+        originalName: String?,
+    ): Boolean =
+        UnattendedToolPolicy.isToolAllowedInDeclarations(exposedName) &&
+            (originalName == null || UnattendedToolPolicy.isToolAllowedInDeclarations(originalName))
 
     suspend fun execute(
         principalId: String,

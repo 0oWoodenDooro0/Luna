@@ -29,6 +29,12 @@ import luna.assistant.mcp.McpUrlValidator
 import luna.assistant.memory.AssistantMemoryToolHandler
 import luna.assistant.memory.SqliteConversationRepository
 import luna.assistant.memory.SqlitePersonalMemoryStore
+import luna.assistant.schedule.AssistantScheduleToolHandler
+import luna.assistant.schedule.ScheduleOwner
+import luna.assistant.schedule.SchedulePromptRefinementResult
+import luna.assistant.schedule.SchedulePromptRefiner
+import luna.assistant.schedule.ScheduleToolCapability
+import luna.assistant.schedule.SqliteScheduledPromptRepository
 import luna.gemini.GeminiInteractionFunctionCall
 import luna.gemini.ToolExecutionOutcome
 import org.junit.jupiter.api.Test
@@ -131,6 +137,249 @@ class AssistantToolDispatcherTest {
             assertTrue(resultPayload["truncated"]?.jsonPrimitive?.boolean == true, "Truncated MCP output must explicitly set truncated=true")
             assertEquals(35_000, resultPayload["originalLength"]?.jsonPrimitive?.int, "Truncated MCP output must report originalLength")
         }
+
+    @Test
+    fun `buildScheduledTools filters disallowed MCP tools by resolved originalToolName when alias contains double underscore`() =
+        runTest {
+            withDispatcher { dispatcher ->
+                val workBinding = sampleBinding(id = "b-work", alias = "my__work")
+                val blockedAliasBinding = sampleBinding(id = "b-del", alias = "delete__box")
+                val catalog =
+                    McpToolNamespace.buildCatalog(
+                        bindings = listOf(workBinding, blockedAliasBinding),
+                        toolsByAlias =
+                            mapOf(
+                                "my__work" to
+                                    listOf(
+                                        discoveredTool("gmail_list_messages"),
+                                        discoveredTool("gmail_archive"),
+                                        discoveredTool("ledger_add_entry"),
+                                        discoveredTool("gmail_trash"),
+                                        discoveredTool("gmail_disconnect"),
+                                        discoveredTool("memory_forget"),
+                                        discoveredTool("schedule_create"),
+                                        discoveredTool("ledger_delete_entry"),
+                                    ),
+                                "delete__box" to
+                                    listOf(
+                                        discoveredTool("gmail_search_messages"),
+                                    ),
+                            ),
+                    )
+
+                val scheduledNames = dispatcher.buildScheduledTools(catalog).mapNotNull { it.name }.toSet()
+
+                assertTrue(
+                    AssistantMemoryToolHandler.TOOL_MEMORY_SAVE in scheduledNames,
+                    "Allowed built-in memory_save must be included in scheduled declarations",
+                )
+                assertTrue(
+                    AssistantMemoryToolHandler.TOOL_MEMORY_SEARCH in scheduledNames,
+                    "Allowed built-in memory_search must be included in scheduled declarations",
+                )
+                assertTrue(
+                    AssistantMemoryToolHandler.TOOL_HISTORY_SEARCH in scheduledNames,
+                    "Allowed built-in history_search must be included in scheduled declarations",
+                )
+                assertFalse(
+                    AssistantMemoryToolHandler.TOOL_MEMORY_FORGET in scheduledNames,
+                    "Disallowed built-in memory_forget must be excluded from scheduled declarations",
+                )
+
+                assertTrue(
+                    "mcp__my__work__gmail_list_messages" in scheduledNames,
+                    "Allowed __-aliased gmail_list_messages must be included in scheduled declarations",
+                )
+                assertTrue(
+                    "mcp__my__work__gmail_archive" in scheduledNames,
+                    "Allowed __-aliased gmail_archive must be included in scheduled declarations",
+                )
+                assertTrue(
+                    "mcp__my__work__ledger_add_entry" in scheduledNames,
+                    "Allowed __-aliased ledger_add_entry must be included in scheduled declarations",
+                )
+
+                val expectedExcluded =
+                    listOf(
+                        "mcp__my__work__gmail_trash",
+                        "mcp__my__work__gmail_disconnect",
+                        "mcp__my__work__memory_forget",
+                        "mcp__my__work__schedule_create",
+                        "mcp__my__work__ledger_delete_entry",
+                        "mcp__delete__box__gmail_search_messages",
+                    )
+                for (name in expectedExcluded) {
+                    assertFalse(
+                        name in scheduledNames,
+                        "Disallowed tool '$name' must be excluded from buildScheduledTools",
+                    )
+                }
+
+                val blockedOnlyCatalog =
+                    McpToolNamespace.buildCatalog(
+                        bindings = listOf(workBinding),
+                        toolsByAlias =
+                            mapOf(
+                                "my__work" to
+                                    listOf(
+                                        discoveredTool("gmail_trash"),
+                                        discoveredTool("gmail_disconnect"),
+                                    ),
+                            ),
+                    )
+                val blockedOnlyScheduled =
+                    dispatcher.buildScheduledTools(blockedOnlyCatalog).mapNotNull { it.name }.filter { it.startsWith("mcp__") }
+                assertTrue(blockedOnlyScheduled.isEmpty(), "Catalog with only disallowed __-aliased Gmail tools must expose no MCP tools")
+                assertFalse(
+                    dispatcher.hasAllowedToolFamily(blockedOnlyCatalog, "gmail_", enforceUnattendedPolicy = true),
+                    "hasAllowedToolFamily must stay aligned with buildScheduledTools for __-aliased disallowed tools",
+                )
+
+                val trace = mutableListOf<String>()
+                val runtimeOutcome =
+                    dispatcher.execute(
+                        principalId = "u1",
+                        mcpCatalog = blockedOnlyCatalog,
+                        call =
+                            GeminiInteractionFunctionCall(
+                                id = "call-trash",
+                                name = "mcp__my__work__gmail_trash",
+                                arguments = buildJsonObject {},
+                            ),
+                        traceEntries = trace,
+                        enforceUnattendedPolicy = true,
+                    )
+                val runtimePayload = assertIs<ToolExecutionOutcome.Result>(runtimeOutcome).payload.jsonObject
+                assertTrue(
+                    runtimePayload["blocked"]?.jsonPrimitive?.boolean == true,
+                    "Runtime execute must also block __-aliased disallowed tool",
+                )
+            }
+        }
+
+    @Test
+    fun `schedule_create passes refiner tool catalog filtered by resolved originalToolName for double underscore aliases`() =
+        runTest {
+            var capturedTools: List<ScheduleToolCapability> = emptyList()
+            val refiner =
+                SchedulePromptRefiner { request ->
+                    capturedTools = request.availableTools
+                    SchedulePromptRefinementResult.Compatible(refinedPrompt = request.prompt)
+                }
+
+            withDispatcher(promptRefiner = refiner) { dispatcher ->
+                val workBinding = sampleBinding(id = "b-work", alias = "my__work")
+                val catalog =
+                    McpToolNamespace.buildCatalog(
+                        bindings = listOf(workBinding),
+                        toolsByAlias =
+                            mapOf(
+                                "my__work" to
+                                    listOf(
+                                        discoveredTool("gmail_list_messages"),
+                                        discoveredTool("gmail_trash"),
+                                        discoveredTool("gmail_disconnect"),
+                                        discoveredTool("schedule_create"),
+                                    ),
+                            ),
+                    )
+                val trace = mutableListOf<String>()
+                val outcome =
+                    dispatcher.execute(
+                        principalId = "u1",
+                        mcpCatalog = catalog,
+                        call =
+                            GeminiInteractionFunctionCall(
+                                id = "call-sched",
+                                name = AssistantScheduleToolHandler.TOOL_SCHEDULE_CREATE,
+                                arguments =
+                                    buildJsonObject {
+                                        put("title", "Daily inbox check")
+                                        put("prompt", "Check unread Gmail messages")
+                                        put("schedule_kind", "DAILY")
+                                        put("time_of_day", "09:00")
+                                    },
+                            ),
+                        traceEntries = trace,
+                        scheduleOwner = ScheduleOwner(assistantUserId = "u1", channel = "line", externalUserId = "ext-1"),
+                        enforceUnattendedPolicy = false,
+                    )
+                val payload = assertIs<ToolExecutionOutcome.Result>(outcome).payload.jsonObject
+                assertTrue(payload["error"] == null, "schedule_create should succeed (got $payload)")
+
+                val refinerToolNames = capturedTools.map { it.name }.toSet()
+                assertTrue(
+                    "mcp__my__work__gmail_list_messages" in refinerToolNames,
+                    "Refiner catalog must include allowed __-aliased gmail_list_messages",
+                )
+                assertFalse(
+                    "mcp__my__work__gmail_trash" in refinerToolNames,
+                    "Refiner catalog must exclude __-aliased gmail_trash",
+                )
+                assertFalse(
+                    "mcp__my__work__gmail_disconnect" in refinerToolNames,
+                    "Refiner catalog must exclude __-aliased gmail_disconnect",
+                )
+                assertFalse(
+                    "mcp__my__work__schedule_create" in refinerToolNames,
+                    "Refiner catalog must exclude __-aliased schedule_create",
+                )
+                assertFalse(
+                    AssistantMemoryToolHandler.TOOL_MEMORY_FORGET in refinerToolNames,
+                    "Refiner catalog must exclude memory_forget",
+                )
+            }
+        }
+
+    private fun sampleBinding(
+        id: String,
+        alias: String,
+    ): McpBindingRecord =
+        McpBindingRecord(
+            summary =
+                McpBindingSummary(
+                    id = id,
+                    assistantUserId = "u1",
+                    alias = alias,
+                    endpointUrl = "https://mcp.internal/mcp",
+                    authType = McpAuthType.BEARER,
+                    enabled = true,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                ),
+            credentials = McpCredentials(authType = McpAuthType.BEARER, bearerToken = "tok"),
+        )
+
+    private fun discoveredTool(name: String): McpDiscoveredTool =
+        McpDiscoveredTool(name = name, description = "desc for $name", inputSchema = buildJsonObject { put("type", "object") })
+
+    private suspend fun withDispatcher(
+        promptRefiner: SchedulePromptRefiner? = null,
+        block: suspend (AssistantToolDispatcher) -> Unit,
+    ) {
+        AssistantDatabase.connect(dbPath = tempDir.resolve("dispatcher-${System.nanoTime()}.db").toString()).use { db ->
+            val httpMcpClient =
+                HttpMcpClient(
+                    httpClient = HttpClient(MockEngine { respond("", HttpStatusCode.OK) }),
+                    urlValidator = McpUrlValidator(trustedHosts = listOf("mcp.internal")),
+                )
+            val memoryHandler =
+                AssistantMemoryToolHandler(
+                    memoryStore = SqlitePersonalMemoryStore(db),
+                    conversationRepository = SqliteConversationRepository(db.sqlite),
+                )
+            val scheduleHandler =
+                promptRefiner?.let { refiner ->
+                    AssistantScheduleToolHandler(
+                        repository = SqliteScheduledPromptRepository(sqlite = db.sqlite, clock = { 1_700_000_000_000L }),
+                        clock = { 1_700_000_000_000L },
+                        promptRefiner = refiner,
+                    )
+                }
+            val dispatcher = AssistantToolDispatcher(memoryHandler, httpMcpClient, scheduleToolHandler = scheduleHandler)
+            block(dispatcher)
+        }
+    }
 
     private suspend fun invokeMcpTool(
         toolName: String,
