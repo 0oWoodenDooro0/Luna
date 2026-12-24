@@ -206,11 +206,19 @@ internal class GmailPipelineMcpGateway(
                 return GmailMcpResult.Failure("呼叫 Gmail 工具 '$toolName' 失敗：${e.message ?: "unknown error"}")
             }
 
-        val parsed =
-            runCatching { AssistantJson.codec.parseToJsonElement(callResult.text) as? JsonObject }
-                .getOrNull()
+        val element =
+            runCatching { AssistantJson.codec.parseToJsonElement(callResult.text) }
+                .getOrElse { err ->
+                    logger.warn(
+                        "status=DEGRADED Gmail pipeline MCP '{}' returned malformed JSON: {}",
+                        toolName,
+                        err.message ?: err::class.simpleName,
+                    )
+                    return GmailMcpResult.Failure("Gmail 工具 '$toolName' 回傳格式無效。")
+                }
+        val parsed = element as? JsonObject
         if (parsed == null) {
-            logger.warn("status=DEGRADED Gmail pipeline MCP '{}' returned non-object payload", toolName)
+            logger.warn("status=DEGRADED Gmail pipeline MCP '{}' returned non-object JSON payload", toolName)
             return GmailMcpResult.Failure("Gmail 工具 '$toolName' 回傳格式無效。")
         }
 

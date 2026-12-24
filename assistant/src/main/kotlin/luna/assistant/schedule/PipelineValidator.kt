@@ -199,6 +199,9 @@ object PipelineValidator {
         } else if (!hasAssignments && !step.archive && !step.markRead && step.addLabelNames.isEmpty()) {
             reasons += "$prefix (gmail_apply_labels) without ASSIGNMENTS must enable at least one action (archive, mark_read, or add_label_names)"
         }
+        if (hasAssignments && step.addLabelNames.isNotEmpty()) {
+            reasons += "$prefix (gmail_apply_labels) cannot combine add_label_names with ASSIGNMENTS from decision_choice_label"
+        }
         if (step.addLabelNames.isNotEmpty() && PipelineSlot.LABELS !in availableSlots) {
             reasons += "$prefix (gmail_apply_labels) with add_label_names requires LABELS slot before execution"
         }

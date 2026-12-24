@@ -163,7 +163,14 @@ class GeminiSchedulePromptRefiner(
     }
 
     private fun StringBuilder.appendPipelineBlockCatalog() {
-        append("## Deterministic Pipeline Block Catalog (version = 1)\n")
+        val v = ScheduledPipeline.CURRENT_VERSION
+        val defaultBefore = PipelineStep.DEFAULT_BEFORE_DAYS
+        val defaultMax = PipelineStep.DEFAULT_MAX_MESSAGES
+        val maxCap = PipelineValidator.MAX_MAX_MESSAGES
+        val defaultThreshold = PipelineStep.DEFAULT_DECISION_THRESHOLD
+        val minThreshold = PipelineValidator.MIN_DECISION_THRESHOLD
+        val maxThreshold = PipelineValidator.MAX_DECISION_THRESHOLD
+        append("## Deterministic Pipeline Block Catalog (version = $v)\n")
         append("Required Gmail tools are available. Whenever the request is a repeatable Gmail labeling, ")
         append("filtering, archiving, or mark-read workflow that fits these 5 blocks, set ")
         append("`\"execution_mode\": \"PIPELINE\"` and emit a valid linear `pipeline` JSON object:\n")
@@ -172,20 +179,28 @@ class GeminiSchedulePromptRefiner(
         append(" (optional filters over user labels only).\n")
         append("2. `gmail_fetch_messages` (produces `MESSAGES`): ")
         append(
-            """`{"type":"gmail_fetch_messages","before_days":1,"within_days":null,"only_inbox":true,""" +
-                """"exclude_user_labeled":true,"extra_query":null,"max_messages":200}`""",
+            """`{"type":"gmail_fetch_messages","before_days":$defaultBefore,"within_days":null,"only_inbox":true,""" +
+                """"exclude_user_labeled":true,"extra_query":null,"max_messages":$defaultMax}`""",
         )
-        append(" (defaults: `before_days=1`, `only_inbox=true`, `exclude_user_labeled=true`, `max_messages=200`, max 500).\n")
+        append(
+            " (defaults: `before_days=$defaultBefore`, `only_inbox=true`, `exclude_user_labeled=true`, " +
+                "`max_messages=$defaultMax`, max $maxCap).\n",
+        )
         append("3. `decision_filter_emails` (requires `MESSAGES`, produces `MESSAGES`): ")
-        append("""`{"type":"decision_filter_emails","instruction":"...","threshold":0.75}`""")
-        append(" (default `threshold=0.75`, range `0.01..0.99`).\n")
+        append("""`{"type":"decision_filter_emails","instruction":"...","threshold":$defaultThreshold}`""")
+        append(" (default `threshold=$defaultThreshold`, range `$minThreshold..$maxThreshold`).\n")
         append("4. `decision_choice_label` (requires `LABELS` and `MESSAGES`, produces `ASSIGNMENTS`): ")
-        append("""`{"type":"decision_choice_label","threshold":0.75,"label_descriptions":{},"instruction_hint":null}`""")
-        append(" (default `threshold=0.75`, single-select across fetched labels plus `other` fallback).\n")
+        append(
+            """`{"type":"decision_choice_label","threshold":$defaultThreshold,"label_descriptions":{},"instruction_hint":null}`""",
+        )
+        append(" (default `threshold=$defaultThreshold`, single-select across fetched labels plus `other` fallback).\n")
         append("5. `gmail_apply_labels` (requires `ASSIGNMENTS`, or `MESSAGES` with `archive`/`mark_read`/`add_label_names`; ")
         append("produces `REPORT`): ")
         append("""`{"type":"gmail_apply_labels","archive":true,"mark_read":false,"add_label_names":[]}`""")
-        append(" (defaults: `archive=true`, `mark_read=false`; `add_label_names` requires `LABELS` slot).\n")
+        append(
+            " (defaults: `archive=true`, `mark_read=false`; `add_label_names` requires `LABELS` slot and " +
+                "cannot be combined with `ASSIGNMENTS`).\n",
+        )
         append("Ordering rules: emit `gmail_fetch_labels` and `gmail_fetch_messages` before any block requiring ")
         append("`LABELS` or `MESSAGES`; never invent unknown block types or keys (e.g. `gmail_trash`).\n")
         append("Use `\"execution_mode\": \"PIPELINE\"` for repeatable Gmail classification/filtering/archiving/mark-read ")
