@@ -30,6 +30,10 @@ internal object AssistantScheduleToolDeclarations {
             put("schedule_kind", prompt.rule.spec.kind.name)
             put("timezone", prompt.rule.timezone.id)
             put("notify_mode", prompt.content.notifyMode.name)
+            put("execution_mode", prompt.content.executionMode.name)
+            prompt.content.pipeline?.let { pipeline ->
+                put("pipeline_summary", pipeline.summarizeSteps())
+            }
             put("status", prompt.state.status.name)
             put("consecutive_failures", prompt.state.consecutiveFailures)
             when (val spec = prompt.rule.spec) {

@@ -1,5 +1,6 @@
 package luna.assistant.schedule
 
+import luna.assistant.db.AssistantJson
 import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
@@ -35,6 +36,10 @@ class SqliteScheduledPromptRepository(
         val externalUserId = draft.owner.externalUserId.requireNonBlank("externalUserId")
         val title = draft.content.title.requireValidTitle()
         val prompt = draft.content.prompt.requireNonBlank("prompt")
+        val targetMode = draft.content.executionMode
+        val targetPipeline = draft.content.pipeline
+        validateModeAndPipeline(targetMode, targetPipeline)
+        val encodedPipeline = encodePipeline(targetPipeline)
         val nowMs = clock()
         val nextRunAtMs = requireInitialNextRun(draft.rule.spec, draft.rule.timezone, nowMs)
         val newId = UUID.randomUUID().toString()
@@ -57,6 +62,8 @@ class SqliteScheduledPromptRepository(
                 row[intervalMinutes] = fields.intervalMinutes
                 row[runAt] = fields.runAt
                 row[notifyMode] = draft.content.notifyMode.name
+                row[executionMode] = targetMode.name
+                row[pipelineJson] = encodedPipeline
                 row[status] = ScheduledPromptStatus.ACTIVE.name
                 row[nextRunAt] = nextRunAtMs
                 row[lastRunAt] = null
@@ -107,6 +114,21 @@ class SqliteScheduledPromptRepository(
             val mergedTitle = update.title?.requireValidTitle() ?: existing.content.title
             val mergedPrompt = update.prompt?.requireNonBlank("prompt") ?: existing.content.prompt
             val mergedNotify = update.notifyMode ?: existing.content.notifyMode
+            require(!(update.clearPipeline && update.pipeline != null)) {
+                "Cannot both set and clear pipeline"
+            }
+            val mergedMode = update.executionMode ?: existing.content.executionMode
+            val pipelineChanged = update.executionMode != null || update.pipeline != null || update.clearPipeline
+            val mergedPipeline =
+                when {
+                    update.clearPipeline -> null
+                    update.pipeline != null -> update.pipeline
+                    update.executionMode == ScheduleExecutionMode.PROMPT -> null
+                    else -> existing.content.pipeline
+                }
+            if (pipelineChanged) {
+                validateModeAndPipeline(mergedMode, mergedPipeline)
+            }
             val mergedSpec = update.spec ?: existing.rule.spec
             val mergedZone = update.timezone ?: existing.rule.timezone
             val targetStatus = update.status ?: existing.state.status
@@ -127,6 +149,10 @@ class SqliteScheduledPromptRepository(
                 row[title] = mergedTitle
                 row[prompt] = mergedPrompt
                 row[notifyMode] = mergedNotify.name
+                row[executionMode] = mergedMode.name
+                if (pipelineChanged) {
+                    row[pipelineJson] = encodePipeline(mergedPipeline)
+                }
                 row[scheduleKind] = mergedSpec.kind.name
                 row[timezone] = mergedZone.id
                 row[timeOfDay] = encoded.timeOfDay
@@ -354,4 +380,32 @@ class SqliteScheduledPromptRepository(
                 "title must be at most ${ScheduledPromptRepository.MAX_TITLE_LENGTH} characters"
             }
         }
+
+    private fun validateModeAndPipeline(
+        mode: ScheduleExecutionMode,
+        pipeline: ScheduledPipeline?,
+    ) {
+        when (mode) {
+            ScheduleExecutionMode.PROMPT -> {
+                require(pipeline == null) { "PROMPT executionMode must not include a pipeline" }
+            }
+
+            ScheduleExecutionMode.PIPELINE -> {
+                val nonNullPipeline = requireNotNull(pipeline) { "PIPELINE executionMode requires a valid pipeline" }
+                when (val result = PipelineValidator.validate(nonNullPipeline)) {
+                    PipelineValidationResult.Valid -> {
+                        Unit
+                    }
+
+                    is PipelineValidationResult.Invalid -> {
+                        throw IllegalArgumentException(
+                            "Invalid pipeline: ${result.reasons.joinToString("; ")}",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun encodePipeline(pipeline: ScheduledPipeline?): String? = pipeline?.let { AssistantJson.codec.encodeToString(ScheduledPipeline.serializer(), it) }
 }

@@ -102,6 +102,8 @@ data class ScheduleContent(
     val title: String,
     val prompt: String,
     val notifyMode: NotifyMode = NotifyMode.ALWAYS,
+    val executionMode: ScheduleExecutionMode = ScheduleExecutionMode.PROMPT,
+    val pipeline: ScheduledPipeline? = null,
 )
 
 data class ScheduleRule(
@@ -145,6 +147,9 @@ data class ScheduledPromptUpdate(
     val spec: ScheduleSpec? = null,
     val timezone: ZoneId? = null,
     val status: ScheduledPromptStatus? = null,
+    val executionMode: ScheduleExecutionMode? = null,
+    val pipeline: ScheduledPipeline? = null,
+    val clearPipeline: Boolean = false,
 )
 
 sealed interface DueScheduledPromptClaim {

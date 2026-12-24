@@ -109,6 +109,8 @@ object AssistantScheduledPromptsTable : Table("assistant_scheduled_prompts") {
     val intervalMinutes = integer("interval_minutes").nullable()
     val runAt = long("run_at").nullable()
     val notifyMode = varchar("notify_mode", 16).default("ALWAYS")
+    val executionMode = varchar("execution_mode", 16).default("PROMPT")
+    val pipelineJson = text("pipeline_json").nullable()
     val status = varchar("status", 16).index()
     val nextRunAt = long("next_run_at").nullable().index()
     val lastRunAt = long("last_run_at").nullable()
