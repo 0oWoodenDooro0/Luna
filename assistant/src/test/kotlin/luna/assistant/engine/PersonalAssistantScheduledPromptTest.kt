@@ -351,26 +351,25 @@ class PersonalAssistantScheduledPromptTest {
                                     put(
                                         "messageIds",
                                         buildJsonArray {
-                                            add(JsonPrimitive("m1"))
-                                            add(JsonPrimitive("m2"))
+                                            (1..21).forEach { add(JsonPrimitive("m$it")) }
                                         },
                                     )
                                 },
                             ),
                         )
-                    assertBlockedResult(blockedBatch, "Batch gmail_mark_read (>1 id) must be blocked at runtime")
+                    assertBlockedResult(blockedBatch, "Oversized batch gmail_mark_read (>20 ids) must be blocked at runtime")
 
-                    val allowedSingle =
+                    val allowedBatch =
                         executor(
                             GeminiInteractionFunctionCall(
                                 "a1",
                                 "mcp__luna__gmail_mark_read",
                                 buildJsonObject {
-                                    put("messageIds", buildJsonArray { add(JsonPrimitive("m1")) })
+                                    put("messageIds", buildJsonArray { (1..5).forEach { add(JsonPrimitive("m$it")) } })
                                 },
                             ),
                         )
-                    assertTrue(allowedSingle is ToolExecutionOutcome.Result, "Single-message gmail_mark_read must execute")
+                    assertTrue(allowedBatch is ToolExecutionOutcome.Result, "Bounded reversible gmail_mark_read batch (<=20) must execute")
 
                     InteractionExecutionResult.Success(
                         interactionId = "int-run",

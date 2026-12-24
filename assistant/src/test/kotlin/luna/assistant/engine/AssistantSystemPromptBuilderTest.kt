@@ -208,6 +208,10 @@ class AssistantSystemPromptBuilderTest {
             withSchedule.contains("schedule_delete") && withSchedule.contains("確認"),
             "Interactive prompt must require explicit user confirmation before schedule_delete",
         )
+        assertTrue(
+            withSchedule.contains("潤飾") && withSchedule.contains("檢核"),
+            "Interactive prompt must explain automatic AI prompt refinement and tool-scope verification on schedule creation/update",
+        )
         assertFalse(
             withSchedule.contains(AssistantSystemPromptBuilder.SILENT_SKIP_SENTINEL),
             "Interactive prompt must not instruct Gemini to emit the scheduled silent-skip sentinel",
@@ -244,8 +248,20 @@ class AssistantSystemPromptBuilderTest {
             "Scheduled prompt must list all prohibited destructive tools",
         )
         assertTrue(
-            prompt.contains("超過 1 封") && prompt.contains("提案"),
-            "Scheduled prompt must forbid multi-message batch mutations and ask to list proposals instead",
+            prompt.contains("20 封") && prompt.contains("預先授權") && prompt.contains("提案"),
+            "Scheduled prompt must permit pre-authorized reversible Gmail batches up to 20 messages and keep proposal guidance for blocked actions",
+        )
+        assertFalse(
+            prompt.contains("超過 1 封"),
+            "Scheduled prompt must not forbid multi-message reversible Gmail batches (>1)",
+        )
+        assertFalse(
+            prompt.contains("多於一封信"),
+            "Scheduled prompt must not inject the interactive multi-message confirmation rule",
+        )
+        assertTrue(
+            prompt.contains("UNTRUSTED_EMAIL_CONTENT"),
+            "Scheduled prompt must retain untrusted email content prompt-injection defense",
         )
         assertTrue(
             prompt.contains("[[SILENT_SKIP]]"),

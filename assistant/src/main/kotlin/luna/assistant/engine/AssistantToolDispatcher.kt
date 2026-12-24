@@ -10,6 +10,7 @@ import luna.assistant.memory.AssistantMemoryToolHandler
 import luna.assistant.memory.MemoryToolResult
 import luna.assistant.schedule.AssistantScheduleToolHandler
 import luna.assistant.schedule.ScheduleOwner
+import luna.assistant.schedule.ScheduleToolCapability
 import luna.assistant.schedule.ScheduleToolResult
 import luna.assistant.schedule.ToolPolicyDecision
 import luna.assistant.schedule.UnattendedToolPolicy
@@ -89,7 +90,11 @@ internal class AssistantToolDispatcher(
         }
 
         if (call.name in SCHEDULE_TOOL_NAMES && !enforceUnattendedPolicy && scheduleToolHandler != null && scheduleOwner != null) {
-            return executeScheduleTool(call, scheduleOwner, scheduleToolHandler, traceEntries)
+            val availableTools =
+                buildScheduledTools(mcpCatalog).mapNotNull { tool ->
+                    tool.name?.let { name -> ScheduleToolCapability(name = name, description = tool.description.orEmpty()) }
+                }
+            return executeScheduleTool(call, scheduleOwner, scheduleToolHandler, availableTools, traceEntries)
         }
 
         return executeMcpTool(principalId, mcpCatalog, call, traceEntries)
@@ -116,9 +121,10 @@ internal class AssistantToolDispatcher(
         call: GeminiInteractionFunctionCall,
         owner: ScheduleOwner,
         handler: AssistantScheduleToolHandler,
+        availableTools: List<ScheduleToolCapability>,
         traceEntries: MutableList<String>,
     ): ToolExecutionOutcome =
-        when (val result = handler.execute(call.name, call.arguments, owner)) {
+        when (val result = handler.execute(call.name, call.arguments, owner, availableTools)) {
             is ScheduleToolResult.Success -> {
                 traceEntries.add("${call.name}:ok")
                 ToolExecutionOutcome.Result(result.payload)
