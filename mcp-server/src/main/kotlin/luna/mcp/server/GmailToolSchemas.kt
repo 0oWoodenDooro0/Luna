@@ -10,6 +10,7 @@ import luna.gmail.GmailAccountStatus
 import luna.gmail.GmailAttachmentExtraction
 import luna.gmail.GmailAuthorizationLink
 import luna.gmail.GmailLabelSummary
+import luna.gmail.GmailLabelType
 import luna.gmail.GmailMessageDetail
 import luna.gmail.GmailMessageParser
 import luna.gmail.GmailMessageSearchResults
@@ -29,9 +30,6 @@ import java.time.format.DateTimeFormatter
  * Untrusted Email Content renderings — never as a raw structural field.
  */
 internal object GmailToolSchemas {
-    private const val USER_LABEL_TYPE = "user"
-    private const val SYSTEM_LABEL_TYPE = "system"
-
     // ---- schemas ----
 
     fun emptySchema(): JsonObject =
@@ -274,8 +272,8 @@ internal object GmailToolSchemas {
         buildJsonObject {
             put("status", "ok")
             put("count", labels.size)
-            put("user_count", labels.count { it.type.equals(USER_LABEL_TYPE, ignoreCase = true) })
-            put("system_count", labels.count { it.type.equals(SYSTEM_LABEL_TYPE, ignoreCase = true) })
+            put("user_count", labels.count { GmailLabelType.USER.matches(it.type) })
+            put("system_count", labels.count { GmailLabelType.SYSTEM.matches(it.type) })
             putJsonArray("labels") { labels.forEach { add(labelToJson(it)) } }
         }
 

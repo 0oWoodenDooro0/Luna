@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import luna.gmail.GmailLabelSummary
 import luna.gmail.GmailMessageParser
 import luna.gmail.UNTRUSTED_EMAIL_CONTENT_CLOSE
 import luna.gmail.UNTRUSTED_EMAIL_CONTENT_OPEN
@@ -257,6 +258,29 @@ class GmailToolSchemaBoundaryTest {
             assertNoSpoofOutsideUntrustedRegions(output.text)
             assertBalancedDelimiters(output.text)
         }
+
+    @Test
+    fun `labelsToJson counts user and system labels across mixed-case unknown and null wire types`() {
+        fun label(
+            id: String,
+            type: String?,
+        ) = GmailLabelSummary(id = id, name = id, type = type, messageCount = null, unreadCount = null)
+        val labels =
+            listOf(
+                label("L1", "user"),
+                label("L2", "USER"),
+                label("SYS_1", "system"),
+                label("SYS_2", "SYSTEM"),
+                label("X1", "bogus"),
+                label("N1", null),
+            )
+
+        val payload = Json.parseToJsonElement(GmailToolSchemas.labelsToJson(labels).toString()).jsonObject
+
+        assertEquals("6", payload["count"]!!.jsonPrimitive.content, "count must include every label regardless of type")
+        assertEquals("2", payload["user_count"]!!.jsonPrimitive.content, "user_count must match user/USER case-insensitively only")
+        assertEquals("2", payload["system_count"]!!.jsonPrimitive.content, "system_count must match system/SYSTEM case-insensitively only")
+    }
 
     private fun handler(): McpProtocolHandler =
         McpProtocolHandler(

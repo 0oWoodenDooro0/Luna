@@ -83,7 +83,7 @@ class ScheduledPipelineExecutor(
                 is GmailMcpResult.AuthorizationRequired -> return authRequiredOutcome(prompt.content.title, res.authorizationUrl)
                 is GmailMcpResult.Failure -> return ScheduledPromptRunOutcome.Failed(res.reason)
             }
-        val userLabels = allLabels.filter { it.type.equals(USER_LABEL_TYPE, ignoreCase = true) }
+        val userLabels = allLabels.filter { it.isUserLabel }
         ctx.allUserLabelIds = userLabels.mapTo(mutableSetOf()) { it.id }
 
         val includeSet =
@@ -450,7 +450,6 @@ class ScheduledPipelineExecutor(
     companion object {
         const val OTHER_CHOICE_KEY = PipelineDecisionEvaluator.OTHER_CHOICE_KEY
         const val MAX_FETCH_PAGES = 50
-        private const val USER_LABEL_TYPE = "user"
         private const val USER_LABEL_ID_PREFIX = "Label_"
         private const val INBOX_LABEL_ID = "INBOX"
         private const val UNREAD_LABEL_ID = "UNREAD"

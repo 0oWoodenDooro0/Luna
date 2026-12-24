@@ -18,7 +18,9 @@ internal data class GmailPipelineLabel(
     val id: String,
     val name: String,
     val type: String,
-)
+) {
+    val isUserLabel: Boolean get() = type.equals(GmailPipelineMcpGateway.LABEL_TYPE_USER, ignoreCase = true)
+}
 
 internal data class GmailPipelineMessage(
     val id: String,
@@ -281,6 +283,12 @@ internal class GmailPipelineMcpGateway(
         const val DEFAULT_SEARCH_PAGE_SIZE = 50
         const val UNTRUSTED_EMAIL_CONTENT_OPEN = "<<<UNTRUSTED_EMAIL_CONTENT>>>"
         const val UNTRUSTED_EMAIL_CONTENT_CLOSE = "<<<END_UNTRUSTED_EMAIL_CONTENT>>>"
+
+        /**
+         * Mirrors `luna.gmail.GmailLabelType.USER.wireValue` across the decoupled MCP JSON
+         * boundary so `:assistant` stays decoupled from `:libs:gmail`.
+         */
+        const val LABEL_TYPE_USER = "user"
         private const val STATUS_OK = "ok"
         private const val STATUS_AUTHORIZATION_REQUIRED = "authorization_required"
 

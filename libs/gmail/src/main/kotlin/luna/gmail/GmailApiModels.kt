@@ -15,6 +15,26 @@ object GmailLabels {
     const val STARRED = "STARRED"
 }
 
+/** Gmail label `type` wire values returned by the Gmail REST API v1 (`"user"` / `"system"`). */
+enum class GmailLabelType(
+    val wireValue: String,
+) {
+    USER("user"),
+    SYSTEM("system"),
+    ;
+
+    fun matches(rawType: String?): Boolean = rawType.equals(wireValue, ignoreCase = true)
+
+    companion object {
+        fun fromWire(rawType: String?): GmailLabelType? =
+            when {
+                USER.matches(rawType) -> USER
+                SYSTEM.matches(rawType) -> SYSTEM
+                else -> null
+            }
+    }
+}
+
 /** One metadata-hydrated message entry returned by the search tool. */
 data class GmailMessageSummary(
     val id: String,
