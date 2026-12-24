@@ -1,7 +1,5 @@
 package luna.assistant.schedule
 
-import kotlinx.serialization.json.JsonObject
-
 /** Result of evaluating a tool invocation under [UnattendedToolPolicy]. */
 sealed interface ToolPolicyDecision {
     data object Allowed : ToolPolicyDecision
@@ -34,11 +32,9 @@ object UnattendedToolPolicy {
     fun isToolAllowedInDeclarations(toolName: String): Boolean = !isDisallowedName(toolName)
 
     /** Evaluates whether a specific tool call is permitted during an unattended scheduled run. */
-    @Suppress("UNUSED_PARAMETER")
     fun evaluateCall(
         exposedToolName: String,
         originalToolName: String?,
-        arguments: JsonObject,
     ): ToolPolicyDecision {
         if (isDisallowedName(exposedToolName) || (originalToolName != null && isDisallowedName(originalToolName))) {
             return ToolPolicyDecision.Blocked(

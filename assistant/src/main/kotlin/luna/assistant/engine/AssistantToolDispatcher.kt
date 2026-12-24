@@ -80,7 +80,7 @@ internal class AssistantToolDispatcher(
     ): ToolExecutionOutcome {
         if (enforceUnattendedPolicy) {
             val originalName = mcpCatalog.resolve(call.name)?.originalToolName
-            val decision = UnattendedToolPolicy.evaluateCall(call.name, originalName, call.arguments)
+            val decision = UnattendedToolPolicy.evaluateCall(call.name, originalName)
             if (decision is ToolPolicyDecision.Blocked) {
                 logger.warn(
                     "status=DEGRADED unattended tool call blocked for principal={} tool={}: {}",
