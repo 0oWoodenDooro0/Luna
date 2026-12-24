@@ -4,6 +4,7 @@ import dev.socialpeek.model.Platform
 import kotlinx.coroutines.runBlocking
 import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -132,8 +133,93 @@ class PreviewSettingsStorageTest {
                     storage.isGuildEnabled(guildId)
                 }
                 assertFailsWith<IllegalStateException> {
+                    storage.getSettings(guildId)
+                }
+                assertFailsWith<IllegalStateException> {
                     storage.setGuildEnabled(guildId, false)
                 }
             }
+        }
+
+    @Test
+    fun `getSettings serves cached snapshot and ignores external database mutations`() =
+        runBlocking {
+            val runtime = createTestRuntime()
+            val storage = PreviewSettingsStorage(runtime)
+            val guildId = "guild_cache_hit"
+
+            val first = storage.getSettings(guildId)
+            assertTrue(first.enabled, "Fresh guild should default to enabled")
+            assertTrue(
+                storage.cacheSize() >= 1,
+                "Reading settings should populate the snapshot cache",
+            )
+
+            // Simulate an external writer mutating the row behind the storage cache.
+            runtime.write {
+                GuildPreviewSettingsTable.insert {
+                    it[GuildPreviewSettingsTable.guildId] = guildId
+                    it[GuildPreviewSettingsTable.enabled] = false
+                    it[GuildPreviewSettingsTable.disabledPlatforms] = ""
+                    it[GuildPreviewSettingsTable.cleanUrlEnabled] = true
+                    it[GuildPreviewSettingsTable.webhookReplaceEnabled] = true
+                }
+            }
+
+            val second = storage.getSettings(guildId)
+            assertTrue(
+                second.enabled,
+                "Cache hit must serve the stored snapshot without re-querying the database",
+            )
+        }
+
+    @Test
+    fun `all setters write through to the cached snapshot immediately`() =
+        runBlocking {
+            val runtime = createTestRuntime()
+            val storage = PreviewSettingsStorage(runtime)
+            val guildId = "guild_write_through"
+
+            storage.getSettings(guildId)
+            val sizeAfterPrime = storage.cacheSize()
+
+            storage.setGuildEnabled(guildId, false)
+            assertFalse(storage.getSettings(guildId).enabled, "setGuildEnabled must write through to cache")
+
+            storage.setPlatformEnabled(guildId, Platform.X, false)
+            assertTrue(
+                storage.getSettings(guildId).disabledPlatforms.contains(Platform.X),
+                "setPlatformEnabled must write through to cache",
+            )
+
+            storage.setCleanUrlEnabled(guildId, false)
+            assertFalse(storage.getSettings(guildId).cleanUrlEnabled, "setCleanUrlEnabled must write through to cache")
+
+            storage.setWebhookReplaceEnabled(guildId, false)
+            assertFalse(
+                storage.getSettings(guildId).webhookReplaceEnabled,
+                "setWebhookReplaceEnabled must write through to cache",
+            )
+
+            assertTrue(
+                storage.cacheSize() <= sizeAfterPrime,
+                "Setters must update the existing cache entry instead of growing the cache",
+            )
+        }
+
+    @Test
+    fun `settings cache stays bounded at MAX_CACHE_ENTRIES`() =
+        runBlocking {
+            val runtime = createTestRuntime()
+            val storage = PreviewSettingsStorage(runtime)
+
+            repeat(PreviewSettingsStorage.MAX_CACHE_ENTRIES + 50) {
+                storage.getSettings("guild_bound_$it")
+            }
+
+            assertTrue(
+                storage.cacheSize() <= PreviewSettingsStorage.MAX_CACHE_ENTRIES,
+                "Snapshot cache must evict eldest entries beyond ${PreviewSettingsStorage.MAX_CACHE_ENTRIES}",
+            )
         }
 }

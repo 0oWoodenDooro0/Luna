@@ -73,23 +73,20 @@ class PreviewCommand(
 
         when (subCommandName) {
             "status" -> {
-                val guildEnabled = storage.isGuildEnabled(guildId)
-                val disabled = storage.getDisabledPlatforms(guildId)
-                val cleanUrlEnabled = storage.isCleanUrlEnabled(guildId)
-                val webhookReplaceEnabled = storage.isWebhookReplaceEnabled(guildId)
+                val settings = storage.getSettings(guildId)
 
                 val platforms = Platform.entries.filter { it != Platform.GENERIC }
 
                 val statusLines =
                     platforms.joinToString("\n") { platform ->
-                        val isEnabled = guildEnabled && !disabled.contains(platform)
+                        val isEnabled = settings.isPlatformEnabled(platform)
                         val icon = if (isEnabled) "✅" else "❌"
                         "- $icon **${platform.displayName}**"
                     }
 
-                val totalStatus = if (guildEnabled) "✅ 開啟" else "❌ 停用"
-                val cleanUrlStatus = if (cleanUrlEnabled) "✅ 開啟" else "❌ 關閉"
-                val webhookStatus = if (webhookReplaceEnabled) "✅ 開啟" else "❌ 關閉"
+                val totalStatus = if (settings.enabled) "✅ 開啟" else "❌ 停用"
+                val cleanUrlStatus = if (settings.cleanUrlEnabled) "✅ 開啟" else "❌ 關閉"
+                val webhookStatus = if (settings.webhookReplaceEnabled) "✅ 開啟" else "❌ 關閉"
                 response.respond {
                     content =
                         """
