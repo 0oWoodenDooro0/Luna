@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
 import java.io.File
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -452,6 +453,83 @@ class UnattendedToolPolicyTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `guardrail descriptors stay consistent with actual policy enforcement`() {
+        // Descriptor surface must reflect the real guardrail vocabulary.
+        assertTrue(
+            UnattendedToolPolicy.allBlockedPatterns.containsAll(
+                listOf("delete_*", "remove_*", "memory_forget", "gmail_trash", "gmail_disconnect", "schedule_*"),
+            ),
+            "allBlockedPatterns must cover destructive segments, blocked exact names and schedule prefix, got ${UnattendedToolPolicy.allBlockedPatterns}",
+        )
+        assertTrue(
+            UnattendedToolPolicy.reversibleGmailTriageTools.containsAll(
+                listOf("gmail_create_label", "gmail_mark_read", "gmail_archive", "gmail_untrash"),
+            ),
+            "reversibleGmailTriageTools must cover reversible mutation tools plus gmail_create_label, got ${UnattendedToolPolicy.reversibleGmailTriageTools}",
+        )
+
+        // Every reversible tool must actually be allowed in declarations and single-message calls.
+        for (tool in UnattendedToolPolicy.reversibleGmailTriageTools) {
+            assertTrue(
+                UnattendedToolPolicy.isToolAllowedInDeclarations(tool),
+                "Reversible tool '$tool' listed for unattended triage must be allowed in declarations",
+            )
+            assertTrue(
+                UnattendedToolPolicy.evaluateCall(tool, null, buildJsonObject {}) is ToolPolicyDecision.Allowed,
+                "Reversible tool '$tool' must be allowed by evaluateCall",
+            )
+        }
+
+        // Every blocked pattern (wildcard resolved to a concrete name) must actually be blocked.
+        for (pattern in UnattendedToolPolicy.allBlockedPatterns) {
+            val concreteName = pattern.replace("*", "sample")
+            assertFalse(
+                UnattendedToolPolicy.isToolAllowedInDeclarations(concreteName),
+                "Declaration '$concreteName' derived from blocked pattern '$pattern' must be blocked",
+            )
+            assertTrue(
+                UnattendedToolPolicy.evaluateCall(concreteName, null, buildJsonObject {}) is ToolPolicyDecision.Blocked,
+                "Tool '$concreteName' derived from blocked pattern '$pattern' must be blocked by evaluateCall",
+            )
+        }
+    }
+
+    @Test
+    fun `formatCodeList wraps items in backticks joining with separator and lastSeparator before final item`() {
+        assertEquals("", UnattendedToolPolicy.formatCodeList(emptyList()), "Empty list must format as empty string")
+        assertEquals(
+            "`only`",
+            UnattendedToolPolicy.formatCodeList(listOf("only")),
+            "Single item must be a lone backticked entry without separators",
+        )
+        assertEquals(
+            "`a`, `b`",
+            UnattendedToolPolicy.formatCodeList(listOf("a", "b")),
+            "Two items must use the default ', ' separator before both",
+        )
+        assertEquals(
+            "`a`, `b`, `c`",
+            UnattendedToolPolicy.formatCodeList(listOf("a", "b", "c")),
+            "Three items must join every boundary with the default separator",
+        )
+        assertEquals(
+            "`delete_*`、`remove_*`",
+            UnattendedToolPolicy.formatCodeList(listOf("delete_*", "remove_*"), separator = "、"),
+            "Custom separator must replace the default between all items",
+        )
+        assertEquals(
+            "`a`, `b`, and `c`",
+            UnattendedToolPolicy.formatCodeList(listOf("a", "b", "c"), lastSeparator = ", and "),
+            "Custom lastSeparator must appear only before the final item",
+        )
+        assertEquals(
+            "`a`、`b`、`c`、`d`",
+            UnattendedToolPolicy.formatCodeList(listOf("a", "b", "c", "d"), separator = "、", lastSeparator = "、"),
+            "Custom separator and lastSeparator may coincide",
+        )
     }
 
     private data class ToolMatrixEntry(

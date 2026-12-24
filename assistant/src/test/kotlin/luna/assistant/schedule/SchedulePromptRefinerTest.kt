@@ -137,6 +137,42 @@ class SchedulePromptRefinerTest {
         }
 
     @Test
+    fun `refineAndVerify derives guardrail blocked and reversible tool lists from policy descriptors`() =
+        runTest {
+            var capturedBody = ""
+            val refiner =
+                refinerResponding(
+                    responseText = geminiSuccessPayload("""{"compatible": true, "refined_prompt": "整理信件"}"""),
+                    onRequestBody = { capturedBody = it },
+                )
+
+            refiner.refineAndVerify(
+                SchedulePromptRefinementRequest(
+                    title = "收件匣整理",
+                    prompt = "幫我整理昨天的信",
+                    availableTools = listOf(ScheduleToolCapability("mcp__luna__gmail_archive", "Archive")),
+                ),
+            )
+
+            for (pattern in UnattendedToolPolicy.allBlockedPatterns) {
+                assertTrue(
+                    capturedBody.contains(pattern),
+                    "Refiner request must list blocked pattern '$pattern' from UnattendedToolPolicy.allBlockedPatterns",
+                )
+            }
+            for (tool in UnattendedToolPolicy.reversibleGmailTriageTools) {
+                assertTrue(
+                    capturedBody.contains(tool),
+                    "Refiner request must list reversible tool '$tool' from UnattendedToolPolicy.reversibleGmailTriageTools",
+                )
+            }
+            assertTrue(
+                capturedBody.contains("${UnattendedToolPolicy.MAX_UNATTENDED_GMAIL_BATCH_SIZE} messages per batch call"),
+                "Refiner request must state the unattended Gmail batch cap from UnattendedToolPolicy",
+            )
+        }
+
+    @Test
     fun `refineAndVerify degrades gracefully on HTTP errors, malformed JSON, and missing required fields`() =
         runTest {
             val request =

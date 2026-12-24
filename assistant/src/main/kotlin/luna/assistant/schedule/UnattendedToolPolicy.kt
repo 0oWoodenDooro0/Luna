@@ -46,7 +46,39 @@ object UnattendedToolPolicy {
             "gmail_modify_labels",
             "gmail_untrash",
         )
+    private val REVERSIBLE_GMAIL_NON_BATCH_TOOLS = setOf("gmail_create_label")
     private val MESSAGE_ID_ARRAY_KEYS = listOf("messageIds", "message_ids")
+
+    /** Wildcard patterns (e.g. `delete_*`) covering every blocked destructive segment. */
+    val destructiveSegmentPatterns: List<String> = BLOCKED_DESTRUCTIVE_SEGMENTS.map { "${it}_*" }
+
+    /** Wildcard patterns (e.g. `schedule_*`) covering every blocked tool-name prefix. */
+    val blockedPrefixPatterns: List<String> = BLOCKED_PREFIXES.map { "$it*" }
+
+    /** Destructive wildcard patterns plus blocked exact tool names, for guardrail messaging. */
+    val blockedDestructivePatterns: List<String> = destructiveSegmentPatterns + BLOCKED_EXACT_NAMES
+
+    /** Every blocked pattern (destructive wildcards, exact names, and prefix wildcards). */
+    val allBlockedPatterns: List<String> = blockedDestructivePatterns + blockedPrefixPatterns
+
+    /** Reversible Gmail triage tools pre-authorized for unattended scheduled runs. */
+    val reversibleGmailTriageTools: List<String> = (GMAIL_MUTATION_TOOLS + REVERSIBLE_GMAIL_NON_BATCH_TOOLS).toList()
+
+    /**
+     * Formats [items] as backticked code spans joined by [separator], using [lastSeparator]
+     * before the final item when provided. Returns `""` for an empty list and a lone backticked
+     * entry for a single item.
+     */
+    fun formatCodeList(
+        items: List<String>,
+        separator: String = ", ",
+        lastSeparator: String = separator,
+    ): String {
+        if (items.isEmpty()) return ""
+        if (items.size == 1) return "`${items.single()}`"
+        val formatted = items.map { "`$it`" }
+        return formatted.dropLast(1).joinToString(separator) + lastSeparator + formatted.last()
+    }
 
     /** Returns `true` if [toolName] may be declared to Gemini during an unattended scheduled run. */
     fun isToolAllowedInDeclarations(toolName: String): Boolean = !isDisallowedName(toolName)

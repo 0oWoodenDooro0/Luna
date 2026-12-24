@@ -1,6 +1,7 @@
 package luna.assistant.engine
 
 import luna.assistant.schedule.NotifyMode
+import luna.assistant.schedule.UnattendedToolPolicy
 import org.junit.jupiter.api.Test
 import java.time.ZoneId
 import kotlin.test.assertFalse
@@ -220,6 +221,57 @@ class AssistantSystemPromptBuilderTest {
             withSchedule.contains(AssistantSystemPromptBuilder.SILENT_SKIP_SENTINEL),
             "Interactive prompt must not instruct Gemini to emit the scheduled silent-skip sentinel",
         )
+    }
+
+    @Test
+    fun `scheduled prompt lists every blocked pattern and reversible gmail triage tool from policy descriptors`() {
+        val builder =
+            AssistantSystemPromptBuilder(
+                timezone = ZoneId.of("Asia/Taipei"),
+                clockMs = { 1_700_000_000_000L },
+            )
+
+        val prompt =
+            builder.build(
+                hasLedgerTools = true,
+                hasGmailTools = true,
+                scheduledRunContext = ScheduledRunPromptContext(title = "每日收件匣整理", notifyMode = NotifyMode.ALWAYS),
+            )
+
+        for (pattern in UnattendedToolPolicy.allBlockedPatterns) {
+            assertTrue(
+                prompt.contains(pattern),
+                "Scheduled prompt must list blocked pattern '$pattern' from UnattendedToolPolicy.allBlockedPatterns",
+            )
+        }
+        for (tool in UnattendedToolPolicy.reversibleGmailTriageTools) {
+            assertTrue(
+                prompt.contains(tool),
+                "Scheduled prompt must list pre-authorized reversible tool '$tool' from UnattendedToolPolicy.reversibleGmailTriageTools",
+            )
+        }
+        assertTrue(
+            prompt.contains("預先授權") && prompt.contains("20 封") && prompt.contains("message_ids` <= 20") && prompt.contains("分批執行"),
+            "Scheduled prompt must keep pre-authorization, 20-message cap, message_ids <= 20 and batch-splitting guidance",
+        )
+    }
+
+    @Test
+    fun `interactive prompt lists every destructive segment pattern from policy descriptors`() {
+        val builder =
+            AssistantSystemPromptBuilder(
+                timezone = ZoneId.of("Asia/Taipei"),
+                clockMs = { 1_700_000_000_000L },
+            )
+
+        val prompt = builder.build(displayName = "Alice")
+
+        for (pattern in UnattendedToolPolicy.destructiveSegmentPatterns) {
+            assertTrue(
+                prompt.contains(pattern),
+                "Interactive prompt must list destructive pattern '$pattern' from UnattendedToolPolicy.destructiveSegmentPatterns",
+            )
+        }
     }
 
     @Test

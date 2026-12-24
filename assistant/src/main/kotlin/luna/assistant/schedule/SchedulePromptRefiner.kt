@@ -148,14 +148,23 @@ class GeminiSchedulePromptRefiner(
         append("## Unattended Execution Guardrails\n")
         append("- Pure reminders, summaries, or text outputs that do not require unavailable external tools ")
         append("ARE compatible.\n")
-        append("- When Gmail organization tools are present in the available list above, reversible Gmail ")
-        append("triage (search, read, list/create labels, modify labels, archive/unarchive, mark read/unread, ")
-        append("star/unstar, untrash) IS compatible up to ")
+        append("- When Gmail organization tools are present in the available list above, reversible ")
+        append(
+            "Gmail triage (search, read, list labels, plus " +
+                UnattendedToolPolicy.formatCodeList(UnattendedToolPolicy.reversibleGmailTriageTools) +
+                ") IS compatible up to ",
+        )
         append(UnattendedToolPolicy.MAX_UNATTENDED_GMAIL_BATCH_SIZE)
         append(" messages per batch call.\n")
-        append("- Sending emails, creating drafts, permanent deletion, `gmail_trash`, `gmail_disconnect`, ")
-        append("`delete_*`, `remove_*`, `memory_forget`, and `schedule_*` are NEVER available during ")
-        append("unattended scheduled runs.\n")
+        append("- Sending emails, creating drafts, permanent deletion, ")
+        append(
+            UnattendedToolPolicy.formatCodeList(
+                UnattendedToolPolicy.allBlockedPatterns,
+                separator = ", ",
+                lastSeparator = ", and ",
+            ),
+        )
+        append(" are NEVER available during unattended scheduled runs.\n")
         append("- Any action requiring a service/capability not present in the available tools list ")
         append("(for example calendar editing, sending messages/emails, web posting, or deleting records) ")
         append("is incompatible.\n\n")
