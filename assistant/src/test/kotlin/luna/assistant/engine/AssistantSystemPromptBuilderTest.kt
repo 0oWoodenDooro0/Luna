@@ -182,14 +182,23 @@ class AssistantSystemPromptBuilderTest {
             withoutSchedule.contains("schedule_create"),
             "Prompt must not advertise schedule_create when hasScheduleTools is false",
         )
+        assertFalse(
+            withoutSchedule.contains("schedule_run_now"),
+            "Prompt must not advertise schedule_run_now when hasScheduleTools is false",
+        )
 
         val withSchedule = builder.build(displayName = "Alice", hasScheduleTools = true)
         assertTrue(
             withSchedule.contains("schedule_create") &&
                 withSchedule.contains("schedule_list") &&
                 withSchedule.contains("schedule_update") &&
-                withSchedule.contains("schedule_delete"),
-            "Interactive prompt with schedule tools must document all four schedule_* tools",
+                withSchedule.contains("schedule_delete") &&
+                withSchedule.contains("schedule_run_now"),
+            "Interactive prompt with schedule tools must document all five schedule_* tools",
+        )
+        assertTrue(
+            withSchedule.contains("立即") && withSchedule.contains("schedule_list"),
+            "Interactive prompt must explain that schedule_run_now runs immediately and point to schedule_list for lookup",
         )
         assertTrue(
             withSchedule.contains("ALWAYS") && withSchedule.contains("CONDITIONAL") && withSchedule.contains("有事項才通知"),
@@ -245,6 +254,10 @@ class AssistantSystemPromptBuilderTest {
         assertFalse(
             prompt.contains("schedule_create"),
             "Scheduled prompt must not advertise interactive schedule_create instructions",
+        )
+        assertFalse(
+            prompt.contains("schedule_run_now"),
+            "Scheduled prompt must not advertise interactive schedule_run_now instructions",
         )
     }
 

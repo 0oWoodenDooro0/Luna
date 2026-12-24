@@ -33,6 +33,7 @@ import luna.assistant.memory.TokenCalibration
 import luna.assistant.schedule.AssistantScheduleToolHandler
 import luna.assistant.schedule.ScheduledPromptRepository
 import luna.assistant.schedule.ScheduledPromptRunner
+import luna.assistant.schedule.ScheduledPromptTrigger
 import luna.assistant.schedule.SqliteScheduledPromptRepository
 import luna.config.EnvReader
 import luna.gemini.GeminiEmbeddingClient
@@ -40,6 +41,7 @@ import luna.gemini.GeminiHttpClientFactory
 import luna.gemini.GeminiInteractionClient
 import org.slf4j.LoggerFactory
 import java.io.Closeable
+import java.util.concurrent.atomic.AtomicReference
 import io.ktor.client.engine.cio.CIO as ClientCIO
 import io.ktor.server.cio.CIO as ServerCIO
 
@@ -54,6 +56,7 @@ class AssistantRuntime(
     val engine: PersonalAssistantEngine,
     val scheduledPromptRepository: ScheduledPromptRepository,
     val scheduledPromptRunner: ScheduledPromptRunner,
+    val scheduleToolHandler: AssistantScheduleToolHandler,
     private val backgroundScope: CoroutineScope,
     private val ownedCloseables: List<AutoCloseable>,
 ) : Closeable {
@@ -175,10 +178,15 @@ object AssistantBootstrap {
                     sqlite = database.sqlite,
                     maxActivePerPrincipal = config.maxScheduledPrompts,
                 )
+            val runnerRef = AtomicReference<ScheduledPromptTrigger?>(null)
             val scheduleToolHandler =
                 AssistantScheduleToolHandler(
                     repository = scheduledPromptRepository,
                     defaultTimezone = config.timezone,
+                    manualTrigger =
+                        ScheduledPromptTrigger {
+                            runnerRef.get()?.triggerNow(it) == true
+                        },
                 )
             val engine =
                 PersonalAssistantEngine(
@@ -225,6 +233,7 @@ object AssistantBootstrap {
                     scope = backgroundScope,
                     pollIntervalMs = config.schedulerPollIntervalSeconds * 1_000L,
                 )
+            runnerRef.set(scheduledPromptRunner)
             if (startScheduler) {
                 scheduledPromptRunner.start()
             }
@@ -237,6 +246,7 @@ object AssistantBootstrap {
                 engine = engine,
                 scheduledPromptRepository = scheduledPromptRepository,
                 scheduledPromptRunner = scheduledPromptRunner,
+                scheduleToolHandler = scheduleToolHandler,
                 backgroundScope = backgroundScope,
                 ownedCloseables = ownedCloseables.toList(),
             )

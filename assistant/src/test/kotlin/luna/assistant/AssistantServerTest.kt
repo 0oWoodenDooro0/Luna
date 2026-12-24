@@ -11,8 +11,11 @@ import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import luna.assistant.config.AssistantConfig
 import luna.assistant.line.LineEventDispatcher
 import luna.assistant.line.LineWebhookEvent
@@ -21,6 +24,7 @@ import luna.assistant.schedule.ScheduleContent
 import luna.assistant.schedule.ScheduleOwner
 import luna.assistant.schedule.ScheduleRule
 import luna.assistant.schedule.ScheduleSpec
+import luna.assistant.schedule.ScheduleToolResult
 import luna.assistant.schedule.ScheduledPromptDraft
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -132,6 +136,45 @@ class AssistantServerTest {
         } finally {
             runtime.close()
         }
+    }
+
+    @Test
+    fun `bootstrap wires scheduleToolHandler manual trigger to scheduledPromptRunner lifecycle`(
+        @TempDir tempDir: Path,
+    ) = runTest {
+        val runtime = AssistantBootstrap.build(buildConfig(tempDir), startScheduler = false)
+        val owner = ScheduleOwner("user-1", "line", "U123")
+        val created =
+            runtime.scheduledPromptRepository.create(
+                ScheduledPromptDraft(
+                    owner = owner,
+                    content = ScheduleContent("早安", "早安提醒"),
+                    rule = ScheduleRule(ScheduleSpec.Daily(LocalTime.of(8, 0)), ZoneId.of("Asia/Taipei")),
+                ),
+            )
+
+        val openResult =
+            runtime.scheduleToolHandler.execute(
+                toolName = "schedule_run_now",
+                arguments = buildJsonObject { put("schedule_id", created.id) },
+                owner = owner,
+            )
+        assertTrue(openResult is ScheduleToolResult.Success, "Open runtime must queue manual runs, got $openResult")
+        assertEquals(
+            true,
+            (openResult as ScheduleToolResult.Success).payload["queued"]?.jsonPrimitive?.booleanOrNull,
+            "Open runtime manual run must report queued=true",
+        )
+
+        runtime.close()
+
+        val closedResult =
+            runtime.scheduleToolHandler.execute(
+                toolName = "schedule_run_now",
+                arguments = buildJsonObject { put("schedule_id", created.id) },
+                owner = owner,
+            )
+        assertTrue(closedResult is ScheduleToolResult.Failure, "Closed runtime must reject manual runs, got $closedResult")
     }
 
     @Test

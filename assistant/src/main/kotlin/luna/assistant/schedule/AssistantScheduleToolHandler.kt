@@ -30,8 +30,8 @@ sealed interface ScheduleToolResult {
 }
 
 /**
- * Gemini function-tool surface for managing [ScheduledPrompt] records via natural language:
- * `schedule_create`, `schedule_list`, `schedule_update`, and `schedule_delete`.
+ * Gemini function-tool surface for managing and manually firing [ScheduledPrompt] records:
+ * `schedule_create`, `schedule_list`, `schedule_update`, `schedule_delete`, and `schedule_run_now`.
  * Every call is strictly scoped to [ScheduleOwner] and fails open with `WARN` `status=DEGRADED`
  * logs on storage errors.
  */
@@ -39,6 +39,7 @@ class AssistantScheduleToolHandler(
     private val repository: ScheduledPromptRepository,
     private val defaultTimezone: ZoneId = DEFAULT_TIMEZONE,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val manualTrigger: ScheduledPromptTrigger? = null,
 ) {
     fun toolDeclarations(): List<GeminiInteractionTool> = AssistantScheduleToolDeclarations.all()
 
@@ -64,6 +65,7 @@ class AssistantScheduleToolHandler(
             TOOL_SCHEDULE_LIST -> listSchedules(normalizedOwner)
             TOOL_SCHEDULE_UPDATE -> updateSchedule(arguments, normalizedOwner)
             TOOL_SCHEDULE_DELETE -> deleteSchedule(arguments, normalizedOwner)
+            TOOL_SCHEDULE_RUN_NOW -> runScheduleNow(arguments, normalizedOwner)
             else -> ScheduleToolResult.Failure("unknown tool '$toolName'")
         }
     }
@@ -163,6 +165,28 @@ class AssistantScheduleToolHandler(
             buildJsonObject {
                 put("schedule_id", scheduleId)
                 put("deleted", deleted)
+            }
+        }
+
+    private suspend fun runScheduleNow(
+        arguments: JsonObject,
+        owner: ScheduleOwner,
+    ): ScheduleToolResult =
+        runToolAction(TOOL_SCHEDULE_RUN_NOW, owner.assistantUserId) {
+            val scheduleId = arguments.requireNonBlank("schedule_id")
+            val existing =
+                repository.findById(owner.assistantUserId, scheduleId)
+                    ?: throw IllegalArgumentException("scheduled prompt '$scheduleId' not found")
+            val trigger = manualTrigger ?: throw IllegalStateException("immediate schedule execution is not available")
+            if (!trigger.triggerNow(existing)) {
+                throw IllegalStateException("failed to queue immediate execution for scheduled prompt '$scheduleId'")
+            }
+            buildJsonObject {
+                put("schedule_id", existing.id)
+                put("title", existing.content.title)
+                put("status", existing.state.status.name)
+                put("notify_mode", existing.content.notifyMode.name)
+                put("queued", true)
             }
         }
 
@@ -318,6 +342,7 @@ class AssistantScheduleToolHandler(
         const val TOOL_SCHEDULE_LIST = "schedule_list"
         const val TOOL_SCHEDULE_UPDATE = "schedule_update"
         const val TOOL_SCHEDULE_DELETE = "schedule_delete"
+        const val TOOL_SCHEDULE_RUN_NOW = "schedule_run_now"
         val DEFAULT_TIMEZONE: ZoneId = ZoneId.of("Asia/Taipei")
 
         private val TIMING_FIELDS = setOf("time_of_day", "days_of_week", "day_of_month", "interval_minutes", "run_at")

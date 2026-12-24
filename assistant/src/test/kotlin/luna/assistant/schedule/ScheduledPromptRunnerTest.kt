@@ -84,9 +84,7 @@ class ScheduledPromptRunnerTest {
         private val failureCounts = mutableMapOf<String, Int>()
         private val promptsById = mutableMapOf<String, ScheduledPrompt>()
 
-        fun seed(vararg prompts: ScheduledPrompt) {
-            prompts.forEach { promptsById[it.id] = it }
-        }
+        fun seed(vararg prompts: ScheduledPrompt) = prompts.forEach { promptsById[it.id] = it }
 
         fun setFailureCount(
             id: String,
@@ -174,6 +172,12 @@ class ScheduledPromptRunnerTest {
                 )
             return ScheduleFailureOutcome(updated, nextCount, autoPaused)
         }
+
+        override suspend fun recordManualFailure(
+            id: String,
+            runAtMs: Long,
+            errorMessage: String,
+        ) = Unit
     }
 
     @Test
@@ -587,9 +591,7 @@ class ScheduledPromptRunnerTest {
                     clockMs = { baseNowMs },
                 )
 
-            assertThrows<CancellationException> {
-                runner.runPollOnce()
-            }
+            assertThrows<CancellationException> { runner.runPollOnce() }
         }
 
     companion object {

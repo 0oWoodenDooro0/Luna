@@ -52,6 +52,16 @@ interface ScheduledPromptRepository {
         errorMessage: String,
     ): ScheduleFailureOutcome
 
+    /**
+     * Records a manual (user-triggered) run failure (`lastRunAt`, `lastStatus`, `lastError`)
+     * without modifying `status`, `nextRunAt`, or `consecutiveFailures` (never auto-pauses).
+     */
+    suspend fun recordManualFailure(
+        id: String,
+        runAtMs: Long,
+        errorMessage: String,
+    )
+
     companion object {
         const val DEFAULT_MAX_ACTIVE_PER_PRINCIPAL = 10
         const val DEFAULT_MAX_CONSECUTIVE_FAILURES = 5

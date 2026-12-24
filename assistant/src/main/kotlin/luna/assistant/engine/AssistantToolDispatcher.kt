@@ -192,6 +192,7 @@ internal class AssistantToolDispatcher(
                 AssistantScheduleToolHandler.TOOL_SCHEDULE_LIST,
                 AssistantScheduleToolHandler.TOOL_SCHEDULE_UPDATE,
                 AssistantScheduleToolHandler.TOOL_SCHEDULE_DELETE,
+                AssistantScheduleToolHandler.TOOL_SCHEDULE_RUN_NOW,
             )
 
         private val logger = LoggerFactory.getLogger(AssistantToolDispatcher::class.java)
