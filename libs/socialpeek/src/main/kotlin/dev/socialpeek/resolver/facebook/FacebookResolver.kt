@@ -6,7 +6,7 @@ import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.PlatformResolver
 import dev.socialpeek.util.UrlSanitizer
 import io.ktor.http.*
-import kotlinx.serialization.json.*
+import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 
@@ -120,12 +120,6 @@ class FacebookResolver : PlatformResolver {
             )
     }
 
-    private data class OEmbedAuthor(
-        val displayName: String?,
-        val username: String?,
-        val profileUrl: String?,
-    )
-
     override fun canResolve(url: String): Boolean {
         val parsed =
             runCatching { Url(if (url.contains("://")) url else "https://$url") }.getOrNull()
@@ -165,6 +159,8 @@ class FacebookResolver : PlatformResolver {
             currentUrl =
                 try {
                     client.resolveFinalUrl(url, FACEBOOK_HEADERS)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     url
                 }
@@ -176,6 +172,8 @@ class FacebookResolver : PlatformResolver {
         val html =
             try {
                 client.get(cleanTargetUrl, FACEBOOK_HEADERS)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: PostNotFoundException) {
                 throw e
             } catch (e: Exception) {
@@ -186,77 +184,12 @@ class FacebookResolver : PlatformResolver {
         val oembedUrl = doc.selectFirst("link[rel=alternate][type='application/json+oembed']")?.attr("href")
         val oembedAuthor =
             if (!oembedUrl.isNullOrBlank()) {
-                fetchOEmbedAuthor(client, oembedUrl)
+                FacebookOEmbedClient.fetchAuthor(client, oembedUrl, FACEBOOK_HEADERS, ::extractUsernameFromUrl)
             } else {
                 null
             }
 
         return parseHtml(doc, currentUrl, cleanTargetUrl, extractedId, oembedAuthor)
-    }
-
-    private suspend fun fetchOEmbedAuthor(
-        client: SocialPeekHttpClient,
-        oembedUrl: String,
-    ): OEmbedAuthor? {
-        val oembedTarget = extractOembedAuthorFromUrl(oembedUrl)
-        val jsonText =
-            try {
-                client.get(oembedUrl, FACEBOOK_HEADERS)
-            } catch (_: Exception) {
-                return oembedTarget
-            }
-
-        val json =
-            try {
-                Json.parseToJsonElement(jsonText).jsonObject
-            } catch (_: Exception) {
-                return oembedTarget
-            }
-
-        // Try to get author name and url from html field
-        val html = json["html"]?.jsonPrimitive?.contentOrNull
-        if (!html.isNullOrBlank()) {
-            val oembedDoc = Jsoup.parse(html)
-            val blockquote = oembedDoc.selectFirst("blockquote")
-            val authorLink = blockquote?.select("a")?.last()
-            if (authorLink != null) {
-                val authorUrl = authorLink.attr("href").takeIf { it.isNotBlank() }?.trimEnd('/')
-                val displayName = authorLink.text().takeIf { it.isNotBlank() }
-                val username = (authorUrl?.let { extractUsernameFromUrl(it) }) ?: oembedTarget?.username
-                if (displayName != null || username != null) {
-                    return OEmbedAuthor(
-                        displayName = displayName ?: username,
-                        username = username,
-                        profileUrl = authorUrl ?: username?.let { "https://www.facebook.com/$it" },
-                    )
-                }
-            }
-        }
-
-        val authorName = json["author_name"]?.jsonPrimitive?.contentOrNull
-        val authorUrl = json["author_url"]?.jsonPrimitive?.contentOrNull
-        if (!authorName.isNullOrBlank() || !authorUrl.isNullOrBlank()) {
-            val username = (authorUrl?.let { extractUsernameFromUrl(it) }) ?: oembedTarget?.username
-            return OEmbedAuthor(
-                displayName = authorName ?: username,
-                username = username,
-                profileUrl = authorUrl ?: username?.let { "https://www.facebook.com/$it" },
-            )
-        }
-
-        return oembedTarget
-    }
-
-    private fun extractOembedAuthorFromUrl(oembedUrl: String): OEmbedAuthor? {
-        val parsed = runCatching { Url(oembedUrl) }.getOrNull() ?: return null
-        val targetUrl = parsed.parameters["url"] ?: return null
-        val decodedTarget = runCatching { java.net.URLDecoder.decode(targetUrl, "UTF-8") }.getOrDefault(targetUrl)
-        val username = extractUsernameFromUrl(decodedTarget) ?: return null
-        return OEmbedAuthor(
-            displayName = username,
-            username = username,
-            profileUrl = "https://www.facebook.com/$username",
-        )
     }
 
     private fun isShareOrShortUrl(url: String): Boolean =
@@ -352,7 +285,7 @@ class FacebookResolver : PlatformResolver {
         originalUrl: String,
         cleanUrl: String,
         fallbackId: String?,
-        oembedAuthor: OEmbedAuthor? = null,
+        oembedAuthor: FacebookOEmbedAuthor? = null,
     ): PeekPost {
         val ogTitle =
             doc.selectFirst("meta[property=og:title]")?.attr("content")

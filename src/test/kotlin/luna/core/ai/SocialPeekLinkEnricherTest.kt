@@ -522,4 +522,63 @@ class SocialPeekLinkEnricherTest {
                 enricher.close()
             }
         }
+
+    @Test
+    fun `waiter retries and succeeds when single-flight leader is cancelled on non-YouTube resolvers`() =
+        runTest {
+            val cases =
+                listOf(
+                    "https://www.bilibili.com/video/BV1xx411c7mD" to
+                        """{"code":0,"data":{"bvid":"BV1xx411c7mD","title":"Test Bilibili","desc":"Desc","owner":{"mid":1,"name":"Author"}}}""",
+                    "https://www.facebook.com/Meta/posts/10158000000000000" to
+                        """<html><head><meta property="og:title" content="Meta"/><meta property="og:description" content="Hello FB"/></head></html>""",
+                    "https://www.instagram.com/p/Cx123456789/" to
+                        """<html><head><meta property="og:title" content="user on Instagram: &quot;Hello IG&quot;"/><meta property="og:description" content="10 likes - user: &quot;Hello IG&quot;"/></head></html>""",
+                    "https://www.threads.net/@zuck/post/Cu123456789" to
+                        """<html><head><meta property="og:title" content="Mark Zuckerberg (@zuck) on Threads"/><meta property="og:description" content="Hello Threads"/></head></html>""",
+                    "https://www.reddit.com/r/kotlin/comments/abc123/test_post/" to
+                        """[{"data":{"children":[{"data":{"id":"abc123","title":"Hello Reddit","selftext":"Body","author":"dev","subreddit":"kotlin","permalink":"/r/kotlin/comments/abc123/test_post/"}}]}}]""",
+                )
+
+            for ((url, payload) in cases) {
+                val gate = CompletableDeferred<Unit>()
+                val firstCallStarted = CompletableDeferred<Unit>()
+                var primaryCalls = 0
+                val fake =
+                    object : SocialPeekHttpClient {
+                        override suspend fun get(
+                            requestUrl: String,
+                            headers: Map<String, String>,
+                        ): String {
+                            if (requestUrl.endsWith("/about")) return "{}"
+                            primaryCalls++
+                            if (primaryCalls == 1) {
+                                firstCallStarted.complete(Unit)
+                                gate.await()
+                            }
+                            return payload
+                        }
+
+                        override suspend fun resolveFinalUrl(
+                            requestUrl: String,
+                            headers: Map<String, String>,
+                        ): String = requestUrl
+                    }
+                val enricher = DefaultSocialPeekLinkEnricher(httpClient = fake)
+                try {
+                    val leader = async { enricher.peekOrNull(url) }
+                    firstCallStarted.await()
+                    val waiter = async { enricher.peekOrNull(url) }
+                    repeat(20) { yield() }
+                    leader.cancel()
+                    gate.complete(Unit)
+
+                    val recovered = waiter.await()
+                    assertNotNull(recovered, "waiter must retry and succeed after leader cancellation for $url")
+                    assertEquals(2, primaryCalls, "exactly one retry fetch must follow the cancelled leader for $url")
+                } finally {
+                    enricher.close()
+                }
+            }
+        }
 }

@@ -6,6 +6,7 @@ import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.util.BilibiliTarget
 import dev.socialpeek.util.BilibiliUrlPolicy
 import dev.socialpeek.util.UrlSanitizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 
@@ -82,6 +83,8 @@ internal class BilibiliListResolver(
         val seasonResult =
             try {
                 resolveCollection(context)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logger.warn("Bilibili /lists/{} season lookup failed ({}), falling back to series", context.sid, e.message)
                 null
@@ -96,6 +99,8 @@ internal class BilibiliListResolver(
 
         return try {
             resolveSeries(context)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (emptySeasonPost != null) {
                 logger.warn(

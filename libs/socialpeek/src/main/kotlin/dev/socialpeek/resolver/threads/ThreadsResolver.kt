@@ -8,6 +8,7 @@ import dev.socialpeek.resolver.PlatformResolver
 import dev.socialpeek.resolver.util.MetaMediaExtractor
 import dev.socialpeek.util.UrlSanitizer
 import io.ktor.http.*
+import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
 
 class ThreadsResolver : PlatformResolver {
@@ -43,6 +44,8 @@ class ThreadsResolver : PlatformResolver {
             currentUrl =
                 try {
                     client.resolveFinalUrl(url, THREADS_HEADERS)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     url
                 }
@@ -65,6 +68,8 @@ class ThreadsResolver : PlatformResolver {
         val html =
             try {
                 client.get(targetUrl, THREADS_HEADERS)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: PostNotFoundException) {
                 throw e
             } catch (e: Exception) {

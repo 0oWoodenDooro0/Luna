@@ -6,6 +6,7 @@ import dev.socialpeek.model.Author
 import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.util.BilibiliUrlPolicy
 import io.ktor.http.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 
@@ -35,6 +36,8 @@ internal class BilibiliApiClient(
         val responseText =
             try {
                 client.get(apiUrl, BILIBILI_HEADERS)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 throw PostNotFoundException(originalUrl, e.message)
             }
@@ -81,6 +84,8 @@ internal class BilibiliApiClient(
                 logger.warn("{} returned non-zero code={}", contextDescription, code)
                 null
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.warn("{} failed: {}", contextDescription, e.message)
             null
