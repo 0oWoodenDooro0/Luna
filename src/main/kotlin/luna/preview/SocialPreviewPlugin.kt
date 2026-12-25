@@ -1,9 +1,9 @@
 package luna.preview
 
-import dev.socialpeek.SocialPeek
 import dev.socialpeek.SocialPeekClient
 import luna.core.Command
 import luna.core.JsonLogger
+import luna.core.ai.SocialPeekLinkEnricher
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
 
@@ -33,6 +33,11 @@ class SocialPreviewPlugin(
     var peekClient: SocialPeekClient? = null
         private set
 
+    var linkEnricher: SocialPeekLinkEnricher? = null
+        private set
+
+    private var ownsCustomEnricher: Boolean = false
+
     override suspend fun initialize(context: PluginContext) {
         val storage = PreviewSettingsStorage(context.sqlite)
         settingsStorage = storage
@@ -46,23 +51,41 @@ class SocialPreviewPlugin(
 
         context.interactionRouter.registerCommand(command)
 
-        val client =
-            clientFactory?.invoke(apiKey) ?: if (!apiKey.isNullOrBlank()) {
-                SocialPeekClient(resolvers = SocialPeekClient.defaultResolvers(youtubeApiKey = apiKey))
+        // Test seam: an injected clientFactory owns its own SocialPeekClient, adapted into an
+        // enricher this plugin closes on shutdown. Production always adopts the host-owned
+        // context.linkEnricher and never constructs a SocialPeekClient or touches SocialPeek.defaultClient.
+        val enricher: SocialPeekLinkEnricher =
+            if (clientFactory != null) {
+                val customClient = requireNotNull(clientFactory.invoke(apiKey))
+                this.peekClient = customClient
+                ownsCustomEnricher = true
+                SocialPeekLinkEnricher.fromClient(customClient)
             } else {
-                JsonLogger.log(
-                    layer = "PLUGIN",
-                    component = "SocialPreviewPlugin",
-                    operation = "initialize",
-                    data = mapOf("youtubeApiKey" to "not_configured", "mode" to "degraded_oembed"),
-                    status = "DEGRADED",
-                )
-                SocialPeek.defaultClient
+                if (apiKey.isNullOrBlank()) {
+                    JsonLogger.log(
+                        layer = "PLUGIN",
+                        component = "SocialPreviewPlugin",
+                        operation = "initialize",
+                        data = mapOf("youtubeApiKey" to "not_configured", "mode" to "degraded_oembed"),
+                        status = "DEGRADED",
+                    )
+                }
+                this.peekClient = null
+                ownsCustomEnricher = false
+                context.linkEnricher
             }
-        this.peekClient = client
+        this.linkEnricher = enricher
 
-        val service = SocialPreviewService(settingsStorage = storage, peekClient = client)
+        val service = SocialPreviewService(settingsStorage = storage, linkEnricher = enricher)
         previewService = service
         service.register(context.kord, scope = context.pluginScope)
+    }
+
+    override suspend fun shutdown() {
+        // Only close an enricher backed by a plugin-owned client; never close the host-owned one.
+        if (ownsCustomEnricher) {
+            linkEnricher?.close()
+            ownsCustomEnricher = false
+        }
     }
 }

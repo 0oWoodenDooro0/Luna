@@ -26,6 +26,8 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class SocialPreviewPluginTest {
@@ -227,7 +229,9 @@ class SocialPreviewPluginTest {
                 plugin.initialize(context)
 
                 assertEquals(expectedApiKey, plugin.youtubeApiKey, "Unexpected youtubeApiKey for case: $label")
-                assertNotNull(plugin.peekClient, "peekClient should be initialized for case: $label")
+                assertNotNull(plugin.linkEnricher, "linkEnricher should be initialized for case: $label")
+                assertSame(context.linkEnricher, plugin.linkEnricher, "Plugin must adopt the host context enricher for case: $label")
+                assertNull(plugin.peekClient, "Production path must not construct its own SocialPeekClient for case: $label")
             }
         }
 }

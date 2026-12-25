@@ -2,6 +2,7 @@ package dev.socialpeek
 
 import dev.socialpeek.exception.UnsupportedPlatformException
 import dev.socialpeek.model.PeekPost
+import dev.socialpeek.model.Platform
 import dev.socialpeek.network.KtorSocialPeekHttpClient
 import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.PlatformResolver
@@ -18,19 +19,42 @@ import dev.socialpeek.util.UrlSanitizer
 class SocialPeekClient(
     val resolvers: List<PlatformResolver> = defaultResolvers(),
     val httpClient: SocialPeekHttpClient = KtorSocialPeekHttpClient(),
-) {
+    private val ownsHttpClient: Boolean = true,
+) : AutoCloseable {
     companion object {
-        fun defaultResolvers(youtubeApiKey: String? = null): List<PlatformResolver> =
+        private val defaultSocialResolvers: List<PlatformResolver> by lazy { socialResolvers() }
+
+        /**
+         * The dedicated social/YouTube resolvers, without the generic web fallback.
+         */
+        fun socialResolvers(
+            youtubeApiKey: String? = null,
+            includeYouTubeComments: Boolean = false,
+        ): List<PlatformResolver> =
             listOf(
                 FacebookResolver(),
                 BilibiliResolver(),
                 XResolver(),
                 InstagramResolver(),
                 ThreadsResolver(),
-                YouTubeResolver(apiKey = youtubeApiKey),
+                YouTubeResolver(apiKey = youtubeApiKey, includeComments = includeYouTubeComments),
                 RedditResolver(),
-                GenericWebResolver(),
             )
+
+        fun defaultResolvers(
+            youtubeApiKey: String? = null,
+            includeYouTubeComments: Boolean = false,
+        ): List<PlatformResolver> = socialResolvers(youtubeApiKey, includeYouTubeComments) + GenericWebResolver()
+
+        /**
+         * Returns the first dedicated social resolver matching [url], or null if none match.
+         * Pure CPU work over the lazy [defaultSocialResolvers] set: it never instantiates an
+         * HTTP client, so it is safe for cheap pre-dispatch checks.
+         */
+        fun findSocialResolver(
+            url: String,
+            resolvers: List<PlatformResolver> = defaultSocialResolvers,
+        ): PlatformResolver? = resolvers.firstOrNull { it.canResolve(url) && it.platform != Platform.GENERIC }
     }
 
     /**
@@ -64,7 +88,7 @@ class SocialPeekClient(
      */
     fun canResolveSocial(url: String): Boolean {
         val resolver = findResolver(url) ?: return false
-        return resolver.platform != dev.socialpeek.model.Platform.GENERIC
+        return resolver.platform != Platform.GENERIC
     }
 
     /**
@@ -81,4 +105,14 @@ class SocialPeekClient(
      * Checks if the URL contains tracking parameters.
      */
     fun hasTrackingParams(url: String): Boolean = UrlSanitizer.hasTrackingParams(url)
+
+    /**
+     * Closes the underlying [httpClient] when this client owns it. Callers that supplied a
+     * shared [httpClient] ([ownsHttpClient] = false) leave its lifecycle untouched.
+     */
+    override fun close() {
+        if (ownsHttpClient) {
+            (httpClient as? AutoCloseable)?.close()
+        }
+    }
 }

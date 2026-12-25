@@ -6,11 +6,16 @@ import dev.socialpeek.model.*
 import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.PlatformResolver
 import dev.socialpeek.util.UrlSanitizer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.*
 import java.time.Duration
 
 class YouTubeResolver(
     private val apiKey: String? = null,
+    private val includeComments: Boolean = false,
 ) : PlatformResolver {
     override val platform: Platform = Platform.YOUTUBE
 
@@ -48,7 +53,14 @@ class YouTubeResolver(
 
         val key = apiKey
         if (!key.isNullOrBlank()) {
-            val dataApiResult = runCatching { resolveViaDataApi(videoId, key, client) }.getOrNull()
+            val dataApiResult =
+                try {
+                    resolveViaDataApi(videoId, key, client)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             if (dataApiResult != null) {
                 return dataApiResult.copy(
                     originalUrl = url,
@@ -65,61 +77,81 @@ class YouTubeResolver(
         videoId: String,
         key: String,
         client: SocialPeekHttpClient,
-    ): PeekPost {
-        val videoUrl = "https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=$videoId&key=$key"
-        val videoResponseText = client.get(videoUrl)
-        val rootObj = json.parseToJsonElement(videoResponseText).jsonObject
-        val items = rootObj["items"]?.jsonArray ?: JsonArray(emptyList())
-        if (items.isEmpty()) {
-            throw PostNotFoundException("https://www.youtube.com/watch?v=$videoId", "Video not found via YouTube Data API")
-        }
+    ): PeekPost =
+        coroutineScope {
+            // Comments are opt-in and fetched concurrently with video metadata. A comments failure
+            // (e.g. 403 comments disabled) degrades to an empty list without cancelling the video
+            // fetch, while cancellation of this scope propagates cleanly so resolve() can fall
+            // back to oEmbed.
+            val commentsDeferred: Deferred<List<Comment>>? =
+                if (includeComments) {
+                    async {
+                        try {
+                            fetchComments(videoId, key, client)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                } else {
+                    null
+                }
 
-        val firstItem = items[0].jsonObject
-        val snippet = firstItem["snippet"]?.jsonObject ?: JsonObject(emptyMap())
-        val contentDetails = firstItem["contentDetails"]?.jsonObject ?: JsonObject(emptyMap())
+            val videoUrl = "https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=$videoId&key=$key"
+            val videoResponseText = client.get(videoUrl)
+            val rootObj = json.parseToJsonElement(videoResponseText).jsonObject
+            val items = rootObj["items"]?.jsonArray ?: JsonArray(emptyList())
+            if (items.isEmpty()) {
+                throw PostNotFoundException("https://www.youtube.com/watch?v=$videoId", "Video not found via YouTube Data API")
+            }
 
-        val title = snippet["title"]?.jsonPrimitive?.contentOrNull ?: "YouTube Video"
-        val rawDescription = snippet["description"]?.jsonPrimitive?.contentOrNull
-        val sanitizedDescription = YouTubeDescriptionSanitizer.sanitize(rawDescription)
-        val content = sanitizedDescription ?: title
-        val channelTitle = snippet["channelTitle"]?.jsonPrimitive?.contentOrNull ?: "YouTube Creator"
-        val channelId = snippet["channelId"]?.jsonPrimitive?.contentOrNull
-        val authorUrl = channelId?.let { "https://www.youtube.com/channel/$it" }
+            val firstItem = items[0].jsonObject
+            val snippet = firstItem["snippet"]?.jsonObject ?: JsonObject(emptyMap())
+            val contentDetails = firstItem["contentDetails"]?.jsonObject ?: JsonObject(emptyMap())
 
-        val author =
-            Author(
-                username = channelTitle,
-                displayName = channelTitle,
-                profileUrl = authorUrl,
+            val title = snippet["title"]?.jsonPrimitive?.contentOrNull ?: "YouTube Video"
+            val rawDescription = snippet["description"]?.jsonPrimitive?.contentOrNull
+            val sanitizedDescription = YouTubeDescriptionSanitizer.sanitize(rawDescription)
+            val content = sanitizedDescription ?: title
+            val channelTitle = snippet["channelTitle"]?.jsonPrimitive?.contentOrNull ?: "YouTube Creator"
+            val channelId = snippet["channelId"]?.jsonPrimitive?.contentOrNull
+            val authorUrl = channelId?.let { "https://www.youtube.com/channel/$it" }
+
+            val author =
+                Author(
+                    username = channelTitle,
+                    displayName = channelTitle,
+                    profileUrl = authorUrl,
+                )
+
+            val durationIso = contentDetails["duration"]?.jsonPrimitive?.contentOrNull
+            val durationSeconds =
+                durationIso?.let {
+                    runCatching { Duration.parse(it).seconds.toString() }.getOrNull()
+                }
+
+            val rawData =
+                buildMap {
+                    durationSeconds?.let { put("durationSeconds", it) }
+                    durationIso?.let { put("durationIso", it) }
+                    sanitizedDescription?.let { put("description", it) }
+                }
+
+            val comments = commentsDeferred?.await() ?: emptyList()
+
+            PeekPost(
+                platform = Platform.YOUTUBE,
+                id = videoId,
+                originalUrl = "https://www.youtube.com/watch?v=$videoId",
+                cleanUrl = "https://www.youtube.com/watch?v=$videoId",
+                author = author,
+                title = title,
+                content = content,
+                comments = comments,
+                rawData = rawData,
             )
-
-        val durationIso = contentDetails["duration"]?.jsonPrimitive?.contentOrNull
-        val durationSeconds =
-            durationIso?.let {
-                runCatching { Duration.parse(it).seconds.toString() }.getOrNull()
-            }
-
-        val rawData =
-            buildMap {
-                durationSeconds?.let { put("durationSeconds", it) }
-                durationIso?.let { put("durationIso", it) }
-                sanitizedDescription?.let { put("description", it) }
-            }
-
-        val comments = runCatching { fetchComments(videoId, key, client) }.getOrDefault(emptyList())
-
-        return PeekPost(
-            platform = Platform.YOUTUBE,
-            id = videoId,
-            originalUrl = "https://www.youtube.com/watch?v=$videoId",
-            cleanUrl = "https://www.youtube.com/watch?v=$videoId",
-            author = author,
-            title = title,
-            content = content,
-            comments = comments,
-            rawData = rawData,
-        )
-    }
+        }
 
     private suspend fun fetchComments(
         videoId: String,
@@ -167,6 +199,8 @@ class YouTubeResolver(
         val responseText =
             try {
                 client.get(oembedUrl)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: PostNotFoundException) {
                 throw e
             } catch (e: Exception) {

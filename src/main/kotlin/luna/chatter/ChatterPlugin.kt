@@ -1,6 +1,7 @@
 package luna.chatter
 
 import dev.kord.core.Kord
+import dev.socialpeek.model.PeekPost
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.Job
 import luna.chatter.emoji.ChatterEmojiService
@@ -19,7 +20,6 @@ import luna.chatter.schedule.KordSchedulePresencePort
 import luna.chatter.schedule.ScheduleBlock
 import luna.chatter.schedule.ScheduleCommand
 import luna.chatter.schedule.SqliteDailyScheduleStore
-import luna.core.ai.SocialPeekFactory
 import luna.core.ai.asGeminiTraceSink
 import luna.gemini.GeminiHttpClientFactory
 import luna.gemini.GeminiInteractionClient
@@ -224,7 +224,11 @@ class ChatterPlugin(
                 )
         this.chatterGenerator = generator
 
-        val peekResolver = SocialPeekFactory.buildPeekResolver(chatterConfig.youtubeApiKey)
+        // Route link resolution through the host-owned enricher so previews, chatter, and
+        // summaries share one cached SocialPeek pipeline (AI callers opt into comments).
+        val peekResolver: suspend (String) -> PeekPost? = { url ->
+            context.linkEnricher.peekOrNull(url, includeYouTubeComments = true)
+        }
         val collector =
             ChatterContextCollector(
                 noiseFilter = noiseFilter,
