@@ -6,6 +6,7 @@ import dev.socialpeek.model.Platform
 import dev.socialpeek.network.KtorSocialPeekHttpClient
 import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.PlatformResolver
+import dev.socialpeek.resolver.youtube.YouTubeResolver
 import dev.socialpeek.util.UrlSanitizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -156,7 +157,11 @@ class DefaultSocialPeekLinkEnricher(
             val existingFull = inFlight[fullKey]
             if (existingFull != null) {
                 val coalesced = awaitInFlightOrNull(fullKey, existingFull, url)
-                if (coalesced != null) return coalesced.post
+                if (coalesced != null) {
+                    return coalesced.post?.let { post ->
+                        post.copy(rawData = post.rawData - YouTubeResolver.RAW_DATA_COMMENTS_DEGRADED)
+                    }
+                }
                 readCached(fullKey)?.let { return it.copy(originalUrl = url) }
             }
             return resolveWithSingleFlight(url, resolver, previewKey, fallbackFullKey = fullKey)
@@ -259,7 +264,15 @@ class DefaultSocialPeekLinkEnricher(
         post: PeekPost,
     ) {
         if (closed) return
+        val commentsDegraded = key.includeComments && post.rawData[YouTubeResolver.RAW_DATA_COMMENTS_DEGRADED] == "true"
         synchronized(cacheLock) {
+            if (commentsDegraded) {
+                // Transient commentThreads failure: cache only under previewKey so preview callers
+                // reuse video metadata while subsequent AI callers retry commentThreads.
+                val previewPost = post.copy(rawData = post.rawData - YouTubeResolver.RAW_DATA_COMMENTS_DEGRADED)
+                cache[CacheKey(key.normalizedUrl, false)] = CacheEntry(previewPost, clock() + ttlMillis)
+                return
+            }
             cache[key] = CacheEntry(post, clock() + ttlMillis)
             if (key.includeComments) {
                 // The full entry supersedes any comment-less preview entry for the same URL.
