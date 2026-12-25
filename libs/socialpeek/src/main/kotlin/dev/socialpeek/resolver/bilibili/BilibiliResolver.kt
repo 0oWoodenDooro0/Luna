@@ -8,6 +8,7 @@ import dev.socialpeek.resolver.PlatformResolver
 import dev.socialpeek.util.BilibiliTarget
 import dev.socialpeek.util.BilibiliUrlPolicy
 import dev.socialpeek.util.UrlSanitizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 
@@ -33,6 +34,8 @@ class BilibiliResolver : PlatformResolver {
             currentUrl =
                 try {
                     client.resolveFinalUrl(url, BilibiliApiClient.BILIBILI_HEADERS)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logger.warn("Failed to expand b23.tv short link {}: {}", url, e.message)
                     url

@@ -8,6 +8,7 @@ import dev.socialpeek.resolver.PlatformResolver
 import dev.socialpeek.resolver.util.MetaMediaExtractor
 import dev.socialpeek.util.UrlSanitizer
 import io.ktor.http.*
+import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 
@@ -46,6 +47,8 @@ class InstagramResolver : PlatformResolver {
             val doc = Jsoup.parse(html)
             val post = parseFromBotOpenGraph(shortcode, url, canonicalUrl, doc, html)
             if (post != null) return post
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Fallback to embed
         }
@@ -167,6 +170,8 @@ class InstagramResolver : PlatformResolver {
         val html =
             try {
                 client.get(embedUrl)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: PostNotFoundException) {
                 throw e
             } catch (e: Exception) {

@@ -15,6 +15,7 @@ import dev.socialpeek.resolver.threads.ThreadsResolver
 import dev.socialpeek.resolver.x.XResolver
 import dev.socialpeek.resolver.youtube.YouTubeResolver
 import dev.socialpeek.util.UrlSanitizer
+import kotlinx.coroutines.CancellationException
 
 class SocialPeekClient(
     val resolvers: List<PlatformResolver> = defaultResolvers(),
@@ -68,11 +69,14 @@ class SocialPeekClient(
 
     /**
      * Resolves the [url], or returns null if no resolver matches or if resolving fails with an exception.
+     * Coroutine [CancellationException] is always rethrown.
      */
     suspend fun peekOrNull(url: String): PeekPost? {
         val resolver = findResolver(url) ?: return null
         return try {
             resolver.resolve(url, httpClient)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }

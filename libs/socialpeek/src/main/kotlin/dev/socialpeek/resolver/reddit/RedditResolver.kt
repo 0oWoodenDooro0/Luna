@@ -8,6 +8,7 @@ import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.PlatformResolver
 import dev.socialpeek.util.UrlSanitizer
 import io.ktor.http.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.jsoup.Jsoup
 
@@ -56,6 +57,8 @@ class RedditResolver : PlatformResolver {
             currentUrl =
                 try {
                     client.resolveFinalUrl(url, REDDIT_HEADERS)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     url
                 }
@@ -83,6 +86,8 @@ class RedditResolver : PlatformResolver {
             try {
                 val responseText = client.get(jsonUrl, REDDIT_HEADERS)
                 return parseFromJson(responseText, postId, originalUrl = url, currentUrl = currentUrl, client = client)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Try next endpoint
             }
@@ -401,6 +406,8 @@ class RedditResolver : PlatformResolver {
                     foundSubreddit = subMatch.groupValues[1]
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // Ignore oEmbed failure
         }
@@ -469,6 +476,8 @@ class RedditResolver : PlatformResolver {
 
             val communityIconEl = doc.selectFirst("img[src*=\"communityIcon\"], img.shreddit-subreddit-icon__icon")
             scrapedCommunityIcon = communityIconEl?.attr("src")?.replace("&amp;", "&")
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // Ignore HTML scrape failure if oEmbed succeeded
         }
@@ -562,6 +571,8 @@ class RedditResolver : PlatformResolver {
                         ?.contentOrNull
                         ?.takeIf { it.isNotBlank() }
             icon?.replace("&amp;", "&")?.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }

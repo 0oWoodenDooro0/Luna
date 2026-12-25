@@ -10,6 +10,7 @@ import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.PlatformResolver
 import dev.socialpeek.util.UrlSanitizer
 import io.ktor.http.*
+import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -43,6 +44,8 @@ class GenericWebResolver : PlatformResolver {
         val html =
             try {
                 client.get(url, WEB_HEADERS)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: PostNotFoundException) {
                 throw e
             } catch (e: Exception) {
