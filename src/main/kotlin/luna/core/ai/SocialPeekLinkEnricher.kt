@@ -24,8 +24,9 @@ import java.util.concurrent.ConcurrentHashMap
 interface SocialPeekLinkEnricher : AutoCloseable {
     companion object {
         /**
-         * Adapts an existing [SocialPeekClient] (e.g. the shared preview client) into an enricher,
-         * delegating matching, peeking, and close to the wrapped client.
+         * Adapts an existing [SocialPeekClient] (e.g. a test override or standalone client) into
+         * an enricher, delegating matching, peeking, and close to the wrapped client.
+         * Note: `includeYouTubeComments` is governed by the wrapped client's configured resolvers.
          */
         fun fromClient(client: SocialPeekClient): SocialPeekLinkEnricher =
             object : SocialPeekLinkEnricher {
@@ -154,20 +155,32 @@ class DefaultSocialPeekLinkEnricher(
             readCached(previewKey)?.let { return it.copy(originalUrl = url) }
             val existingFull = inFlight[fullKey]
             if (existingFull != null) {
-                try {
-                    val post = existingFull.await()
-                    return post?.copy(originalUrl = url)
-                } catch (e: CancellationException) {
-                    currentCoroutineContext().ensureActive()
-                    inFlight.remove(fullKey, existingFull)
-                    readCached(fullKey)?.let { return it.copy(originalUrl = url) }
-                }
+                val coalesced = awaitInFlightOrNull(fullKey, existingFull, url)
+                if (coalesced != null) return coalesced.post
+                readCached(fullKey)?.let { return it.copy(originalUrl = url) }
             }
             return resolveWithSingleFlight(url, resolver, previewKey, fallbackFullKey = fullKey)
         }
         // Audience-feedback (AI) callers must never be served a comment-less preview entry.
         return resolveWithSingleFlight(url, resolver, fullKey)
     }
+
+    private data class AwaitedFlight(
+        val post: PeekPost?,
+    )
+
+    private suspend fun awaitInFlightOrNull(
+        key: CacheKey,
+        existing: CompletableDeferred<PeekPost?>,
+        url: String,
+    ): AwaitedFlight? =
+        try {
+            AwaitedFlight(existing.await()?.copy(originalUrl = url))
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            inFlight.remove(key, existing)
+            null
+        }
 
     /**
      * Leader/waiter single-flight loop: checks the cache first, then the first caller for [key]
@@ -192,15 +205,8 @@ class DefaultSocialPeekLinkEnricher(
             if (existing == null) {
                 return fetchAsLeader(url, resolver, key, deferred)
             }
-            try {
-                val post = existing.await()
-                return post?.copy(originalUrl = url)
-            } catch (e: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                // The awaited leader was cancelled (or its deferred cancelled); drop the stale
-                // entry and retry as the new leader rather than propagating the failure.
-                inFlight.remove(key, existing)
-            }
+            val awaited = awaitInFlightOrNull(key, existing, url)
+            if (awaited != null) return awaited.post
         }
     }
 

@@ -11,12 +11,17 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.*
+import org.slf4j.LoggerFactory
 import java.time.Duration
 
 class YouTubeResolver(
     private val apiKey: String? = null,
     private val includeComments: Boolean = false,
 ) : PlatformResolver {
+    companion object {
+        private val logger = LoggerFactory.getLogger(YouTubeResolver::class.java)
+    }
+
     override val platform: Platform = Platform.YOUTUBE
 
     private val youtubeUrlPattern =
@@ -58,7 +63,12 @@ class YouTubeResolver(
                     resolveViaDataApi(videoId, key, client)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    logger.warn(
+                        "YouTube Data API failed for video '{}', degrading to oEmbed ({})",
+                        videoId,
+                        e.message ?: e::class.simpleName,
+                    )
                     null
                 }
             if (dataApiResult != null) {
@@ -90,7 +100,12 @@ class YouTubeResolver(
                             fetchComments(videoId, key, client)
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            logger.warn(
+                                "YouTube commentThreads failed for video '{}', degrading to empty comments ({})",
+                                videoId,
+                                e.message ?: e::class.simpleName,
+                            )
                             emptyList()
                         }
                     }

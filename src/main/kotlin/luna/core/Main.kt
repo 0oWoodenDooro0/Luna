@@ -120,7 +120,9 @@ class LunaHost(
                 sqliteRuntime.shutdown()
             }
             if (ownsLinkEnricher) {
-                runCatching { linkEnricher.close() }
+                runCatching { linkEnricher.close() }.onFailure { e ->
+                    System.err.println("Error during SocialPeekLinkEnricher cleanup: ${e.message}")
+                }
             }
             throw t
         } finally {
