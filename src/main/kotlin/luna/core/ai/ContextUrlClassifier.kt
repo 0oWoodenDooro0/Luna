@@ -1,6 +1,5 @@
 package luna.core.ai
 
-import dev.socialpeek.SocialPeekClient
 import dev.socialpeek.model.Platform
 import io.ktor.http.Url
 import luna.gemini.GeminiUrlUtils
@@ -45,7 +44,6 @@ object ContextUrlClassifier {
     val URL_REGEX = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
 
     private val logger = LoggerFactory.getLogger(ContextUrlClassifier::class.java)
-    private val socialPeekClient: SocialPeekClient by lazy { SocialPeekFactory.buildClient() }
 
     private val TRAILING_PUNCTUATION_CHARS =
         setOf(
@@ -214,7 +212,7 @@ object ContextUrlClassifier {
             return ContextUrlCategory.YOUTUBE
         }
 
-        val resolver = socialPeekClient.findResolver(cleanedUrl)
+        val resolver = SocialPeekFactory.findSocialResolver(cleanedUrl)
         if (resolver != null) {
             return when (resolver.platform) {
                 Platform.YOUTUBE -> ContextUrlCategory.YOUTUBE

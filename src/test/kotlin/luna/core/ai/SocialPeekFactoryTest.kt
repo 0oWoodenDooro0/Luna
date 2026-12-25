@@ -107,6 +107,70 @@ class SocialPeekFactoryTest {
         }
 
     @Test
+    fun `findSocialResolver matches dedicated platforms purely on CPU without creating clients`() {
+        assertEquals(
+            Platform.X,
+            SocialPeekFactory.findSocialResolver("https://x.com/Kotlin/status/1800000000000000000")?.platform,
+            "X status URL must match the dedicated X resolver",
+        )
+        assertEquals(
+            Platform.YOUTUBE,
+            SocialPeekFactory.findSocialResolver("https://www.youtube.com/watch?v=dQw4w9WgXcQ")?.platform,
+            "YouTube watch URL must match the dedicated YouTube resolver",
+        )
+        assertNull(
+            SocialPeekFactory.findSocialResolver("https://example.com/article"),
+            "general web URLs must not match a dedicated social resolver",
+        )
+    }
+
+    @Test
+    fun `buildClient opts into YouTube comments by default and honors includeYouTubeComments false`() =
+        runTest {
+            val requestedUrls = mutableListOf<String>()
+            val mock =
+                object : SocialPeekHttpClient {
+                    override suspend fun get(
+                        url: String,
+                        headers: Map<String, String>,
+                    ): String {
+                        requestedUrls += url
+                        return when {
+                            url.contains("/commentThreads") -> {
+                                """{"items":[{"snippet":{"topLevelComment":{"snippet":{"authorDisplayName":"V","textDisplay":"Nice","likeCount":2}}}}]}"""
+                            }
+
+                            else -> {
+                                """{"items":[{"snippet":{"title":"T","description":"D","channelTitle":"C"},"contentDetails":{"duration":"PT9S"}}]}"""
+                            }
+                        }
+                    }
+
+                    override suspend fun resolveFinalUrl(
+                        url: String,
+                        headers: Map<String, String>,
+                    ): String = url
+                }
+
+            val commentingClient = SocialPeekFactory.buildClient("yt-secret-key", httpClient = mock)
+            val commentingPost = commentingClient.peek("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            assertTrue(
+                requestedUrls.any { it.contains("/commentThreads") },
+                "buildClient must default to includeYouTubeComments=true",
+            )
+            assertEquals(1, commentingPost.comments.size, "comment-enabled client must attach audience comments")
+
+            val quietClient =
+                SocialPeekFactory.buildClient(
+                    "yt-secret-key",
+                    httpClient = mock,
+                    includeYouTubeComments = false,
+                )
+            val quietPost = quietClient.peek("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            assertTrue(quietPost.comments.isEmpty(), "includeYouTubeComments=false must skip commentThreads fetching")
+        }
+
+    @Test
     fun `buildPeekResolver returns null for general web URLs and malformed inputs`() =
         runTest {
             val defaultResolver = SocialPeekFactory.buildPeekResolver(null)

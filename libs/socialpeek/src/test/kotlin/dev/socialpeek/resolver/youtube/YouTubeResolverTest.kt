@@ -85,7 +85,7 @@ class YouTubeResolverTest {
     @Test
     fun `resolve should query YouTube Data API when apiKey is provided, parsing duration and comments`() =
         runTest {
-            val resolverWithKey = YouTubeResolver(apiKey = "TEST_API_KEY")
+            val resolverWithKey = YouTubeResolver(apiKey = "TEST_API_KEY", includeComments = true)
 
             val videosJson =
                 """
@@ -205,7 +205,7 @@ class YouTubeResolverTest {
     @Test
     fun `resolve should return video info with empty comments when commentThreads fails`() =
         runTest {
-            val resolverWithKey = YouTubeResolver(apiKey = "TEST_API_KEY")
+            val resolverWithKey = YouTubeResolver(apiKey = "TEST_API_KEY", includeComments = true)
 
             val videosJson =
                 """

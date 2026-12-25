@@ -52,10 +52,27 @@ object SocialPeek {
         private val customResolvers = mutableListOf<PlatformResolver>()
         private var includeDefaults: Boolean = true
         private var youtubeApiKey: String? = null
+        private var includeYouTubeComments: Boolean = false
+        private var ownsHttpClient: Boolean? = null
 
         fun youtubeApiKey(key: String?) =
             apply {
                 this.youtubeApiKey = key
+            }
+
+        fun includeYouTubeComments(include: Boolean) =
+            apply {
+                this.includeYouTubeComments = include
+            }
+
+        /**
+         * Controls whether [build] closes the [httpClient] on [SocialPeekClient.close].
+         * Defaults to true when the builder creates its own client, and false when a
+         * caller-supplied shared client is passed via [httpClient].
+         */
+        fun ownsHttpClient(owns: Boolean) =
+            apply {
+                this.ownsHttpClient = owns
             }
 
         fun httpClient(client: SocialPeekHttpClient) =
@@ -77,11 +94,13 @@ object SocialPeek {
             val list = mutableListOf<PlatformResolver>()
             list.addAll(customResolvers)
             if (includeDefaults) {
-                list.addAll(SocialPeekClient.defaultResolvers(youtubeApiKey))
+                list.addAll(SocialPeekClient.defaultResolvers(youtubeApiKey, includeYouTubeComments))
             }
+            val client = httpClient ?: KtorSocialPeekHttpClient()
             return SocialPeekClient(
                 resolvers = list,
-                httpClient = httpClient ?: KtorSocialPeekHttpClient(),
+                httpClient = client,
+                ownsHttpClient = ownsHttpClient ?: (httpClient == null),
             )
         }
     }

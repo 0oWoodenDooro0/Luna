@@ -5,15 +5,20 @@ import dev.socialpeek.model.Author
 import dev.socialpeek.model.Media
 import dev.socialpeek.model.PeekPost
 import dev.socialpeek.model.Platform
+import dev.socialpeek.network.KtorSocialPeekHttpClient
 import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.PlatformResolver
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class SocialPeekDispatchTest {
     private val dummyResolver =
@@ -77,5 +82,115 @@ class SocialPeekDispatchTest {
         val client = SocialPeekClient()
         assertTrue(client.hasTrackingParams(dirtyUrl))
         assertEquals("https://x.com/user/status/123", client.cleanUrl(dirtyUrl))
+    }
+
+    @Test
+    fun `close should close an owned AutoCloseable http client`() {
+        val trackingClient = TrackingSocialPeekHttpClient()
+        val client = SocialPeekClient(resolvers = emptyList(), httpClient = trackingClient)
+
+        client.close()
+
+        assertTrue(trackingClient.closeCalled, "SocialPeekClient must close its owned http client by default")
+    }
+
+    @Test
+    fun `close should not close a shared http client when ownsHttpClient is false`() {
+        val trackingClient = TrackingSocialPeekHttpClient()
+        val client =
+            SocialPeekClient(resolvers = emptyList(), httpClient = trackingClient, ownsHttpClient = false)
+
+        client.close()
+
+        assertFalse(trackingClient.closeCalled, "SocialPeekClient must not close a shared http client when ownsHttpClient = false")
+    }
+
+    @Test
+    fun `close should deactivate the ktor client scope of an owned default http client`() =
+        runTest {
+            val client = SocialPeekClient(resolvers = emptyList())
+            val ktorClient = client.httpClient as KtorSocialPeekHttpClient
+            val scopeJob = ktorClient.ktor.coroutineContext[Job] ?: fail("ktor HttpClient must have a scope job")
+
+            client.close()
+
+            val joined = withTimeoutOrNull(5_000) { scopeJob.join() }
+            assertNotNull(joined, "ktor client scope job must complete after closing an owned client")
+            assertFalse(scopeJob.isActive, "ktor client scope job must be inactive after closing an owned client")
+        }
+
+    @Test
+    fun `socialResolvers should exclude GenericWebResolver while defaultResolvers includes it`() {
+        val social = SocialPeekClient.socialResolvers()
+        val defaults = SocialPeekClient.defaultResolvers()
+
+        assertFalse(social.any { it.platform == Platform.GENERIC }, "socialResolvers must never include the generic web resolver")
+        assertTrue(defaults.any { it.platform == Platform.GENERIC }, "defaultResolvers must include the generic web resolver")
+        assertEquals(defaults.size, social.size + 1, "defaultResolvers must be exactly socialResolvers plus the generic fallback")
+    }
+
+    @Test
+    fun `findSocialResolver should match social urls without an http client and return null for generic urls`() {
+        val xResolver = SocialPeekClient.findSocialResolver("https://x.com/user/status/123")
+        assertNotNull(xResolver, "findSocialResolver must resolve x.com URLs from the social resolver set")
+        assertEquals(Platform.X, xResolver.platform)
+
+        val ytResolver = SocialPeekClient.findSocialResolver("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        assertNotNull(ytResolver, "findSocialResolver must resolve YouTube URLs from the social resolver set")
+        assertEquals(Platform.YOUTUBE, ytResolver.platform)
+
+        assertNull(SocialPeekClient.findSocialResolver("https://example.com/blog/post"), "findSocialResolver must return null for non-social URLs")
+    }
+
+    @Test
+    fun `builder with an external httpClient should default to not owning it on close`() {
+        val sharedClient = TrackingSocialPeekHttpClient()
+        val client =
+            SocialPeek
+                .builder()
+                .httpClient(sharedClient)
+                .includeDefaultResolvers(false)
+                .build()
+
+        client.close()
+
+        assertFalse(sharedClient.closeCalled, "builder must not close a caller-supplied shared http client by default")
+    }
+
+    @Test
+    fun `builder with an external httpClient should honor an explicit ownsHttpClient true`() {
+        val sharedClient = TrackingSocialPeekHttpClient()
+        val client =
+            SocialPeek
+                .builder()
+                .httpClient(sharedClient)
+                .ownsHttpClient(true)
+                .includeDefaultResolvers(false)
+                .build()
+
+        client.close()
+
+        assertTrue(sharedClient.closeCalled, "explicit ownsHttpClient(true) must override the shared-client default")
+    }
+
+    private class TrackingSocialPeekHttpClient :
+        SocialPeekHttpClient,
+        AutoCloseable {
+        var closeCalled = false
+            private set
+
+        override suspend fun get(
+            url: String,
+            headers: Map<String, String>,
+        ): String = ""
+
+        override suspend fun resolveFinalUrl(
+            url: String,
+            headers: Map<String, String>,
+        ): String = url
+
+        override fun close() {
+            closeCalled = true
+        }
     }
 }

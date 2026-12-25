@@ -21,7 +21,9 @@ import kotlinx.coroutines.runBlocking
 import luna.config.EnvReader
 import luna.core.ai.AiTraceConfig
 import luna.core.ai.AiTraceRecorder
+import luna.core.ai.DefaultSocialPeekLinkEnricher
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.core.ai.SocialPeekLinkEnricher
 import luna.plugin.DefaultPluginContext
 import luna.plugin.PluginContext
 import luna.plugin.PluginLoader
@@ -42,6 +44,7 @@ class LunaHost(
     private val kordFactory: ((String) -> Kord)? = null,
     private val ownerErrorDmSender: (suspend (Snowflake, String) -> Unit)? = null,
     customSqliteRuntime: SqliteRuntime? = null,
+    customLinkEnricher: SocialPeekLinkEnricher? = null,
 ) {
     val env: EnvReader
     val coreConfig: LunaCoreConfig
@@ -52,7 +55,9 @@ class LunaHost(
     val ownerErrorNotifier: OwnerErrorNotifier
     val sqliteRuntime: SqliteRuntime
     val pluginStateStorage: PluginStateStorage
+    val linkEnricher: SocialPeekLinkEnricher
     private val ownsSqliteRuntime: Boolean
+    private val ownsLinkEnricher: Boolean
 
     var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
         private set
@@ -97,6 +102,8 @@ class LunaHost(
         sqliteRuntime = customSqliteRuntime ?: initSqliteRuntime(vecExtensionPath = configuredVecPath)
         ownsSqliteRuntime = customSqliteRuntime == null
         pluginStateStorage = PluginStateStorage(sqliteRuntime)
+        linkEnricher = customLinkEnricher ?: DefaultSocialPeekLinkEnricher(youtubeApiKey = env.string("YOUTUBE_API_KEY"))
+        ownsLinkEnricher = customLinkEnricher == null
 
         // Temporarily attach appender during init audit so pre-ReadyEvent [CONFIG_DRIFT] alerts
         // are captured and buffered without leaving a dangling appender if start() is not called.
@@ -111,6 +118,11 @@ class LunaHost(
             runBlocking { ownerErrorNotifier.flushAndClose() }
             if (ownsSqliteRuntime) {
                 sqliteRuntime.shutdown()
+            }
+            if (ownsLinkEnricher) {
+                runCatching { linkEnricher.close() }.onFailure { e ->
+                    System.err.println("Error during SocialPeekLinkEnricher cleanup: ${e.message}")
+                }
             }
             throw t
         } finally {
@@ -168,6 +180,7 @@ class LunaHost(
                 dataDir =
                     java.nio.file.Path
                         .of(".data"),
+                linkEnricher = linkEnricher,
             )
         this.pluginContext = context
 
@@ -219,6 +232,13 @@ class LunaHost(
             pluginLoader.shutdownPlugins()
         } catch (e: Exception) {
             System.err.println("Error during plugin shutdown: ${e.message}")
+        }
+        if (ownsLinkEnricher) {
+            try {
+                linkEnricher.close()
+            } catch (e: Exception) {
+                System.err.println("Error during SocialPeekLinkEnricher shutdown: ${e.message}")
+            }
         }
         try {
             aiTraceRecorder.flushAndClose()

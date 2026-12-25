@@ -1,6 +1,6 @@
 package luna.summarizer
 
-import luna.core.ai.SocialPeekFactory
+import dev.socialpeek.model.PeekPost
 import luna.plugin.LunaPlugin
 import luna.plugin.PluginContext
 import org.slf4j.LoggerFactory
@@ -64,8 +64,6 @@ class SummarizerPlugin(
                 .removeSuffix("/v1beta")
 
         val emoji = context.env.string("SUMMARY_EMOJI", SummaryService.DEFAULT_EMOJI)
-
-        val youtubeApiKey = context.env.string("YOUTUBE_API_KEY")
 
         val historyLimit =
             context.env.int(
@@ -139,7 +137,11 @@ class SummarizerPlugin(
                 )
         this.summarizer = gemini
 
-        val peekResolver = SocialPeekFactory.buildPeekResolver(youtubeApiKey)
+        // Route link resolution through the host-owned enricher so previews, chatter, and
+        // summaries share one cached SocialPeek pipeline (AI callers opt into comments).
+        val peekResolver: suspend (String) -> PeekPost? = { url ->
+            context.linkEnricher.peekOrNull(url, includeYouTubeComments = true)
+        }
 
         val collector =
             ConversationSliceCollector(

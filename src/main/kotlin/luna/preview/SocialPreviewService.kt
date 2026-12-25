@@ -19,7 +19,6 @@ import dev.kord.core.event.message.MessageCreateEvent
 import dev.kord.core.on
 import dev.kord.rest.builder.message.allowedMentions
 import dev.kord.rest.builder.message.create.WebhookMessageCreateBuilder
-import dev.socialpeek.SocialPeek
 import dev.socialpeek.SocialPeekClient
 import dev.socialpeek.model.PeekPost
 import dev.socialpeek.model.Platform
@@ -28,6 +27,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.toList
 import luna.core.JsonLogger
 import luna.core.LunaWebhookRegistry
+import luna.core.ai.DefaultSocialPeekLinkEnricher
+import luna.core.ai.SocialPeekLinkEnricher
 import org.slf4j.LoggerFactory
 import java.util.Collections
 import java.util.LinkedHashMap
@@ -39,8 +40,16 @@ internal data class WebhookHandle(
 
 class SocialPreviewService(
     private val settingsStorage: PreviewSettingsStorage,
-    private val peekClient: SocialPeekClient = SocialPeek.defaultClient,
+    private val linkEnricher: SocialPeekLinkEnricher = DefaultSocialPeekLinkEnricher(),
 ) {
+    constructor(
+        settingsStorage: PreviewSettingsStorage,
+        peekClient: SocialPeekClient,
+    ) : this(
+        settingsStorage = settingsStorage,
+        linkEnricher = SocialPeekLinkEnricher.fromClient(peekClient),
+    )
+
     companion object {
         private val logger = LoggerFactory.getLogger(SocialPreviewService::class.java)
 
@@ -90,10 +99,10 @@ class SocialPreviewService(
         var matchedUrl: String? = null
         var matchedPlatform: Platform? = null
         for (url in urls) {
-            val resolver = peekClient.findResolver(url)
-            if (resolver != null && resolver.platform != Platform.GENERIC) {
+            val platform = linkEnricher.matchSocialPlatform(url)
+            if (platform != null) {
                 matchedUrl = url
-                matchedPlatform = resolver.platform
+                matchedPlatform = platform
                 break
             }
         }
@@ -117,7 +126,7 @@ class SocialPreviewService(
     ) {
         try {
             logger.debug("Resolving URL via SocialPeek: {}", url)
-            val post = peekClient.peekOrNull(url)
+            val post = linkEnricher.peekOrNull(url, includeYouTubeComments = false)
             if (post == null) {
                 logger.warn("SocialPeek returned null for URL: {}", url)
                 return
