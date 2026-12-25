@@ -19,8 +19,20 @@ class YouTubeResolver(
     private val includeComments: Boolean = false,
 ) : PlatformResolver {
     companion object {
+        /**
+         * `rawData` marker set to `"true"` when [includeComments] is enabled and the YouTube
+         * `commentThreads` request failed transiently (e.g. 429, 5xx, timeout, quota) rather than
+         * permanently (such as HTTP 403 `commentsDisabled`).
+         */
+        const val RAW_DATA_COMMENTS_DEGRADED = "commentsDegraded"
+
         private val logger = LoggerFactory.getLogger(YouTubeResolver::class.java)
     }
+
+    private data class CommentsFetchOutcome(
+        val comments: List<Comment>,
+        val degraded: Boolean,
+    )
 
     override val platform: Platform = Platform.YOUTUBE
 
@@ -90,23 +102,24 @@ class YouTubeResolver(
     ): PeekPost =
         coroutineScope {
             // Comments are opt-in and fetched concurrently with video metadata. A comments failure
-            // (e.g. 403 comments disabled) degrades to an empty list without cancelling the video
-            // fetch, while cancellation of this scope propagates cleanly so resolve() can fall
-            // back to oEmbed.
-            val commentsDeferred: Deferred<List<Comment>>? =
+            // (e.g. 403 comments disabled or transient 429/5xx) degrades to an empty list without
+            // cancelling the video fetch, while transient failures are marked in rawData so
+            // caching callers can retry commentThreads instead of caching under a full key.
+            val commentsDeferred: Deferred<CommentsFetchOutcome>? =
                 if (includeComments) {
                     async {
                         try {
-                            fetchComments(videoId, key, client)
+                            CommentsFetchOutcome(fetchComments(videoId, key, client), degraded = false)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
+                            val permanentlyDisabled = isCommentsDisabledError(e)
                             logger.warn(
                                 "YouTube commentThreads failed for video '{}', degrading to empty comments ({})",
                                 videoId,
                                 e.message ?: e::class.simpleName,
                             )
-                            emptyList()
+                            CommentsFetchOutcome(emptyList(), degraded = !permanentlyDisabled)
                         }
                     }
                 } else {
@@ -146,14 +159,18 @@ class YouTubeResolver(
                     runCatching { Duration.parse(it).seconds.toString() }.getOrNull()
                 }
 
+            val commentsOutcome = commentsDeferred?.await()
             val rawData =
                 buildMap {
                     durationSeconds?.let { put("durationSeconds", it) }
                     durationIso?.let { put("durationIso", it) }
                     sanitizedDescription?.let { put("description", it) }
+                    if (commentsOutcome?.degraded == true) {
+                        put(RAW_DATA_COMMENTS_DEGRADED, "true")
+                    }
                 }
 
-            val comments = commentsDeferred?.await() ?: emptyList()
+            val comments = commentsOutcome?.comments ?: emptyList()
 
             PeekPost(
                 platform = Platform.YOUTUBE,
@@ -167,6 +184,31 @@ class YouTubeResolver(
                 rawData = rawData,
             )
         }
+
+    private fun isCommentsDisabledError(error: Exception): Boolean {
+        val message = error.message ?: return false
+        if (!message.startsWith("HTTP 403:")) return false
+        val body = message.removePrefix("HTTP 403:").trim()
+        if (body.startsWith("{")) {
+            val reasons =
+                runCatching {
+                    json
+                        .parseToJsonElement(body)
+                        .jsonObject["error"]
+                        ?.jsonObject
+                        ?.get("errors")
+                        ?.jsonArray
+                        ?.mapNotNull { it.jsonObject["reason"]?.jsonPrimitive?.contentOrNull }
+                }.getOrNull()
+            if (reasons != null) {
+                return reasons.any { it.equals("commentsDisabled", ignoreCase = true) }
+            }
+        }
+        val normalized = body.lowercase()
+        return normalized.contains("commentsdisabled") ||
+            normalized.contains("comments disabled") ||
+            normalized.contains("disabled comments")
+    }
 
     private suspend fun fetchComments(
         videoId: String,
