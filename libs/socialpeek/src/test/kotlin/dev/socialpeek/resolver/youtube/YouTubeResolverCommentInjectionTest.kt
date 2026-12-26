@@ -1,5 +1,7 @@
 package dev.socialpeek.resolver.youtube
 
+import dev.socialpeek.exception.HttpStatusException
+import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.test.createMockHttpClient
 import dev.socialpeek.test.jsonResponse
 import io.ktor.http.HttpStatusCode
@@ -232,6 +234,92 @@ class YouTubeResolverCommentInjectionTest {
                     "transient commentThreads failure ($label) must set ${YouTubeResolver.RAW_DATA_COMMENTS_DEGRADED}=true",
                 )
             }
+        }
+
+    @Test
+    fun `resolve treats non-403 HttpStatusException containing commentsDisabled as transient`() =
+        runTest {
+            val resolverWithKey = YouTubeResolver(apiKey = "TEST_API_KEY", includeComments = true)
+            val videosJson =
+                """
+                {
+                  "items": [
+                    {
+                      "snippet": {
+                        "title": "Non-403 Disabled Body",
+                        "channelTitle": "Creator",
+                        "channelId": "UC123"
+                      },
+                      "contentDetails": {
+                        "duration": "PT1M0S"
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent()
+
+            for (status in listOf(HttpStatusCode.InternalServerError, HttpStatusCode.BadRequest)) {
+                val client =
+                    createMockHttpClient { request ->
+                        if (request.url.encodedPath.contains("/videos")) {
+                            jsonResponse(videosJson)
+                        } else {
+                            jsonResponse("commentsDisabled", status = status)
+                        }
+                    }
+                val post = resolverWithKey.resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ", client)
+                assertEquals(
+                    "true",
+                    post.rawData[YouTubeResolver.RAW_DATA_COMMENTS_DEGRADED],
+                    "non-403 HttpStatusException ($status) must be treated as transient even when the body mentions commentsDisabled",
+                )
+            }
+        }
+
+    @Test
+    fun `resolve treats untyped HTTP 403 message from custom clients as transient`() =
+        runTest {
+            val resolverWithKey = YouTubeResolver(apiKey = "TEST_API_KEY", includeComments = true)
+            val videosJson =
+                """
+                {
+                  "items": [
+                    {
+                      "snippet": {
+                        "title": "Untyped 403 Body",
+                        "channelTitle": "Creator",
+                        "channelId": "UC123"
+                      },
+                      "contentDetails": {
+                        "duration": "PT1M0S"
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent()
+            val customClient =
+                object : SocialPeekHttpClient {
+                    override suspend fun get(
+                        url: String,
+                        headers: Map<String, String>,
+                    ): String {
+                        if (url.contains("/commentThreads")) {
+                            throw RuntimeException("HTTP 403: commentsDisabled")
+                        }
+                        return videosJson
+                    }
+
+                    override suspend fun resolveFinalUrl(
+                        url: String,
+                        headers: Map<String, String>,
+                    ): String = url
+                }
+
+            val post = resolverWithKey.resolve("https://www.youtube.com/watch?v=dQw4w9WgXcQ", customClient)
+            assertTrue(
+                post.rawData[YouTubeResolver.RAW_DATA_COMMENTS_DEGRADED] == "true",
+                "untyped RuntimeException must not be classified as permanently disabled",
+            )
         }
 
     @Test

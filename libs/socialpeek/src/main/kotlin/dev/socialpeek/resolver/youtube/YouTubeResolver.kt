@@ -1,5 +1,6 @@
 package dev.socialpeek.resolver.youtube
 
+import dev.socialpeek.exception.HttpStatusException
 import dev.socialpeek.exception.ParsingException
 import dev.socialpeek.exception.PostNotFoundException
 import dev.socialpeek.model.*
@@ -186,9 +187,8 @@ class YouTubeResolver(
         }
 
     private fun isCommentsDisabledError(error: Exception): Boolean {
-        val message = error.message ?: return false
-        if (!message.startsWith("HTTP 403:")) return false
-        val body = message.removePrefix("HTTP 403:").trim()
+        if (error !is HttpStatusException || error.statusCode != 403) return false
+        val body = error.responseBody.trim()
         if (body.startsWith("{")) {
             val reasons =
                 runCatching {

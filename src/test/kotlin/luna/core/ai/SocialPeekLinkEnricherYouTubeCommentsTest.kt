@@ -1,5 +1,6 @@
 package luna.core.ai
 
+import dev.socialpeek.exception.HttpStatusException
 import dev.socialpeek.exception.RateLimitedException
 import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.youtube.YouTubeResolver
@@ -62,9 +63,9 @@ class SocialPeekLinkEnricherYouTubeCommentsTest {
             val failures =
                 listOf(
                     "429" to { url: String -> throw RateLimitedException(url, "youtube") },
-                    "503" to { _: String -> throw RuntimeException("HTTP 503: Service Unavailable") },
+                    "503" to { url: String -> throw HttpStatusException(url, 503, "Service Unavailable") },
                     "timeout" to { _: String -> throw IOException("socket timeout") },
-                    "403 quotaExceeded" to { _: String -> throw RuntimeException("HTTP 403: $QUOTA_EXCEEDED_403_JSON") },
+                    "403 quotaExceeded" to { url: String -> throw HttpStatusException(url, 403, QUOTA_EXCEEDED_403_JSON) },
                 )
 
             for ((index, failureCase) in failures.withIndex()) {
@@ -177,7 +178,7 @@ class SocialPeekLinkEnricherYouTubeCommentsTest {
             val fake =
                 FakeSocialPeekHttpClient { url ->
                     when {
-                        url.contains("/commentThreads") -> throw RuntimeException("HTTP 403: $DISABLED_COMMENTS_403_JSON")
+                        url.contains("/commentThreads") -> throw HttpStatusException(url, 403, DISABLED_COMMENTS_403_JSON)
                         url.contains("/videos") -> VIDEO_JSON
                         else -> OEMBED_JSON
                     }

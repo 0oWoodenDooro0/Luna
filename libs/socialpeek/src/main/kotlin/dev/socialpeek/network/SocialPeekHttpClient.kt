@@ -1,5 +1,6 @@
 package dev.socialpeek.network
 
+import dev.socialpeek.exception.HttpStatusException
 import dev.socialpeek.exception.PostNotFoundException
 import dev.socialpeek.exception.RateLimitedException
 import io.ktor.client.*
@@ -65,7 +66,7 @@ class KtorSocialPeekHttpClient(
             throw RateLimitedException(url, response.request.url.host)
         }
         if (!response.status.isSuccess()) {
-            throw RuntimeException("HTTP ${response.status.value}: ${response.bodyAsText()}")
+            throw HttpStatusException(url, response.status.value, response.bodyAsText())
         }
 
         return response.bodyAsText()
