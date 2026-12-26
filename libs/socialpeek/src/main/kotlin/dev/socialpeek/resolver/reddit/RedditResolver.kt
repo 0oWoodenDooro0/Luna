@@ -11,6 +11,7 @@ import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.jsoup.Jsoup
+import org.slf4j.LoggerFactory
 
 class RedditResolver : PlatformResolver {
     override val platform: Platform = Platform.REDDIT
@@ -34,6 +35,8 @@ class RedditResolver : PlatformResolver {
         )
 
     companion object {
+        private val logger = LoggerFactory.getLogger(RedditResolver::class.java)
+
         val REDDIT_HEADERS =
             mapOf(
                 HttpHeaders.UserAgent to KtorSocialPeekHttpClient.BOT_USER_AGENT,
@@ -60,6 +63,12 @@ class RedditResolver : PlatformResolver {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    logger.warn(
+                        "Reddit share link expansion failed for '{}', falling back to original url (cause={}, err={})",
+                        url,
+                        e::class.simpleName ?: "Exception",
+                        e.message ?: "no message",
+                    )
                     url
                 }
         }
@@ -88,13 +97,18 @@ class RedditResolver : PlatformResolver {
                 return parseFromJson(responseText, postId, originalUrl = url, currentUrl = currentUrl, client = client)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Try next endpoint
+            } catch (e: Exception) {
+                logger.warn(
+                    "Reddit JSON API endpoint '{}' failed, trying next endpoint (cause={}, err={})",
+                    jsonUrl,
+                    e::class.simpleName ?: "Exception",
+                    e.message ?: "no message",
+                )
             }
         }
 
         // 2. Fallback: oEmbed + Bot HTML scraping
-        return resolveFallback(
+        return RedditFallbackResolver.resolve(
             postId,
             originalUrl = url,
             currentUrl = currentUrl,
@@ -170,7 +184,7 @@ class RedditResolver : PlatformResolver {
         val createdUtc = postData["created_utc"]?.asJsonPrimitive?.doubleOrNull?.toLong()
         val permalink = postData["permalink"]?.asJsonPrimitive?.contentOrNull
 
-        val communityIcon = subreddit?.let { fetchSubredditIcon(it, client) }
+        val communityIcon = subreddit?.let { RedditFallbackResolver.fetchSubredditIcon(it, client) }
 
         val author =
             Author(
@@ -256,7 +270,7 @@ class RedditResolver : PlatformResolver {
                     val width = s?.get("x")?.asJsonPrimitive?.intOrNull
                     val height = s?.get("y")?.asJsonPrimitive?.intOrNull
 
-                    if (!imgUrl.isNullOrBlank() && !isPlatformPreviewOrAsset(imgUrl)) {
+                    if (!imgUrl.isNullOrBlank() && !RedditFallbackResolver.isPlatformPreviewOrAsset(imgUrl)) {
                         mediaList.add(
                             Media.Image(
                                 url = imgUrl,
@@ -280,7 +294,7 @@ class RedditResolver : PlatformResolver {
                         ?.get("source")
                         ?.asJsonObject
 
-                if (postUrl != null && !isPlatformPreviewOrAsset(postUrl) && (
+                if (postUrl != null && !RedditFallbackResolver.isPlatformPreviewOrAsset(postUrl) && (
                         postUrl.contains("i.redd.it") ||
                             postUrl.contains("preview.redd.it") ||
                             postUrl.endsWith(".jpg") || postUrl.endsWith(".jpeg") ||
@@ -378,213 +392,5 @@ class RedditResolver : PlatformResolver {
             communityIcon = communityIcon,
             rawData = rawMap,
         )
-    }
-
-    private suspend fun resolveFallback(
-        postId: String,
-        originalUrl: String,
-        currentUrl: String,
-        canonicalPathUrl: String,
-        urlSubreddit: String?,
-        client: SocialPeekHttpClient,
-    ): PeekPost {
-        // 1. Try oEmbed
-        var oembedTitle: String? = null
-        var authorName: String? = null
-        var foundSubreddit: String? = initialSubreddit(urlSubreddit)
-        val oembedUrl = "https://www.reddit.com/oembed?url=$canonicalPathUrl"
-        try {
-            val oembedText = client.get(oembedUrl, REDDIT_HEADERS)
-            val oembedJson = json.parseToJsonElement(oembedText).asJsonObject
-            oembedTitle = oembedJson?.get("title")?.asJsonPrimitive?.contentOrNull
-            authorName = oembedJson?.get("author_name")?.asJsonPrimitive?.contentOrNull
-
-            val html = oembedJson?.get("html")?.asJsonPrimitive?.contentOrNull
-            if (html != null && foundSubreddit == null) {
-                val subMatch = Regex("""/r/([a-zA-Z0-9_]+)/""").find(html)
-                if (subMatch != null) {
-                    foundSubreddit = subMatch.groupValues[1]
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Ignore oEmbed failure
-        }
-
-        // 2. Try HTML scraping
-        var scrapedTitle: String? = null
-        var scrapedContent: String = ""
-        var scrapedVotes: Long? = null
-        var scrapedComments: Long? = null
-        val scrapedImages = mutableListOf<String>()
-        var scrapedVideo: String? = null
-        var scrapedCommunityIcon: String? = null
-
-        try {
-            val html = client.get(canonicalPathUrl, REDDIT_HEADERS)
-            val doc = Jsoup.parse(html)
-
-            val ogTitle = doc.selectFirst("meta[property=og:title]")?.attr("content")
-            if (!ogTitle.isNullOrBlank()) {
-                val subMatch = Regex("""From the ([a-zA-Z0-9_]+) community on Reddit""", RegexOption.IGNORE_CASE).find(ogTitle)
-                if (subMatch != null && foundSubreddit == null) {
-                    foundSubreddit = subMatch.groupValues[1]
-                }
-                scrapedTitle = ogTitle.replace(Regex("""^From the \w+ community on Reddit:\s*"""), "")
-            } else {
-                scrapedTitle = doc.selectFirst("title")?.text()
-            }
-
-            // Subreddit extraction fallback
-            if (foundSubreddit == null) {
-                val subEl = doc.selectFirst("meta[name=twitter:creator]") ?: doc.selectFirst("a[href^=/r/]")
-                val subText = subEl?.attr("content") ?: subEl?.attr("href") ?: ""
-                val subMatch = Regex("""/r/([a-zA-Z0-9_]+)""").find(subText)
-                if (subMatch != null) {
-                    foundSubreddit = subMatch.groupValues[1]
-                }
-            }
-
-            val metaDesc =
-                doc.selectFirst("meta[property=og:description]")?.attr("content")
-                    ?: doc.selectFirst("meta[name=description]")?.attr("content")
-            if (!metaDesc.isNullOrBlank()) {
-                val descRegex = Regex("""^(?:([0-9,]+)\s*votes?,\s*)?(?:([0-9,]+)\s*comments?\.\s*)?(.*)$""", RegexOption.DOT_MATCHES_ALL)
-                val descMatch = descRegex.find(metaDesc)
-                if (descMatch != null) {
-                    val votesStr = descMatch.groupValues[1].replace(",", "").trim()
-                    val commentsStr = descMatch.groupValues[2].replace(",", "").trim()
-                    val body = descMatch.groupValues[3].trim()
-
-                    if (votesStr.isNotBlank()) scrapedVotes = votesStr.toLongOrNull()
-                    if (commentsStr.isNotBlank()) scrapedComments = commentsStr.toLongOrNull()
-                    scrapedContent = body
-                } else {
-                    scrapedContent = metaDesc
-                }
-            }
-
-            val ogImages =
-                doc
-                    .select("meta[property=og:image]")
-                    .mapNotNull { it.attr("content").takeIf { c -> c.isNotBlank() && !isPlatformPreviewOrAsset(c) } }
-            scrapedImages.addAll(ogImages)
-
-            scrapedVideo = doc.selectFirst("meta[property=og:video]")?.attr("content")
-                ?: doc.selectFirst("meta[property=og:video:url]")?.attr("content")
-
-            val communityIconEl = doc.selectFirst("img[src*=\"communityIcon\"], img.shreddit-subreddit-icon__icon")
-            scrapedCommunityIcon = communityIconEl?.attr("src")?.replace("&amp;", "&")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Ignore HTML scrape failure if oEmbed succeeded
-        }
-
-        val finalTitle = oembedTitle ?: scrapedTitle
-        val finalAuthorName = authorName ?: "reddit_user"
-
-        if (scrapedTitle == null && oembedTitle == null) {
-            throw PostNotFoundException(canonicalPathUrl, "Reddit post not found or could not be resolved: $canonicalPathUrl")
-        }
-
-        val author =
-            Author(
-                username = finalAuthorName,
-                displayName = "u/$finalAuthorName",
-                profileUrl = "https://www.reddit.com/user/$finalAuthorName",
-            )
-
-        val mediaList = mutableListOf<Media>()
-        if (!scrapedVideo.isNullOrBlank()) {
-            mediaList.add(
-                Media.Video(
-                    url = scrapedVideo,
-                    previewUrl = scrapedImages.firstOrNull(),
-                ),
-            )
-        } else {
-            scrapedImages.distinct().forEach { imgUrl ->
-                mediaList.add(
-                    Media.Image(
-                        url = imgUrl,
-                        previewUrl = imgUrl,
-                    ),
-                )
-            }
-        }
-
-        val communityIcon = foundSubreddit?.let { fetchSubredditIcon(it, client) } ?: scrapedCommunityIcon
-
-        val rawMap = mutableMapOf<String, String>()
-        if (foundSubreddit != null) {
-            rawMap["community"] = foundSubreddit
-        }
-        if (communityIcon != null) {
-            rawMap["community_icon"] = communityIcon
-        }
-
-        val cleanUrl = UrlSanitizer.clean(currentUrl, Platform.REDDIT)
-
-        return PeekPost(
-            platform = Platform.REDDIT,
-            id = postId,
-            originalUrl = originalUrl,
-            cleanUrl = cleanUrl,
-            author = author,
-            title = finalTitle ?: "Reddit Post",
-            content = scrapedContent,
-            media = mediaList,
-            metrics =
-                if (scrapedVotes != null || scrapedComments != null) {
-                    Metrics(likes = scrapedVotes, comments = scrapedComments)
-                } else {
-                    null
-                },
-            community = foundSubreddit,
-            communityIcon = communityIcon,
-            rawData = rawMap,
-        )
-    }
-
-    private fun initialSubreddit(subreddit: String?): String? = subreddit
-
-    private suspend fun fetchSubredditIcon(
-        subreddit: String,
-        client: SocialPeekHttpClient,
-    ): String? =
-        try {
-            val aboutUrl = "https://api.reddit.com/r/$subreddit/about"
-            val responseText = client.get(aboutUrl, REDDIT_HEADERS)
-            val root = json.parseToJsonElement(responseText).asJsonObject
-            val dataObj = root?.get("data")?.asJsonObject
-            val icon =
-                dataObj
-                    ?.get("community_icon")
-                    ?.asJsonPrimitive
-                    ?.contentOrNull
-                    ?.takeIf { it.isNotBlank() }
-                    ?: dataObj
-                        ?.get("icon_img")
-                        ?.asJsonPrimitive
-                        ?.contentOrNull
-                        ?.takeIf { it.isNotBlank() }
-            icon?.replace("&amp;", "&")?.takeIf { it.isNotBlank() }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-
-    private fun isPlatformPreviewOrAsset(url: String): Boolean {
-        val lower = url.lowercase()
-        return lower.contains("share.redd.it/preview/post/") ||
-            lower.contains("redditstatic.com") ||
-            lower.contains("redditinc.com") ||
-            lower.contains("/shreddit/assets/") ||
-            lower.contains("styles/communityicon") ||
-            lower.contains("styles/bannerbackgroundimage") ||
-            lower.contains("styles/profileicon")
     }
 }

@@ -9,11 +9,14 @@ import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.slf4j.LoggerFactory
 
 class FacebookResolver : PlatformResolver {
     override val platform: Platform = Platform.FACEBOOK
 
     companion object {
+        private val logger = LoggerFactory.getLogger(FacebookResolver::class.java)
+
         val FACEBOOK_HEADERS =
             mapOf(
                 HttpHeaders.UserAgent to "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
@@ -161,7 +164,13 @@ class FacebookResolver : PlatformResolver {
                     client.resolveFinalUrl(url, FACEBOOK_HEADERS)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    logger.warn(
+                        "Share/short URL expansion failed for '{}', falling back to original (cause={}, err={})",
+                        url,
+                        e::class.simpleName ?: "Exception",
+                        e.message ?: "no message",
+                    )
                     url
                 }
         }

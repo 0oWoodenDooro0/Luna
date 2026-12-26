@@ -8,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.jsoup.Jsoup
+import org.slf4j.LoggerFactory
 
 internal data class FacebookOEmbedAuthor(
     val displayName: String?,
@@ -16,6 +17,8 @@ internal data class FacebookOEmbedAuthor(
 )
 
 internal object FacebookOEmbedClient {
+    private val logger = LoggerFactory.getLogger(FacebookOEmbedClient::class.java)
+
     suspend fun fetchAuthor(
         client: SocialPeekHttpClient,
         oembedUrl: String,
@@ -28,14 +31,26 @@ internal object FacebookOEmbedClient {
                 client.get(oembedUrl, headers)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                logger.warn(
+                    "oEmbed fetch failed for '{}', degrading to url-derived author (cause={}, err={})",
+                    oembedUrl,
+                    e::class.simpleName ?: "Exception",
+                    e.message ?: "no message",
+                )
                 return oembedTarget
             }
 
         val json =
             try {
                 Json.parseToJsonElement(jsonText).jsonObject
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                logger.warn(
+                    "oEmbed response for '{}' is not valid JSON, degrading to url-derived author (cause={}, err={})",
+                    oembedUrl,
+                    e::class.simpleName ?: "Exception",
+                    e.message ?: "no message",
+                )
                 return oembedTarget
             }
 
@@ -49,11 +64,7 @@ internal object FacebookOEmbedClient {
                 val displayName = authorLink.text().takeIf { it.isNotBlank() }
                 val username = (authorUrl?.let(extractUsername)) ?: oembedTarget?.username
                 if (displayName != null || username != null) {
-                    return FacebookOEmbedAuthor(
-                        displayName = displayName ?: username,
-                        username = username,
-                        profileUrl = authorUrl ?: username?.let { "https://www.facebook.com/$it" },
-                    )
+                    return buildAuthor(displayName, authorUrl, oembedTarget?.username, extractUsername)
                 }
             }
         }
@@ -61,15 +72,24 @@ internal object FacebookOEmbedClient {
         val authorName = json["author_name"]?.jsonPrimitive?.contentOrNull
         val authorUrl = json["author_url"]?.jsonPrimitive?.contentOrNull
         if (!authorName.isNullOrBlank() || !authorUrl.isNullOrBlank()) {
-            val username = (authorUrl?.let(extractUsername)) ?: oembedTarget?.username
-            return FacebookOEmbedAuthor(
-                displayName = authorName ?: username,
-                username = username,
-                profileUrl = authorUrl ?: username?.let { "https://www.facebook.com/$it" },
-            )
+            return buildAuthor(authorName, authorUrl, oembedTarget?.username, extractUsername)
         }
 
         return oembedTarget
+    }
+
+    private fun buildAuthor(
+        displayName: String?,
+        authorUrl: String?,
+        fallbackUsername: String?,
+        extractUsername: (String) -> String?,
+    ): FacebookOEmbedAuthor {
+        val username = (authorUrl?.let(extractUsername)) ?: fallbackUsername
+        return FacebookOEmbedAuthor(
+            displayName = displayName ?: username,
+            username = username,
+            profileUrl = authorUrl ?: username?.let { "https://www.facebook.com/$it" },
+        )
     }
 
     private fun extractAuthorFromUrl(

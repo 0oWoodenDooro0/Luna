@@ -10,6 +10,7 @@ import dev.socialpeek.util.UrlSanitizer
 import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
+import org.slf4j.LoggerFactory
 
 class ThreadsResolver : PlatformResolver {
     override val platform: Platform = Platform.THREADS
@@ -27,6 +28,8 @@ class ThreadsResolver : PlatformResolver {
         )
 
     companion object {
+        private val logger = LoggerFactory.getLogger(ThreadsResolver::class.java)
+
         val THREADS_HEADERS =
             mapOf(
                 HttpHeaders.UserAgent to "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
@@ -47,6 +50,12 @@ class ThreadsResolver : PlatformResolver {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    logger.warn(
+                        "Threads share URL expansion failed for '{}', falling back to original url (cause={}, err={})",
+                        url,
+                        e::class.simpleName ?: "Exception",
+                        e.message ?: "no message",
+                    )
                     url
                 }
         }
