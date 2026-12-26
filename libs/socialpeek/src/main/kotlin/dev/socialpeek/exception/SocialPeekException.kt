@@ -19,6 +19,14 @@ class RateLimitedException(
     platform: String,
 ) : SocialPeekException("Rate limit reached for $platform while resolving $url")
 
+class HttpStatusException(
+    val url: String,
+    val statusCode: Int,
+    val responseBody: String = "",
+) : SocialPeekException(
+        if (responseBody.isNotBlank()) "HTTP $statusCode: $responseBody" else "HTTP $statusCode",
+    )
+
 class ParsingException(
     url: String,
     details: String,
