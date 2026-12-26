@@ -17,7 +17,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import luna.core.BoundedSummaryRegistry
 import luna.gemini.*
@@ -28,8 +27,6 @@ import kotlin.test.assertTrue
 
 class DiscordMentionResolutionTest {
     private val selfId = Snowflake(999L)
-    private val summaryRegistry = BoundedSummaryRegistry()
-    private val engine = DiscordDialogueContextEngine(summaryRegistry = summaryRegistry)
 
     private fun mockUser(
         id: Long,
@@ -77,10 +74,19 @@ class DiscordMentionResolutionTest {
                     every { name } returns "general-chat"
                 }
 
-            val guild =
+            // Cache-only scope stubs: roles/channels resolve through the guild's cache-pinned supplier.
+            val guildScope =
                 mockk<Guild>(relaxed = true).apply {
                     coEvery { getRoleOrNull(Snowflake(303L)) } returns modRole
                     coEvery { getChannelOrNull(Snowflake(404L)) } returns generalChannel
+                }
+            val guild =
+                mockk<Guild>(relaxed = true).apply {
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns guildScope
+                }
+            val cachedGuildScope =
+                mockk<Message>(relaxed = true).apply {
+                    coEvery { getGuildOrNull() } returns guild
                 }
 
             val refMsg =
@@ -88,11 +94,8 @@ class DiscordMentionResolutionTest {
                     every { id } returns Snowflake(10L)
                     every { author } returns bob
                     every { content } returns "Ask <@101> and <@!999> in <#404>"
-                    every { mentionedUsers } returns flowOf(alice)
-                    every { mentionedRoles } returns flowOf()
-                    every { mentionedChannels } returns flowOf(generalChannel)
                     every { kord.selfId } returns selfId
-                    coEvery { getGuildOrNull() } returns guild
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns cachedGuildScope
                 }
 
             val mainMsg =
@@ -100,12 +103,11 @@ class DiscordMentionResolutionTest {
                     every { id } returns Snowflake(11L)
                     every { author } returns alice
                     every { content } returns "Hey <@!202>, ping <@&303> and <@999> in <#404>"
-                    every { mentionedUsers } returns flowOf(bob)
-                    every { mentionedRoles } returns flowOf(modRole)
-                    every { mentionedChannels } returns flowOf(generalChannel)
                     every { kord.selfId } returns selfId
-                    coEvery { getGuildOrNull() } returns guild
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns cachedGuildScope
                 }
+
+            val engine = DiscordDialogueContextEngine(summaryRegistry = BoundedSummaryRegistry())
 
             val chatterResult =
                 engine.formatDialogueMessages(
@@ -137,7 +139,7 @@ class DiscordMentionResolutionTest {
                 summaryResult.transcript,
             )
 
-            // Raw message.content must remain unmutated
+            // Raw content must remain unmutated
             assertEquals("Hey <@!202>, ping <@&303> and <@999> in <#404>", mainMsg.content)
         }
 
@@ -149,9 +151,17 @@ class DiscordMentionResolutionTest {
             val plainUserAuthor = mockUser(id = 303L, username = "charlie_raw", globalName = null)
             val cachedMemberForPlain = mockMember(id = 303L, username = "charlie_raw", globalName = null, effectiveName = "CharlieCacheNick")
 
-            val cachedGuild =
+            val guildScope =
                 mockk<Guild>(relaxed = true).apply {
                     coEvery { getMemberOrNull(Snowflake(303L)) } returns cachedMemberForPlain
+                }
+            val cachedGuild =
+                mockk<Guild>(relaxed = true).apply {
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns guildScope
+                }
+            val cachedGuildScope =
+                mockk<Message>(relaxed = true).apply {
+                    coEvery { getGuildOrNull() } returns cachedGuild
                 }
 
             val msg1 =
@@ -159,23 +169,14 @@ class DiscordMentionResolutionTest {
                     every { id } returns Snowflake(1L)
                     every { author } returns memberAuthor
                     every { content } returns "Hi <@202> and <@303>"
-                    every { mentionedUsers } returns flowOf(globalUserAuthor)
-                    every { mentionedRoles } returns flowOf()
-                    every { mentionedChannels } returns flowOf()
                     every { kord.selfId } returns selfId
-                    every { withStrategy(EntitySupplyStrategy.cache) } returns
-                        mockk<Message>(relaxed = true).apply {
-                            coEvery { getGuildOrNull() } returns cachedGuild
-                        }
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns cachedGuildScope
                 }
             val msg2 =
                 mockk<Message>(relaxed = true).apply {
                     every { id } returns Snowflake(2L)
                     every { author } returns globalUserAuthor
                     every { content } returns "Hello!"
-                    every { mentionedUsers } returns flowOf()
-                    every { mentionedRoles } returns flowOf()
-                    every { mentionedChannels } returns flowOf()
                     every { kord.selfId } returns selfId
                 }
             val msg3 =
@@ -183,11 +184,10 @@ class DiscordMentionResolutionTest {
                     every { id } returns Snowflake(3L)
                     every { author } returns plainUserAuthor
                     every { content } returns "Hey!"
-                    every { mentionedUsers } returns flowOf()
-                    every { mentionedRoles } returns flowOf()
-                    every { mentionedChannels } returns flowOf()
                     every { kord.selfId } returns selfId
                 }
+
+            val engine = DiscordDialogueContextEngine(summaryRegistry = BoundedSummaryRegistry())
 
             val result =
                 engine.formatDialogueMessages(
@@ -224,7 +224,6 @@ class DiscordMentionResolutionTest {
             try {
                 val alice = mockUser(id = 101L, username = "alice", globalName = "Alice")
                 val bob = mockMember(id = 202L, username = "bob", globalName = "Bob", effectiveName = "BobNick")
-                val carol = mockUser(id = 303L, username = "carol", globalName = "Carol")
 
                 val guild =
                     mockk<Guild>(relaxed = true).apply {
@@ -245,9 +244,6 @@ class DiscordMentionResolutionTest {
                         every { id } returns Snowflake(1L)
                         every { author } returns alice
                         every { content } returns "Ping <@202> and <@202> again, plus <@303>"
-                        every { mentionedUsers } returns flowOf()
-                        every { mentionedRoles } returns flowOf()
-                        every { mentionedChannels } returns flowOf()
                         every { kord } returns kordMock
                         coEvery { getGuildOrNull() } returns guild
                     }
@@ -256,12 +252,11 @@ class DiscordMentionResolutionTest {
                         every { id } returns Snowflake(2L)
                         every { author } returns alice
                         every { content } returns "Also <@202> and <@404>"
-                        every { mentionedUsers } returns flowOf()
-                        every { mentionedRoles } returns flowOf()
-                        every { mentionedChannels } returns flowOf()
                         every { kord } returns kordMock
                         coEvery { getGuildOrNull() } returns guild
                     }
+
+                val engine = DiscordDialogueContextEngine(summaryRegistry = BoundedSummaryRegistry())
 
                 // Cap = 1: 202 resolves once via REST (deduplicated across 3 occurrences), 303 hits cap exhaustion
                 val cappedResult =
@@ -347,11 +342,10 @@ class DiscordMentionResolutionTest {
                     every { id } returns Snowflake(1L)
                     every { author } returns alice
                     every { content } returns "Ping <@202> and <@&303> in <#404>"
-                    every { mentionedUsers } returns flowOf()
-                    every { mentionedRoles } returns flowOf()
-                    every { mentionedChannels } returns flowOf()
                     every { kord } returns kordMock
                 }
+
+            val engine = DiscordDialogueContextEngine(summaryRegistry = BoundedSummaryRegistry())
 
             val zeroCapResult =
                 engine.formatDialogueMessages(

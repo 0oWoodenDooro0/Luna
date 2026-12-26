@@ -23,6 +23,7 @@ open class DiscordDialogueContextEngine(
     val mentionResolver: DiscordMentionResolver = DiscordMentionResolver(),
 ) {
     private val logger = LoggerFactory.getLogger(DiscordDialogueContextEngine::class.java)
+    private val replyReferenceResolver = DiscordReplyReferenceResolver()
 
     /**
      * Synchronously evaluates whether [message] is dialogue noise under [policy].
@@ -177,52 +178,45 @@ open class DiscordDialogueContextEngine(
     /**
      * Resolves out-of-slice replied-to messages via [referenceFetcher], enforcing
      * [DialogueContextPolicy.maxExternalReferences] and emitting observable logs on
-     * fetch failures and cap hits.
+     * fetch failures and cap hits. In-window local reference metadata never triggers
+     * [referenceFetcher]; duplicate external references are fetched at most once.
      */
     suspend fun resolveExternalReplyReferences(
         messages: List<Message>,
         policy: DialogueContextPolicy,
         referenceFetcher: suspend (Message) -> Message?,
-    ): Map<Snowflake, Message> {
-        val maxExternalReferences = policy.maxExternalReferences
-        if (maxExternalReferences <= 0 || messages.isEmpty()) {
-            return emptyMap()
-        }
+    ): Map<Snowflake, Message> =
+        resolveExternalReplyReferencesDetailed(
+            messages = messages,
+            policy = policy,
+            referenceFetcher = referenceFetcher,
+        ).referencesByMessage
 
-        val windowMessageIds = messages.map { it.id }.toSet()
-        val result = mutableMapOf<Snowflake, Message>()
-        val resolvedExternalIds = mutableSetOf<Snowflake>()
-
-        for (msg in messages) {
-            val ref =
-                runCatching { referenceFetcher(msg) }
-                    .onFailure { e ->
-                        logger.warn(
-                            "Failed to resolve external reply reference for message {}: {}",
-                            msg.id,
-                            e.message ?: e::class.simpleName,
-                        )
-                    }.getOrNull() ?: continue
-            if (ref.id in windowMessageIds) {
-                continue
-            }
-            if (ref.id in resolvedExternalIds) {
-                result[msg.id] = ref
-                continue
-            }
-            if (resolvedExternalIds.size < maxExternalReferences) {
-                resolvedExternalIds.add(ref.id)
-                result[msg.id] = ref
-            } else {
-                logger.debug(
-                    "Skipping external reply reference {} for message {}: reached maxExternalReferences={}",
-                    ref.id,
-                    msg.id,
-                    maxExternalReferences,
-                )
-            }
+    /**
+     * Stateful variant of [resolveExternalReplyReferences] for incremental reply-context assembly:
+     * [preResolvedByMessageId] supplies references resolved by an earlier pass (reused without
+     * fetching), and [alreadyAttemptedMessageIds] skips messages whose reference metadata was
+     * already inspected. Returns both the resolved references and the full attempted-id set so
+     * callers can watermark subsequent passes.
+     */
+    suspend fun resolveExternalReplyReferencesDetailed(
+        messages: List<Message>,
+        policy: DialogueContextPolicy,
+        referenceFetcher: suspend (Message) -> Message?,
+        preResolvedByMessageId: Map<Snowflake, Message> = emptyMap(),
+        alreadyAttemptedMessageIds: Set<Snowflake> = emptySet(),
+    ): ResolvedReplyReferences {
+        if (policy.maxExternalReferences <= 0 || messages.isEmpty()) {
+            return ResolvedReplyReferences(emptyMap(), alreadyAttemptedMessageIds)
         }
-        return result
+        return replyReferenceResolver.resolve(
+            messages = messages,
+            maxExternalReferences = policy.maxExternalReferences,
+            logger = logger,
+            referenceFetcher = referenceFetcher,
+            preResolvedByMessageId = preResolvedByMessageId,
+            alreadyAttemptedMessageIds = alreadyAttemptedMessageIds,
+        )
     }
 
     /**
@@ -261,6 +255,7 @@ open class DiscordDialogueContextEngine(
         startingImageIndex: Int = 1,
         kordSelfId: Snowflake? = null,
         formatSpeakerHeader: (DialogueSpeaker) -> String = { it.name },
+        preResolvedMentions: ResolvedSliceMentions? = null,
     ): FormattedDialogueResult {
         val resolvedSelfId =
             kordSelfId ?: messages.firstNotNullOfOrNull { runCatching { it.kord.selfId }.getOrNull() }
@@ -270,6 +265,7 @@ open class DiscordDialogueContextEngine(
                 messages = allSliceMessages,
                 policy = policy,
                 kordSelfId = resolvedSelfId,
+                seedMentions = preResolvedMentions,
             )
 
         fun resolveMessageSpeaker(msg: Message): DialogueSpeaker {
@@ -353,6 +349,7 @@ open class DiscordDialogueContextEngine(
             turns = turns,
             transcript = turns.joinToString("\n"),
             nextImageIndex = imageIndex,
+            resolvedMentions = resolvedMentions,
         )
     }
 

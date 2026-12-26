@@ -38,11 +38,16 @@ data class DialogueNoiseEvaluation(
 
 /**
  * Result of formatting chronological Discord dialogue messages into transcript turns.
+ *
+ * [resolvedMentions] exposes the mention/speaker resolution produced for this pass so callers
+ * (e.g. turn-scoped context assembly) can seed a subsequent pass without repeating cache or
+ * REST work; it is `null` only when no resolution ran.
  */
 data class FormattedDialogueResult(
     val turns: List<String>,
     val transcript: String,
     val nextImageIndex: Int,
+    val resolvedMentions: ResolvedSliceMentions? = null,
 )
 
 /**

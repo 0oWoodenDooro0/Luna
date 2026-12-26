@@ -6,17 +6,21 @@ import dev.kord.core.entity.Guild
 import dev.kord.core.entity.Member
 import dev.kord.core.entity.Message
 import dev.kord.core.entity.User
-import dev.kord.core.entity.channel.Channel
-import dev.kord.core.entity.channel.GuildChannel
-import dev.kord.core.supplier.EntitySupplyStrategy
-import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.slf4j.LoggerFactory
 
 /**
- * Resolved Discord mention and speaker display names for a single dialogue slice.
+ * Resolved user, role, and channel display names for a single dialogue slice.
  *
- * Uses unified guild display-name priority (`effectiveName ?: globalName ?: username`) and
- * formats inline mentions according to [DialogueContextPolicy.includeMentionUids].
+ * Names are resolved cache-first (local author metadata, [BoundedGuildMetadataCache], Kord's
+ * in-memory cache) and only escalate to Discord REST inside the policy-bounded fallback phase of
+ * [DiscordMentionResolver]. [formatText] rewrites mention tokens (`<@id>`, `<@!id>`, `<@&roleId>`,
+ * `<#channelId>`) without mutating raw message content.
  */
 class ResolvedSliceMentions(
     private val userNames: Map<String, String>,
@@ -26,6 +30,18 @@ class ResolvedSliceMentions(
     private val kordSelfId: Snowflake?,
     private val includeMentionUids: Boolean,
 ) {
+    internal val resolvedUserNames: Map<String, String>
+        get() = userNames
+
+    internal val resolvedRoleNames: Map<String, String>
+        get() = roleNames
+
+    internal val resolvedChannelNames: Map<String, String>
+        get() = channelNames
+
+    internal val resolvedSpeakerNames: Map<Snowflake, String>
+        get() = speakerNames
+
     fun speakerDisplayName(authorId: Snowflake): String? = speakerNames[authorId]
 
     fun formatText(text: String): String {
@@ -70,62 +86,85 @@ class ResolvedSliceMentions(
 }
 
 /**
- * Collaborator responsible for resolving Discord user (`<@id>`, `<@!id>`), role (`<@&roleId>`),
- * and channel (`<#channelId>`) mentions as well as unified guild display names
- * (`effectiveName ?: globalName ?: username`) per dialogue slice.
+ * Resolves Discord user (`<@id>`, `<@!id>`), role (`<@&roleId>`), and channel (`<#channelId>`)
+ * mentions plus speaker display names for a dialogue slice.
  *
- * Resolution prefers message-embedded entities and Kord's local cache, deduplicates IDs per slice,
- * enforces [DialogueContextPolicy.maxMentionRestFallbacks], and degrades gracefully to the raw
- * token with observable warning logs on lookup failure or cap exhaustion.
+ * Resolution is strictly cache-first: local author metadata seeds names, [BoundedGuildMetadataCache]
+ * absorbs repeat lookups within its short TTL, and Kord's in-memory cache (pinned to
+ * [DiscordMentionEntityPort] cache-only methods) serves the rest. Discord REST is touched only in
+ * the final fallback phase, never exceeding [DialogueContextPolicy.maxMentionRestFallbacks] total
+ * lookups and running at most [maxConcurrentRestLookups] concurrently. Unresolved tokens degrade
+ * to their raw form with observable warnings.
+ *
+ * @param entityPort Seam separating cache-only reads from REST fallbacks (injectable for tests).
+ * @param metadataCache Short-TTL bounded cache for stable guild member/role/channel names.
+ * @param maxConcurrentRestLookups Upper bound on concurrent REST fallback calls per slice.
  */
-open class DiscordMentionResolver {
+open class DiscordMentionResolver(
+    val entityPort: DiscordMentionEntityPort = KordDiscordMentionEntityPort,
+    val metadataCache: BoundedGuildMetadataCache = BoundedGuildMetadataCache(),
+    val maxConcurrentRestLookups: Int = DEFAULT_MAX_CONCURRENT_REST_LOOKUPS,
+) {
     private val logger = LoggerFactory.getLogger(DiscordMentionResolver::class.java)
 
-    private class SliceResolutionState(
-        val userNames: MutableMap<String, String> = linkedMapOf(),
-        val roleNames: MutableMap<String, String> = linkedMapOf(),
-        val channelNames: MutableMap<String, String> = linkedMapOf(),
-        val speakerNames: MutableMap<Snowflake, String> = linkedMapOf(),
-        val targetUserIds: MutableSet<String> = linkedSetOf(),
-        val targetRoleIds: MutableSet<String> = linkedSetOf(),
-        val targetChannelIds: MutableSet<String> = linkedSetOf(),
-    )
+    private enum class RestTargetKind(
+        val label: String,
+    ) {
+        User("user"),
+        Role("role"),
+        Channel("channel"),
+    }
 
+    private class SliceResolutionState {
+        val userNames = linkedMapOf<String, String>()
+        val roleNames = linkedMapOf<String, String>()
+        val channelNames = linkedMapOf<String, String>()
+        val speakerNames = linkedMapOf<Snowflake, String>()
+        val targetUserIds = linkedSetOf<String>()
+        val targetRoleIds = linkedSetOf<String>()
+        val targetChannelIds = linkedSetOf<String>()
+    }
+
+    /**
+     * Resolves all mention tokens and speaker names for [messages] (plus optional [extraTexts]).
+     *
+     * @param seedMentions Optional previously resolved names (e.g. from an earlier decision pass)
+     *   pre-seeded into this slice so repeat resolutions skip cache/REST work for known ids.
+     */
     suspend fun resolveSlice(
         messages: List<Message>,
         extraTexts: List<String> = emptyList(),
         policy: DialogueContextPolicy,
         kordSelfId: Snowflake? = null,
+        seedMentions: ResolvedSliceMentions? = null,
     ): ResolvedSliceMentions {
         val selfIdStr = kordSelfId?.toString()
         val state = SliceResolutionState()
+        if (seedMentions != null) {
+            state.userNames.putAll(seedMentions.resolvedUserNames)
+            state.roleNames.putAll(seedMentions.resolvedRoleNames)
+            state.channelNames.putAll(seedMentions.resolvedChannelNames)
+            state.speakerNames.putAll(seedMentions.resolvedSpeakerNames)
+        }
 
         for (msg in messages) {
             collectTokenIds(msg.content, selfIdStr, state)
-            seedFromMessageEntities(msg, state)
+            seedFromLocalAuthor(msg, state)
         }
         for (text in extraTexts) {
             collectTokenIds(text, selfIdStr, state)
         }
 
-        val kord = messages.firstNotNullOfOrNull { runCatching { it.kord }.getOrNull() }
-        val cachedGuild =
-            messages.firstNotNullOfOrNull { msg ->
-                runCatching { msg.withStrategy(EntitySupplyStrategy.cache).getGuildOrNull() }.getOrNull()
-            }
+        val kord = messages.firstNotNullOfOrNull { degradeToNull { it.kord } }
+        val cachedGuild = degradeToNull { entityPort.resolveCachedGuild(messages) }
+        val guildId = resolveGuildId(messages, cachedGuild)
 
-        resolveFromCache(
-            state = state,
-            messages = messages,
-            kordSelfId = kordSelfId,
-            kord = kord,
-            cachedGuild = cachedGuild,
-        )
+        applyFromMetadataCache(state, messages, guildId, kordSelfId)
+        resolveFromCache(state, messages, kordSelfId, kord, cachedGuild, guildId)
 
         val unresolvedUserIds = state.targetUserIds.filterNot { it in state.userNames }
         val unresolvedRoleIds = state.targetRoleIds.filterNot { it in state.roleNames }
         val unresolvedChannelIds = state.targetChannelIds.filterNot { it in state.channelNames }
-
         if (unresolvedUserIds.isNotEmpty() || unresolvedRoleIds.isNotEmpty() || unresolvedChannelIds.isNotEmpty()) {
             resolveViaBoundedRest(
                 unresolvedUserIds = unresolvedUserIds,
@@ -135,14 +174,15 @@ open class DiscordMentionResolver {
                 kord = kord,
                 policy = policy,
                 state = state,
+                guildId = guildId,
             )
         }
 
         return ResolvedSliceMentions(
-            userNames = state.userNames,
-            roleNames = state.roleNames,
-            channelNames = state.channelNames,
-            speakerNames = state.speakerNames,
+            userNames = state.userNames.toMap(),
+            roleNames = state.roleNames.toMap(),
+            channelNames = state.channelNames.toMap(),
+            speakerNames = state.speakerNames.toMap(),
             kordSelfId = kordSelfId,
             includeMentionUids = policy.includeMentionUids,
         )
@@ -164,119 +204,200 @@ open class DiscordMentionResolver {
         CHANNEL_MENTION_REGEX.findAll(text).forEach { state.targetChannelIds.add(it.groupValues[1]) }
     }
 
-    private suspend fun seedFromMessageEntities(
+    /**
+     * Seeds speaker/mention names from zero-network local metadata: `Member.effectiveName` for
+     * member authors (also registering them as speakers), otherwise the author's cached
+     * `globalName`/`username`, falling back to raw message data when the author entity is absent.
+     */
+    private fun seedFromLocalAuthor(
         msg: Message,
         state: SliceResolutionState,
     ) {
-        val author = runCatching { msg.author }.getOrNull()
-        if (author is Member) {
-            author.effectiveName.takeIf { it.isNotBlank() }?.let { name ->
-                state.speakerNames.putIfAbsent(author.id, name)
-                state.userNames.putIfAbsent(author.id.toString(), name)
-            }
-        }
-
-        val mentionedUsers = runCatching { msg.mentionedUsers.toList() }.getOrDefault(emptyList())
-        for (user in mentionedUsers) {
-            extractUserDisplayName(user)?.let { name ->
-                state.userNames.putIfAbsent(user.id.toString(), name)
-                if (user is Member) {
-                    state.speakerNames.putIfAbsent(user.id, name)
+        val author = degradeToNull { msg.author }
+        if (author != null) {
+            val authorId = degradeToNull { author.id }
+            if (authorId != null) {
+                val memberName =
+                    degradeToNull { (author as? Member)?.effectiveName?.takeIf { it.isNotBlank() } }
+                if (memberName != null) {
+                    state.speakerNames.putIfAbsent(authorId, memberName)
+                    state.userNames.putIfAbsent(authorId.toString(), memberName)
+                    return
+                }
+                val displayName = degradeToNull { DiscordMentionResolver.extractUserDisplayName(author) }
+                if (!displayName.isNullOrBlank()) {
+                    state.userNames.putIfAbsent(authorId.toString(), displayName)
+                    return
                 }
             }
         }
-
-        val mentionedRoles = runCatching { msg.mentionedRoles.toList() }.getOrDefault(emptyList())
-        for (role in mentionedRoles) {
-            runCatching { role.name }.getOrNull()?.takeIf { it.isNotBlank() }?.let { name ->
-                state.roleNames.putIfAbsent(role.id.toString(), name)
-            }
-        }
-
-        val mentionedChannels = runCatching { msg.mentionedChannels.toList() }.getOrDefault(emptyList())
-        for (channel in mentionedChannels) {
-            extractChannelName(channel)?.let { validName ->
-                state.channelNames.putIfAbsent(channel.id.toString(), validName)
+        val dataAuthorId = degradeToNull { msg.data.author.id }
+        if (dataAuthorId != null && dataAuthorId.value > 0UL) {
+            val dataName =
+                degradeToNull {
+                    val globalName = msg.data.author.globalName.value
+                    globalName?.takeIf { it.isNotBlank() } ?: msg.data.author.username
+                        .takeIf { it.isNotBlank() }
+                }
+            if (!dataName.isNullOrBlank()) {
+                state.userNames.putIfAbsent(dataAuthorId.toString(), dataName)
             }
         }
     }
 
+    private fun resolveGuildId(
+        messages: List<Message>,
+        cachedGuild: Guild?,
+    ): Snowflake? {
+        for (msg in messages) {
+            val fromData = degradeToNull { msg.data.guildId.value }
+            if (fromData != null && fromData.value > 0UL) return fromData
+        }
+        val fromCache = cachedGuild?.id
+        return if (fromCache != null && fromCache.value > 0UL) fromCache else null
+    }
+
+    /** Applies previously cached guild metadata (within TTL) before touching Kord's caches. */
+    private fun applyFromMetadataCache(
+        state: SliceResolutionState,
+        messages: List<Message>,
+        guildId: Snowflake?,
+        kordSelfId: Snowflake?,
+    ) {
+        val cacheable = guildId != null && guildId.value > 0UL
+        if (cacheable && guildId != null) {
+            for (idStr in state.targetUserIds) {
+                val userId = idStr.toPositiveSnowflakeOrNull() ?: continue
+                val cached = metadataCache.getMemberName(guildId, userId)
+                if (cached != null) {
+                    state.userNames[idStr] = cached
+                    state.speakerNames.putIfAbsent(userId, cached)
+                }
+            }
+            for (idStr in state.targetRoleIds) {
+                if (idStr in state.roleNames) continue
+                val roleId = idStr.toPositiveSnowflakeOrNull() ?: continue
+                val cached = metadataCache.getRoleName(guildId, roleId)
+                if (cached != null) {
+                    state.roleNames[idStr] = cached
+                }
+            }
+            for (idStr in state.targetChannelIds) {
+                if (idStr in state.channelNames) continue
+                val channelId = idStr.toPositiveSnowflakeOrNull() ?: continue
+                val cached = metadataCache.getChannelName(channelId)
+                if (cached != null) {
+                    state.channelNames[idStr] = cached
+                }
+            }
+        }
+        for (msg in messages) {
+            val authorId = messageAuthorId(msg) ?: continue
+            if (kordSelfId != null && authorId == kordSelfId) continue
+            if (authorId in state.speakerNames) continue
+            if (cacheable && guildId != null) {
+                val cached = metadataCache.getMemberName(guildId, authorId)
+                if (cached != null) {
+                    state.speakerNames[authorId] = cached
+                }
+            }
+        }
+        if (!cacheable) {
+            for (idStr in state.targetChannelIds) {
+                if (idStr in state.channelNames) continue
+                val channelId = idStr.toPositiveSnowflakeOrNull() ?: continue
+                val cached = metadataCache.getChannelName(channelId)
+                if (cached != null) {
+                    state.channelNames[idStr] = cached
+                }
+            }
+        }
+    }
+
+    /** Cache-only Kord lookups: upgrades plain-User seeds to Member names and fills remaining gaps. */
     private suspend fun resolveFromCache(
         state: SliceResolutionState,
         messages: List<Message>,
         kordSelfId: Snowflake?,
         kord: Kord?,
         cachedGuild: Guild?,
+        guildId: Snowflake?,
     ) {
-        if (cachedGuild == null && kord == null) return
+        val cacheable = guildId != null && guildId.value > 0UL
 
         for (idStr in state.targetUserIds) {
-            val snowflake = Snowflake(idStr)
-            // Prefer guild member effectiveName over already-seeded User globalName/username if cached
-            val cachedMemberName =
-                cachedGuild?.let {
-                    runCatching { it.getMemberOrNull(snowflake)?.effectiveName }.getOrNull()?.takeIf { n -> n.isNotBlank() }
-                }
-            if (cachedMemberName != null) {
-                state.userNames[idStr] = cachedMemberName
-                state.speakerNames.putIfAbsent(snowflake, cachedMemberName)
-            } else if (idStr !in state.userNames) {
-                val cachedUserName =
-                    kord?.let {
-                        runCatching { it.getUser(snowflake, strategy = EntitySupplyStrategy.cache) }
-                            .getOrNull()
-                            ?.let(::extractUserDisplayName)
+            val userId = idStr.toPositiveSnowflakeOrNull() ?: continue
+            val memberResolvedFromCache =
+                cacheable && guildId != null && metadataCache.getMemberName(guildId, userId) != null
+            val alreadyMemberGrade = userId in state.speakerNames || memberResolvedFromCache
+            if (!alreadyMemberGrade) {
+                val memberName =
+                    degradeToNull { entityPort.getCachedMemberName(cachedGuild, guildId, kord, userId) }
+                        ?.takeIf { it.isNotBlank() }
+                if (memberName != null) {
+                    state.userNames[idStr] = memberName
+                    state.speakerNames.putIfAbsent(userId, memberName)
+                    if (cacheable && guildId != null) {
+                        metadataCache.putMemberName(guildId, userId, memberName)
                     }
-                if (cachedUserName != null) {
-                    state.userNames[idStr] = cachedUserName
+                }
+            }
+            if (idStr !in state.userNames) {
+                val userName =
+                    degradeToNull { entityPort.getCachedUserName(kord, userId) }?.takeIf { it.isNotBlank() }
+                if (userName != null) {
+                    state.userNames[idStr] = userName
                 }
             }
         }
 
-        if (cachedGuild != null) {
-            for (msg in messages) {
-                val authorId = runCatching { msg.author?.id ?: msg.data.author.id }.getOrNull() ?: continue
-                if (kordSelfId != null && authorId == kordSelfId) continue
-                if (authorId in state.speakerNames) continue
-                val cachedMemberName =
-                    runCatching { cachedGuild.getMemberOrNull(authorId)?.effectiveName }
-                        .getOrNull()
-                        ?.takeIf { it.isNotBlank() }
-                if (cachedMemberName != null) {
-                    state.speakerNames[authorId] = cachedMemberName
+        for (msg in messages) {
+            val authorId = messageAuthorId(msg) ?: continue
+            if (kordSelfId != null && authorId == kordSelfId) continue
+            if (authorId in state.speakerNames) continue
+            val memberName =
+                degradeToNull { entityPort.getCachedMemberName(cachedGuild, guildId, kord, authorId) }
+                    ?.takeIf { it.isNotBlank() }
+            if (memberName != null) {
+                state.speakerNames[authorId] = memberName
+                if (cacheable && guildId != null) {
+                    metadataCache.putMemberName(guildId, authorId, memberName)
                 }
             }
         }
 
         for (idStr in state.targetRoleIds) {
             if (idStr in state.roleNames) continue
+            val roleId = idStr.toPositiveSnowflakeOrNull() ?: continue
             val roleName =
-                cachedGuild?.let {
-                    runCatching { it.getRoleOrNull(Snowflake(idStr))?.name }.getOrNull()?.takeIf { n -> n.isNotBlank() }
-                }
+                degradeToNull { entityPort.getCachedRoleName(cachedGuild, guildId, kord, roleId) }
+                    ?.takeIf { it.isNotBlank() }
             if (roleName != null) {
                 state.roleNames[idStr] = roleName
+                if (cacheable && guildId != null) {
+                    metadataCache.putRoleName(guildId, roleId, roleName)
+                }
             }
         }
 
         for (idStr in state.targetChannelIds) {
             if (idStr in state.channelNames) continue
-            val snowflake = Snowflake(idStr)
+            val channelId = idStr.toPositiveSnowflakeOrNull() ?: continue
             val channelName =
-                cachedGuild?.let {
-                    extractChannelName(runCatching { it.getChannelOrNull(snowflake) }.getOrNull())
-                }
-                    ?: kord?.let {
-                        extractChannelName(
-                            runCatching { it.getChannel(snowflake, strategy = EntitySupplyStrategy.cache) }.getOrNull(),
-                        )
-                    }
+                degradeToNull { entityPort.getCachedChannelName(cachedGuild, guildId, kord, channelId) }
+                    ?.takeIf { it.isNotBlank() }
             if (channelName != null) {
                 state.channelNames[idStr] = channelName
+                metadataCache.putChannelName(channelId, channelName)
             }
         }
     }
 
+    /**
+     * Policy-bounded REST fallback. Emits exact warning logs for disabled/capped/skipped targets,
+     * resolves at most [DialogueContextPolicy.maxMentionRestFallbacks] distinct ids with no more
+     * than [maxConcurrentRestLookups] in flight, and caches successful names for reuse.
+     */
     private suspend fun resolveViaBoundedRest(
         unresolvedUserIds: List<String>,
         unresolvedRoleIds: List<String>,
@@ -285,96 +406,127 @@ open class DiscordMentionResolver {
         kord: Kord?,
         policy: DialogueContextPolicy,
         state: SliceResolutionState,
+        guildId: Snowflake?,
     ) {
         val restCap = policy.maxMentionRestFallbacks.coerceAtLeast(0)
-        val restGuild: Guild? =
-            if (restCap > 0) {
-                messages.firstNotNullOfOrNull { msg ->
-                    runCatching { msg.getGuildOrNull() }.getOrNull()
-                }
-            } else {
-                null
+        val targets =
+            buildList {
+                unresolvedUserIds.forEach { add(RestTargetKind.User to it) }
+                unresolvedRoleIds.forEach { add(RestTargetKind.Role to it) }
+                unresolvedChannelIds.forEach { add(RestTargetKind.Channel to it) }
             }
-        var restFallbacksUsed = 0
 
-        suspend fun attemptRest(
-            kind: String,
-            id: String,
-            lookup: suspend () -> String?,
-        ): String? {
-            if (restCap <= 0) {
+        if (restCap == 0) {
+            for ((kind, id) in targets) {
                 logger.warn(
                     "Mention REST fallback disabled (maxMentionRestFallbacks={}) for {} {}; keeping raw token",
                     policy.maxMentionRestFallbacks,
-                    kind,
+                    kind.label,
                     id,
                 )
-                return null
             }
-            if (restFallbacksUsed >= restCap) {
-                logger.warn(
-                    "Mention REST fallback cap exhausted (maxMentionRestFallbacks={}) for {} {}; keeping raw token",
-                    restCap,
-                    kind,
-                    id,
-                )
-                return null
+            return
+        }
+
+        val toFetch = targets.take(restCap)
+        val skipped = targets.drop(restCap)
+        for ((kind, id) in skipped) {
+            logger.warn(
+                "Mention REST fallback cap exhausted (maxMentionRestFallbacks={}) for {} {}; keeping raw token",
+                restCap,
+                kind.label,
+                id,
+            )
+        }
+        if (toFetch.isEmpty()) return
+
+        val restGuild = degradeToNull { entityPort.resolveRestGuild(messages) }
+        val semaphore = Semaphore(maxConcurrentRestLookups.coerceAtLeast(1))
+        val results =
+            coroutineScope {
+                toFetch
+                    .map { (kind, id) ->
+                        async {
+                            semaphore.withPermit {
+                                Triple(kind, id, fetchRestName(kind, id, restGuild, kord))
+                            }
+                        }
+                    }.awaitAll()
             }
-            restFallbacksUsed++
-            return try {
-                val resolved = lookup()?.takeIf { it.isNotBlank() }
-                if (resolved == null) {
-                    logger.warn("Could not resolve {} mention {}; keeping raw token", kind, id)
+
+        val cacheable = guildId != null && guildId.value > 0UL
+        for ((kind, id, name) in results) {
+            if (name == null) continue
+            val snowflake = id.toPositiveSnowflakeOrNull() ?: continue
+            when (kind) {
+                RestTargetKind.User -> {
+                    state.userNames[id] = name
+                    if (cacheable && guildId != null) {
+                        metadataCache.putMemberName(guildId, snowflake, name)
+                    }
                 }
-                resolved
+
+                RestTargetKind.Role -> {
+                    state.roleNames[id] = name
+                    if (cacheable && guildId != null) {
+                        metadataCache.putRoleName(guildId, snowflake, name)
+                    }
+                }
+
+                RestTargetKind.Channel -> {
+                    state.channelNames[id] = name
+                    metadataCache.putChannelName(snowflake, name)
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchRestName(
+        kind: RestTargetKind,
+        id: String,
+        restGuild: Guild?,
+        kord: Kord?,
+    ): String? {
+        val snowflake = id.toPositiveSnowflakeOrNull()
+        if (snowflake == null) {
+            logger.warn("Could not resolve {} mention {}; keeping raw token", kind.label, id)
+            return null
+        }
+        val resolved =
+            try {
+                when (kind) {
+                    RestTargetKind.User -> entityPort.getRestMemberOrUserName(restGuild, kord, snowflake)
+                    RestTargetKind.Role -> entityPort.getRestRoleName(restGuild, snowflake)
+                    RestTargetKind.Channel -> entityPort.getRestChannelName(restGuild, kord, snowflake)
+                }?.takeIf { it.isNotBlank() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logger.warn(
                     "Failed to resolve {} mention {} via REST: {}; keeping raw token",
-                    kind,
+                    kind.label,
                     id,
                     e.message ?: e::class.simpleName,
                 )
                 null
             }
+        if (resolved == null) {
+            logger.warn("Could not resolve {} mention {}; keeping raw token", kind.label, id)
         }
-
-        for (idStr in unresolvedUserIds) {
-            val snowflake = Snowflake(idStr)
-            val name =
-                attemptRest("user", idStr) {
-                    val memberName = restGuild?.getMemberOrNull(snowflake)?.let(::extractUserDisplayName)
-                    memberName ?: kord?.getUser(snowflake)?.let(::extractUserDisplayName)
-                }
-            if (name != null) {
-                state.userNames[idStr] = name
-            }
-        }
-
-        for (idStr in unresolvedRoleIds) {
-            val snowflake = Snowflake(idStr)
-            val name =
-                attemptRest("role", idStr) {
-                    restGuild?.getRoleOrNull(snowflake)?.name
-                }
-            if (name != null) {
-                state.roleNames[idStr] = name
-            }
-        }
-
-        for (idStr in unresolvedChannelIds) {
-            val snowflake = Snowflake(idStr)
-            val name =
-                attemptRest("channel", idStr) {
-                    extractChannelName(restGuild?.getChannelOrNull(snowflake))
-                        ?: extractChannelName(kord?.getChannel(snowflake))
-                }
-            if (name != null) {
-                state.channelNames[idStr] = name
-            }
-        }
+        return resolved
     }
 
+    private fun messageAuthorId(msg: Message): Snowflake? {
+        val fromEntity = degradeToNull { msg.author?.id }
+        if (fromEntity != null) return fromEntity
+        return degradeToNull { msg.data.author.id }?.takeIf { it.value > 0UL }
+    }
+
+    private fun String.toPositiveSnowflakeOrNull(): Snowflake? = toULongOrNull()?.takeIf { it > 0UL }?.let(::Snowflake)
+
     companion object {
+        const val DEFAULT_MAX_CONCURRENT_REST_LOOKUPS = 4
+
         val USER_MENTION_REGEX = Regex("""<@!?(\d+)>""")
         val ROLE_MENTION_REGEX = Regex("""<@&(\d+)>""")
         val CHANNEL_MENTION_REGEX = Regex("""<#(\d+)>""")
@@ -384,25 +536,19 @@ open class DiscordMentionResolver {
                 ?: user.globalName?.takeIf { it.isNotBlank() }
                 ?: user.username.takeIf { it.isNotBlank() }
 
-        private fun extractChannelName(channel: Channel?): String? {
-            if (channel == null) return null
-            return (channel as? GuildChannel)?.let { runCatching { it.name }.getOrNull() }?.takeIf { it.isNotBlank() }
-                ?: runCatching { channel.data.name.value }.getOrNull()?.takeIf { it.isNotBlank() }
-        }
-
         fun extractSpeakerName(message: Message): String {
-            val author = runCatching { message.author }.getOrNull()
-            val memberEffective = (author as? Member)?.let { runCatching { it.effectiveName }.getOrNull() }?.takeIf { it.isNotBlank() }
+            val author = degradeToNull { message.author }
+            val memberEffective =
+                (author as? Member)?.let { degradeToNull { it.effectiveName } }?.takeIf { it.isNotBlank() }
             if (memberEffective != null) return memberEffective
 
-            val globalName = author?.let { runCatching { it.globalName }.getOrNull() }?.takeIf { it.isNotBlank() }
+            val globalName = author?.let { degradeToNull { it.globalName } }?.takeIf { it.isNotBlank() }
             if (globalName != null) return globalName
 
-            val username = author?.let { runCatching { it.username }.getOrNull() }?.takeIf { it.isNotBlank() }
+            val username = author?.let { degradeToNull { it.username } }?.takeIf { it.isNotBlank() }
             if (username != null) return username
 
-            val dataUsername = runCatching { message.data.author.username }.getOrNull()?.takeIf { it.isNotBlank() }
-            return dataUsername ?: "Unknown"
+            return degradeToNull { message.data.author.username }?.takeIf { it.isNotBlank() } ?: "Unknown"
         }
     }
 }
