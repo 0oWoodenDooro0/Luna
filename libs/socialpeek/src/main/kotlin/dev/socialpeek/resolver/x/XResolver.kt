@@ -7,6 +7,7 @@ import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.PlatformResolver
 import dev.socialpeek.util.UrlSanitizer
 import kotlinx.serialization.json.*
+import org.slf4j.LoggerFactory
 import kotlin.coroutines.cancellation.CancellationException
 
 class XResolver : PlatformResolver {
@@ -25,6 +26,10 @@ class XResolver : PlatformResolver {
         }
 
     private val trailingTcoRegex = Regex("""\s*https?://t\.co/\S+\s*$""")
+
+    companion object {
+        private val logger = LoggerFactory.getLogger(XResolver::class.java)
+    }
 
     override fun canResolve(url: String): Boolean = tweetUrlPattern.containsMatchIn(url)
 
@@ -84,7 +89,13 @@ class XResolver : PlatformResolver {
                         )
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        logger.warn(
+                            "Quoted tweet cross-embed fetch failed for source tweet '{}', degrading to null (cause={}, err={})",
+                            sourceTweetId,
+                            e::class.simpleName ?: "Exception",
+                            e.message ?: "no message",
+                        )
                         null
                     }
                 } else {

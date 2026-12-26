@@ -11,6 +11,7 @@ import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.slf4j.LoggerFactory
 
 class InstagramResolver : PlatformResolver {
     override val platform: Platform = Platform.INSTAGRAM
@@ -22,6 +23,8 @@ class InstagramResolver : PlatformResolver {
         )
 
     companion object {
+        private val logger = LoggerFactory.getLogger(InstagramResolver::class.java)
+
         private val INSTAGRAM_HEADERS =
             mapOf(
                 HttpHeaders.UserAgent to "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
@@ -50,7 +53,12 @@ class InstagramResolver : PlatformResolver {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Fallback to embed
+            logger.warn(
+                "Instagram OpenGraph scrape failed for '{}', falling back to embed (cause={}, err={})",
+                canonicalUrl,
+                e::class.simpleName ?: "Exception",
+                e.message ?: "no message",
+            )
         }
 
         // 2. Fallback: Embed page

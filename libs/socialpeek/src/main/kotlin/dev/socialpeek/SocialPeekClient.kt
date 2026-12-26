@@ -16,6 +16,7 @@ import dev.socialpeek.resolver.x.XResolver
 import dev.socialpeek.resolver.youtube.YouTubeResolver
 import dev.socialpeek.util.UrlSanitizer
 import kotlinx.coroutines.CancellationException
+import org.slf4j.LoggerFactory
 
 class SocialPeekClient(
     val resolvers: List<PlatformResolver> = defaultResolvers(),
@@ -23,6 +24,8 @@ class SocialPeekClient(
     private val ownsHttpClient: Boolean = true,
 ) : AutoCloseable {
     companion object {
+        private val logger = LoggerFactory.getLogger(SocialPeekClient::class.java)
+
         private val defaultSocialResolvers: List<PlatformResolver> by lazy { socialResolvers() }
 
         /**
@@ -77,7 +80,14 @@ class SocialPeekClient(
             resolver.resolve(url, httpClient)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logger.warn(
+                "Resolver '{}' failed to resolve '{}', degrading to null (cause={}, err={})",
+                resolver.platform,
+                url,
+                e::class.simpleName ?: "Exception",
+                e.message ?: "no message",
+            )
             null
         }
     }
