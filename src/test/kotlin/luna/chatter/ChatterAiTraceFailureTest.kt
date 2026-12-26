@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import luna.core.ai.AiAttemptStage
 import luna.core.ai.AiTraceOutcome
 import luna.core.ai.JsonlAiTraceRecorder
+import luna.core.ai.ResolvedSliceMentions
 import luna.gemini.AiTraceFailureCategory
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -192,10 +193,16 @@ class ChatterAiTraceFailureTest {
         run {
             val emptyCollector =
                 object : ChatterContextCollector() {
-                    override suspend fun collectReplyContext(
+                    override fun openTurnContext(
                         messages: List<Message>,
                         kordSelfId: Snowflake?,
-                    ): PreparedChatterContext = PreparedChatterContext(transcript = "")
+                        seedMentions: ResolvedSliceMentions?,
+                    ): ChatterTurnContext {
+                        val delegate = super.openTurnContext(messages, kordSelfId, seedMentions)
+                        return object : ChatterTurnContext by delegate {
+                            override suspend fun collectReplyContext(): PreparedChatterContext = PreparedChatterContext(transcript = "")
+                        }
+                    }
                 }
             val service =
                 ChatterService(
@@ -232,10 +239,16 @@ class ChatterAiTraceFailureTest {
                 }
             val failingReplyCollector =
                 object : ChatterContextCollector() {
-                    override suspend fun collectReplyContext(
+                    override fun openTurnContext(
                         messages: List<Message>,
                         kordSelfId: Snowflake?,
-                    ): PreparedChatterContext = throw IllegalStateException("Post-decision reply context boom")
+                        seedMentions: ResolvedSliceMentions?,
+                    ): ChatterTurnContext {
+                        val delegate = super.openTurnContext(messages, kordSelfId, seedMentions)
+                        return object : ChatterTurnContext by delegate {
+                            override suspend fun collectReplyContext(): PreparedChatterContext = throw IllegalStateException("Post-decision reply context boom")
+                        }
+                    }
                 }
             val service =
                 ChatterService(
@@ -346,10 +359,16 @@ class ChatterAiTraceFailureTest {
         run {
             val failingDecisionCollector =
                 object : ChatterContextCollector() {
-                    override suspend fun collectDecisionContext(
+                    override fun openTurnContext(
                         messages: List<Message>,
                         kordSelfId: Snowflake?,
-                    ): ChatterDecisionContext = throw IllegalStateException("Decision context boom")
+                        seedMentions: ResolvedSliceMentions?,
+                    ): ChatterTurnContext {
+                        val delegate = super.openTurnContext(messages, kordSelfId, seedMentions)
+                        return object : ChatterTurnContext by delegate {
+                            override suspend fun collectDecisionContext(): ChatterDecisionContext = throw IllegalStateException("Decision context boom")
+                        }
+                    }
                 }
             val service =
                 ChatterService(
@@ -372,10 +391,16 @@ class ChatterAiTraceFailureTest {
         run {
             val failingReplyCollector =
                 object : ChatterContextCollector() {
-                    override suspend fun collectReplyContext(
+                    override fun openTurnContext(
                         messages: List<Message>,
                         kordSelfId: Snowflake?,
-                    ): PreparedChatterContext = throw IllegalStateException("Reply context boom")
+                        seedMentions: ResolvedSliceMentions?,
+                    ): ChatterTurnContext {
+                        val delegate = super.openTurnContext(messages, kordSelfId, seedMentions)
+                        return object : ChatterTurnContext by delegate {
+                            override suspend fun collectReplyContext(): PreparedChatterContext = throw IllegalStateException("Reply context boom")
+                        }
+                    }
                 }
             val service =
                 ChatterService(

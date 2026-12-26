@@ -123,6 +123,7 @@ class ChatterTurnExecutor(
                     fallbackHistory = request.eligibleMessages.filter { it.id <= message.id },
                     session = session,
                     markDispatching = request.markDispatching,
+                    preResolvedMentions = request.preResolvedMentions,
                 ),
             ) { turnContext, _ ->
                 when (request.selection.action) {
@@ -153,7 +154,8 @@ class ChatterTurnExecutor(
                 }
             val emojiTurn = beginEmojiTurn(setup.message, setup.guildId, setup.preScanScope)
 
-            val turnContext = setup.toExecutionContext(personaState, resolved, emojiTurn, this, allRaw)
+            val sharedTurnContext = contextCollector.openTurnContext(allRaw, setup.selfId, setup.preResolvedMentions)
+            val turnContext = setup.toExecutionContext(personaState, resolved, emojiTurn, this, sharedTurnContext)
             actionBlock(turnContext, baseThreshold)
         }
 
@@ -325,7 +327,7 @@ class ChatterTurnExecutor(
     }
 
     private suspend fun collectDecisionContext(context: TurnExecutionContext): ChatterDecisionContext? =
-        collectContextSafely(context, "decision") { contextCollector.collectDecisionContext(context.allRaw, kordSelfId = context.selfId) }
+        collectContextSafely(context, "decision") { context.turnContext.collectDecisionContext() }
 
     private suspend fun evaluateDecision(
         annotatedContext: ChatterDecisionContext,
@@ -434,7 +436,7 @@ class ChatterTurnExecutor(
     }
 
     private suspend fun collectReplyContext(context: TurnExecutionContext): PreparedChatterContext? =
-        collectContextSafely(context, "reply") { contextCollector.collectReplyContext(context.allRaw, kordSelfId = context.selfId) }
+        collectContextSafely(context, "reply") { context.turnContext.collectReplyContext() }
 
     private suspend inline fun <T> collectContextSafely(
         context: TurnExecutionContext,

@@ -133,6 +133,7 @@ class DeferredCatchUpScheduleEditTest {
         every { contextCollector.historyMessageCount } returns 15
         coEvery { contextCollector.collectReplyContext(any(), any()) } returns
             PreparedChatterContext(transcript = "Alice: hello")
+        luna.chatter.stubDelegatingTurnContext(contextCollector)
 
         return DeferredCatchUpService(
             turnExecutor =

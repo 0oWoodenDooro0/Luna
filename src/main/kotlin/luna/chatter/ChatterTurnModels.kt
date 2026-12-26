@@ -10,6 +10,7 @@ import luna.chatter.schedule.ChatterScheduleGate
 import luna.chatter.schedule.ScheduleBlock
 import luna.core.ai.AiTraceSession
 import luna.core.ai.AiTraceTrigger
+import luna.core.ai.ResolvedSliceMentions
 
 internal data class LiveTurnRequest(
     val message: Message,
@@ -34,6 +35,7 @@ internal data class DeferredTurnRequest(
     val markDispatching: () -> Boolean,
     val isUnavailableBeforeReplyDispatch: () -> Boolean,
     val isUnavailableBeforeReactDispatch: () -> Boolean,
+    val preResolvedMentions: ResolvedSliceMentions? = null,
 )
 
 internal data class TurnExecutionContext(
@@ -52,7 +54,7 @@ internal data class TurnExecutionContext(
     val readingScope: ReadingSimulationScope,
     val session: AiTraceSession,
     val markDispatching: () -> Boolean,
-    val allRaw: List<Message>,
+    val turnContext: ChatterTurnContext,
 ) {
     fun toSilentReactionRequest(
         decisionContext: ChatterDecisionContext,
@@ -87,13 +89,14 @@ internal data class TurnSetup(
     val session: AiTraceSession,
     val markDispatching: () -> Boolean,
     val onPersonaResolved: (PersonaState) -> Unit = {},
+    val preResolvedMentions: ResolvedSliceMentions? = null,
 ) {
     fun toExecutionContext(
         personaState: PersonaState,
         resolved: ChatterAffinityHelper.ResolvedThresholdState,
         emojiTurn: ChatterEmojiTurn,
         readingScope: ReadingSimulationScope,
-        allRaw: List<Message>,
+        turnContext: ChatterTurnContext,
     ): TurnExecutionContext =
         TurnExecutionContext(
             message = message,
@@ -111,6 +114,6 @@ internal data class TurnSetup(
             readingScope = readingScope,
             session = session,
             markDispatching = markDispatching,
-            allRaw = allRaw,
+            turnContext = turnContext,
         )
 }

@@ -49,6 +49,7 @@ internal fun createMockMessage(
     referencedMessage: Message? = null,
     kordUnavailable: Boolean = false,
     timestamp: Instant? = null,
+    channelId: Long = 100L,
 ): Message {
     val resolvedAuthorId = authorId ?: webhookId ?: Snowflake(id)
     val author = mockk<User>()
@@ -70,7 +71,7 @@ internal fun createMockMessage(
         every { message.kord } throws IllegalStateException("kord unavailable")
     }
     every { message.id } returns Snowflake(id)
-    every { message.channelId } returns Snowflake(100L)
+    every { message.channelId } returns Snowflake(channelId)
     every { message.author } returns author
     every { message.data } returns messageData
     every { message.content } returns content
@@ -85,4 +86,21 @@ internal fun createMockMessage(
         every { message.timestamp } returns timestamp
     }
     return message
+}
+
+/**
+ * Stubs [ChatterContextCollector.openTurnContext] on a mocked collector so the per-turn context
+ * delegates to the collector's own stubbed `collectDecisionContext` / `collectReplyContext`,
+ * keeping pre-existing mock expectations valid after the turn-context seam migration.
+ */
+internal fun stubDelegatingTurnContext(collector: ChatterContextCollector) {
+    every { collector.openTurnContext(any(), any(), any()) } answers {
+        val turnMessages = firstArg<List<Message>>()
+        val turnSelfId = arg<Snowflake?>(1)
+        object : ChatterTurnContext {
+            override suspend fun collectDecisionContext(): ChatterDecisionContext = collector.collectDecisionContext(turnMessages, turnSelfId)
+
+            override suspend fun collectReplyContext(): PreparedChatterContext = collector.collectReplyContext(turnMessages, turnSelfId)
+        }
+    }
 }

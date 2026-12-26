@@ -8,6 +8,7 @@ import luna.core.ai.DialogueContextPolicy
 import luna.core.ai.DialogueSpeaker
 import luna.core.ai.DiscordDialogueContextEngine
 import luna.core.ai.FormattedDialogueResult
+import luna.core.ai.ResolvedSliceMentions
 import luna.core.ai.SocialPeekFactory
 import luna.gemini.ChatImageAttachment
 import kotlin.time.Duration.Companion.minutes
@@ -82,7 +83,7 @@ open class ChatterContextCollector(
     val historyWindowMinutes: Long = DEFAULT_HISTORY_WINDOW_MINUTES,
     val contextEngine: DiscordDialogueContextEngine = noiseFilter.contextEngine,
 ) {
-    private fun chatterPolicy(): DialogueContextPolicy =
+    internal fun chatterPolicy(): DialogueContextPolicy =
         DialogueContextPolicy.chatter(
             botPrefixes = noiseFilter.botPrefixes,
             maxExternalReferences = maxExternalReferences.coerceAtLeast(0),
@@ -92,17 +93,24 @@ open class ChatterContextCollector(
     private fun formatChatterSpeakerHeader(speaker: DialogueSpeaker): String =
         ChatterPromptBuilder.formatSpeakerHeader(speaker.name, speaker.authorId, speaker.isThirdPartyBot)
 
-    private data class FormattedChatterWindow(
+    internal data class FormattedChatterWindow(
         val policy: DialogueContextPolicy,
         val imagesByMessage: Map<Snowflake, List<ChatImageAttachment>>,
         val images: List<ChatImageAttachment>,
         val formatted: FormattedDialogueResult,
     )
 
-    private suspend fun formatChatterWindow(
+    /**
+     * Selects images and formats [window] into dialogue turns using turn-wide Reply Reference
+     * Chaining state ([replyReferencesByMessage]) and seeded mention resolution ([seedMentions])
+     * accumulated by earlier passes of the same [ChatterTurnContext].
+     */
+    internal suspend fun formatChatterWindow(
         window: List<Message>,
         maxWindowImages: Int,
         kordSelfId: Snowflake?,
+        replyReferencesByMessage: Map<Snowflake, Message> = emptyMap(),
+        seedMentions: ResolvedSliceMentions? = null,
     ): FormattedChatterWindow {
         val policy = chatterPolicy()
         val imagesByMessage =
@@ -112,12 +120,6 @@ open class ChatterContextCollector(
                 maxImages = maxWindowImages.coerceAtLeast(0),
                 maxImageBytes = maxImageBytes,
             )
-        val replyReferencesByMessage =
-            contextEngine.resolveExternalReplyReferences(
-                messages = window,
-                policy = policy,
-                referenceFetcher = referenceFetcher,
-            )
         val formatted =
             contextEngine.formatDialogueMessages(
                 messages = window,
@@ -126,6 +128,7 @@ open class ChatterContextCollector(
                 replyReferencesByMessage = replyReferencesByMessage,
                 kordSelfId = kordSelfId,
                 formatSpeakerHeader = ::formatChatterSpeakerHeader,
+                preResolvedMentions = seedMentions,
             )
         return FormattedChatterWindow(
             policy = policy,
@@ -136,117 +139,41 @@ open class ChatterContextCollector(
     }
 
     /**
+     * Opens one [ChatterTurnContext] for a single turn so the decision and reply passes share
+     * filtering, Reply Reference Chaining, mention resolution, and channel-context state.
+     * Override this seam (not the individual collect methods) to intercept whole-turn assembly.
+     */
+    open fun openTurnContext(
+        messages: List<Message>,
+        kordSelfId: Snowflake? = null,
+        seedMentions: ResolvedSliceMentions? = null,
+    ): ChatterTurnContext = DefaultChatterTurnContext(this, messages, kordSelfId, seedMentions)
+
+    /**
      * Assembles lightweight decision context over the last [decisionMessageCount] filtered messages,
      * including external Reply Reference Chaining and structural section framing.
      * Never invokes [peekResolver] or YouTube ingestion.
+     *
+     * Delegates to a fresh [ChatterTurnContext]; use [openTurnContext] directly when the reply pass
+     * should share this turn's accumulated assembly state.
      */
     open suspend fun collectDecisionContext(
         messages: List<Message>,
         kordSelfId: Snowflake? = null,
-    ): ChatterDecisionContext {
-        val resolvedSelfId = kordSelfId ?: messages.firstNotNullOfOrNull { runCatching { it.kord.selfId }.getOrNull() }
-        val filtered =
-            noiseFilter
-                .filterContextMessagesResolvingReplies(messages, resolvedSelfId)
-                .distinctBy { it.id }
-
-        if (filtered.isEmpty()) {
-            return ChatterDecisionContext(transcript = "", images = emptyList())
-        }
-
-        val recent = filterByRecencyWindow(filtered)
-        val window = recent.takeLast(decisionMessageCount.coerceAtLeast(1))
-        val windowContext =
-            formatChatterWindow(
-                window = window,
-                maxWindowImages = maxDecisionImages,
-                kordSelfId = resolvedSelfId,
-            )
-        val channelContext = ChatterChannelContextResolver.resolveBlock(window)
-        val transcript =
-            formatDecisionTranscript(
-                formattedTurns = windowContext.formatted.turns,
-                kordSelfId = resolvedSelfId,
-                channelContext = channelContext,
-            )
-
-        return ChatterDecisionContext(
-            transcript = transcript,
-            images = windowContext.images,
-        )
-    }
+    ): ChatterDecisionContext = openTurnContext(messages, kordSelfId).collectDecisionContext()
 
     /**
      * Assembles heavy reply context over the last [historyMessageCount] filtered messages,
      * including external Reply Reference Chaining, Discord embed previews, up to [maxImages]
      * newest valid [ChatImageAttachment]s, and SocialPeek resolution for the latest `primaryUrl`.
+     *
+     * Delegates to a fresh [ChatterTurnContext]; use [openTurnContext] directly when the decision
+     * pass should share this turn's accumulated assembly state.
      */
     open suspend fun collectReplyContext(
         messages: List<Message>,
         kordSelfId: Snowflake? = null,
-    ): PreparedChatterContext {
-        val resolvedSelfId = kordSelfId ?: messages.firstNotNullOfOrNull { runCatching { it.kord.selfId }.getOrNull() }
-        val filtered =
-            noiseFilter
-                .filterContextMessagesResolvingReplies(messages, resolvedSelfId)
-                .distinctBy { it.id }
-
-        if (filtered.isEmpty()) {
-            return PreparedChatterContext(transcript = "")
-        }
-
-        val recent = filterByRecencyWindow(filtered)
-        val window = recent.takeLast(historyMessageCount.coerceAtLeast(1))
-        val oldestWindowTimestampMs =
-            window.firstNotNullOfOrNull { msg ->
-                runCatching { msg.timestamp.toEpochMilliseconds() }.getOrNull()
-            }
-        val windowContext =
-            formatChatterWindow(
-                window = window,
-                maxWindowImages = maxImages,
-                kordSelfId = resolvedSelfId,
-            )
-        val dialogueTranscript = windowContext.formatted.transcript
-
-        val enrichment =
-            contextEngine.enrichLinks(
-                messages = window,
-                policy = windowContext.policy,
-                imagesByMessage = windowContext.imagesByMessage,
-                peekResolver = peekResolver,
-            )
-
-        val transcript =
-            if (enrichment.resolvedPost != null) {
-                buildEnrichedTranscript(
-                    dialogueTranscript = dialogueTranscript,
-                    postTitle = enrichment.title,
-                    postUrl = enrichment.resolvedUrl ?: enrichment.primaryUrl.orEmpty(),
-                    postContent = enrichment.postContent,
-                    comments = enrichment.comments,
-                )
-            } else {
-                dialogueTranscript
-            }
-
-        val channelContext = ChatterChannelContextResolver.resolveBlock(window)
-
-        return PreparedChatterContext(
-            transcript = transcript,
-            imageAttachments = windowContext.images,
-            primaryUrl = enrichment.primaryUrl,
-            title = enrichment.title,
-            url = enrichment.resolvedUrl,
-            postContent = enrichment.postContent,
-            comments = enrichment.comments,
-            videoUri = enrichment.videoUri,
-            videoDurationSeconds = enrichment.videoDurationSeconds,
-            webUrls = enrichment.classifiedUrls.webUrls,
-            oldestWindowTimestampMs = oldestWindowTimestampMs,
-            channelContext = channelContext,
-        )
-    }
+    ): PreparedChatterContext = openTurnContext(messages, kordSelfId).collectReplyContext()
 
     internal fun filterByRecencyWindow(messages: List<Message>): List<Message> {
         if (messages.isEmpty()) return emptyList()

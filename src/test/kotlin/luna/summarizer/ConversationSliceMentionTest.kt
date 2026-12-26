@@ -9,10 +9,11 @@ import dev.kord.core.entity.Message
 import dev.kord.core.entity.Role
 import dev.kord.core.entity.User
 import dev.kord.core.entity.channel.GuildChannel
+import dev.kord.core.supplier.CacheEntitySupplier
+import dev.kord.core.supplier.EntitySupplyStrategy
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.Instant
 import luna.core.BoundedSummaryRegistry
@@ -69,10 +70,30 @@ class ConversationSliceMentionTest {
                     every { id } returns Snowflake(404L)
                     every { name } returns "dev-talk"
                 }
-            val guild =
+            val guildScope =
                 mockk<Guild>(relaxed = true).apply {
                     coEvery { getRoleOrNull(Snowflake(303L)) } returns devRole
                     coEvery { getChannelOrNull(Snowflake(404L)) } returns devChannel
+                    coEvery { getMemberOrNull(any()) } returns null
+                }
+            val guild =
+                mockk<Guild>(relaxed = true).apply {
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns guildScope
+                }
+
+            val userScope =
+                mockk<CacheEntitySupplier>(relaxed = true).apply {
+                    coEvery { getUserOrNull(Snowflake(202L)) } returns bob
+                }
+            val cachedGuildScope =
+                mockk<Message>(relaxed = true).apply {
+                    coEvery { getGuildOrNull() } returns guild
+                }
+
+            val kordMock =
+                mockk<Kord>(relaxed = true).apply {
+                    every { selfId } returns this@ConversationSliceMentionTest.selfId
+                    coEvery { with(EntitySupplyStrategy.cache) } returns userScope
                 }
 
             val anchorMsg =
@@ -83,16 +104,8 @@ class ConversationSliceMentionTest {
                     every { webhookId } returns null
                     every { content } returns "Ask <@202> and <@&303> in <#404>"
                     every { timestamp } returns Instant.fromEpochMilliseconds(1_000_000L)
-                    every { mentionedUsers } returns flowOf(bob)
-                    every { mentionedRoles } returns flowOf(devRole)
-                    every { mentionedChannels } returns flowOf(devChannel)
-                    every { kord.selfId } returns selfId
-                    coEvery { getGuildOrNull() } returns guild
-                }
-
-            val kordMock =
-                mockk<Kord>(relaxed = true).apply {
-                    every { selfId } returns this@ConversationSliceMentionTest.selfId
+                    every { kord } returns kordMock
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns cachedGuildScope
                 }
 
             val collector =
@@ -117,11 +130,8 @@ class ConversationSliceMentionTest {
                     every { webhookId } returns null
                     every { content } returns "On it <@101>!"
                     every { timestamp } returns Instant.fromEpochMilliseconds(1_001_000L)
-                    every { mentionedUsers } returns flowOf(alice)
-                    every { mentionedRoles } returns flowOf()
-                    every { mentionedChannels } returns flowOf()
-                    every { kord.selfId } returns selfId
-                    coEvery { getGuildOrNull() } returns guild
+                    every { kord } returns kordMock
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns cachedGuildScope
                 }
 
             val multiCollector =

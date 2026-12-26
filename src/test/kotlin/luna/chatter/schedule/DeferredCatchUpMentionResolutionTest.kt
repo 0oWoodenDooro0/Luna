@@ -11,11 +11,12 @@ import dev.kord.core.entity.MessageReference
 import dev.kord.core.entity.Role
 import dev.kord.core.entity.User
 import dev.kord.core.entity.channel.GuildChannel
+import dev.kord.core.supplier.CacheEntitySupplier
+import dev.kord.core.supplier.EntitySupplyStrategy
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import luna.chatter.BoundedChannelBurstCoordinator
 import luna.chatter.ChatterChannelPort
@@ -90,6 +91,18 @@ class DeferredCatchUpMentionResolutionTest {
                     every { id } returns Snowflake(400001UL)
                     every { name } returns "general"
                 }
+            val cacheScope =
+                mockk<CacheEntitySupplier> {
+                    coEvery { getMemberOrNull(any(), any()) } returns null
+                    coEvery { getRoleOrNull(this@DeferredCatchUpMentionResolutionTest.guildId, Snowflake(300001UL)) } returns modRole
+                    coEvery { getChannelOrNull(Snowflake(400001UL)) } returns generalChannel
+                    coEvery { getUserOrNull(Snowflake(200002UL)) } returns bobUser
+                }
+            every { kord.with(EntitySupplyStrategy.cache) } returns cacheScope
+            val cachedMsg =
+                mockk<Message> {
+                    coEvery { getGuildOrNull() } returns null
+                }
 
             val msg =
                 mockk<Message>(relaxed = true).apply {
@@ -100,11 +113,9 @@ class DeferredCatchUpMentionResolutionTest {
                     every { type } returns MessageType.Default
                     every { timestamp } returns KotlinInstant.fromEpochMilliseconds(nowInstant.toEpochMilli() - 60_000L)
                     every { this@apply.kord } returns kord
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns cachedMsg
                     every { attachments } returns emptySet()
                     every { mentionedUserIds } returns setOf(this@DeferredCatchUpMentionResolutionTest.selfId, Snowflake(200002UL))
-                    every { mentionedUsers } returns flowOf(bobUser)
-                    every { mentionedRoles } returns flowOf(modRole)
-                    every { mentionedChannels } returns flowOf(generalChannel)
                     every { referencedMessage } returns null
                     every { data.guildId } returns OptionalSnowflake.Value(guildId)
                     every { data.author.id } returns Snowflake(200001UL)
@@ -437,6 +448,7 @@ class DeferredCatchUpMentionResolutionTest {
                     every { historyMessageCount } returns 15
                     coEvery { collectReplyContext(any(), any()) } returns PreparedChatterContext(transcript = "Alice: 早安！")
                 }
+            luna.chatter.stubDelegatingTurnContext(contextCollector)
             val recordedTraces = mutableListOf<AiTraceRecord>()
             val traceRecorder =
                 object : AiTraceRecorder {
