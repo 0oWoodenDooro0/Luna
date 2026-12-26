@@ -322,6 +322,7 @@ class DeferredCatchUpService(
                             markDispatching = markDispatching,
                             isUnavailableBeforeReplyDispatch = { isUnavailableWithoutConversationEdit() },
                             isUnavailableBeforeReactDispatch = { isUnavailableNow() },
+                            preResolvedMentions = mentionContext,
                         ),
                     )
                 }

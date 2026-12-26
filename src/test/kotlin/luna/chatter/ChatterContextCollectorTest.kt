@@ -346,7 +346,7 @@ class ChatterContextCollectorTest {
             every { textChannel.name } returns "general\nchat"
             every { textChannel.topic } returns longTopic
 
-            val textMsg = createMockMessage(id = 6001L, username = "Alice", content = "Hello channel")
+            val textMsg = createMockMessage(id = 6001L, username = "Alice", content = "Hello channel", channelId = 6100L)
             coEvery { textMsg.channel.asChannelOrNull() } returns textChannel
 
             val collector =
@@ -389,7 +389,7 @@ class ChatterContextCollectorTest {
             every { threadChannel.name } returns "Issue 278\nThread"
             every { threadChannel.parent } returns parentBehavior
 
-            val threadMsg = createMockMessage(id = 6002L, username = "Bob", content = "In thread")
+            val threadMsg = createMockMessage(id = 6002L, username = "Bob", content = "In thread", channelId = 6200L)
             coEvery { threadMsg.channel.asChannelOrNull() } returns threadChannel
 
             val threadDecision = collector.collectDecisionContext(listOf(threadMsg), kordSelfId = botSelfId)
@@ -402,9 +402,23 @@ class ChatterContextCollectorTest {
                 "Thread decision transcript should include parent channel topic",
             )
 
-            // Thread with failing parent lookup -> graceful fallback
-            coEvery { parentBehavior.asChannelOrNull() } throws RuntimeException("REST failed")
-            val fallbackDecision = collector.collectDecisionContext(listOf(threadMsg), kordSelfId = botSelfId)
+            // Thread with failing parent lookup -> graceful fallback (distinct channel id so the
+            // clean thread block cached above cannot satisfy this lookup; degraded blocks must
+            // never be cached, so this resolution is attempted fresh).
+            val failingParentBehavior = mockk<ThreadParentChannelBehavior>(relaxed = true)
+            coEvery { failingParentBehavior.asChannelOrNull() } throws RuntimeException("REST failed")
+            val failingThreadChannel = mockk<ThreadChannel>(relaxed = true)
+            every { failingThreadChannel.name } returns "Issue 278\nThread"
+            every { failingThreadChannel.parent } returns failingParentBehavior
+            val failingThreadMsg =
+                createMockMessage(
+                    id = 6003L,
+                    username = "Bob",
+                    content = "In thread",
+                    channelId = 6300L,
+                )
+            coEvery { failingThreadMsg.channel.asChannelOrNull() } returns failingThreadChannel
+            val fallbackDecision = collector.collectDecisionContext(listOf(failingThreadMsg), kordSelfId = botSelfId)
             assertTrue(
                 fallbackDecision.transcript.contains("位置：討論串「Issue 278 Thread」"),
                 "Thread decision transcript should degrade gracefully when parent lookup fails",

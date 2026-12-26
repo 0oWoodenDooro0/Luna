@@ -442,6 +442,7 @@ class DeferredCatchUpMentionResolutionTest {
                     every { historyMessageCount } returns 15
                     coEvery { collectReplyContext(any(), any()) } returns PreparedChatterContext(transcript = "Alice: 早安！")
                 }
+            luna.chatter.stubDelegatingTurnContext(contextCollector)
             val recordedTraces = mutableListOf<AiTraceRecord>()
             val traceRecorder =
                 object : AiTraceRecorder {

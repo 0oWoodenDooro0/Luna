@@ -184,6 +184,7 @@ class DeferredCatchUpServiceTest {
             PreparedChatterContext(transcript = "Alice: hello")
         coEvery { contextCollector.collectDecisionContext(any(), any()) } returns
             ChatterDecisionContext(transcript = "Bob: meme")
+        luna.chatter.stubDelegatingTurnContext(contextCollector)
 
         val personaStateProvider =
             CircadianPersonaDrift(
