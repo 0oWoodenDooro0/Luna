@@ -1,10 +1,6 @@
 package dev.socialpeek
 
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import dev.socialpeek.exception.ParsingException
-import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.instagram.InstagramResolver
 import dev.socialpeek.resolver.reddit.RedditFallbackResolver
 import dev.socialpeek.resolver.reddit.RedditResolver
@@ -12,7 +8,6 @@ import dev.socialpeek.resolver.threads.ThreadsResolver
 import dev.socialpeek.resolver.x.XResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
-import org.slf4j.LoggerFactory
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,47 +23,6 @@ import kotlin.test.assertTrue
  * CancellationException stays silent.
  */
 class ResolverDegradedFallbackLoggingTest {
-    private class ScriptedHttpClient(
-        private val onGet: suspend (String) -> String = { throw CancellationException("cancelled get") },
-        private val onResolveFinalUrl: suspend (String) -> String = { url -> url },
-    ) : SocialPeekHttpClient {
-        val getUrls = mutableListOf<String>()
-        val resolveUrls = mutableListOf<String>()
-
-        override suspend fun get(
-            url: String,
-            headers: Map<String, String>,
-        ): String {
-            getUrls += url
-            return onGet(url)
-        }
-
-        override suspend fun resolveFinalUrl(
-            url: String,
-            headers: Map<String, String>,
-        ): String {
-            resolveUrls += url
-            return onResolveFinalUrl(url)
-        }
-    }
-
-    private suspend fun <T> captureLogs(
-        loggerClass: Class<*>,
-        block: suspend () -> T,
-    ): Pair<T, List<ILoggingEvent>> {
-        val logger = LoggerFactory.getLogger(loggerClass) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        return try {
-            val result = block()
-            result to appender.list.toList()
-        } finally {
-            logger.detachAppender(appender)
-        }
-    }
-
-    private fun warnMessages(logs: List<ILoggingEvent>): List<String> = logs.map { it.formattedMessage }
-
     // --- InstagramResolver primary OpenGraph scrape fallback ---
 
     @Test
@@ -115,7 +69,7 @@ class ResolverDegradedFallbackLoggingTest {
     @Test
     fun `InstagramResolver rethrows CancellationException without logging WARN`() =
         runTest {
-            val http = ScriptedHttpClient()
+            val http = ScriptedHttpClient(onGet = { throw CancellationException("cancelled get") })
 
             val (_, logs) =
                 captureLogs(InstagramResolver::class.java) {

@@ -1,9 +1,6 @@
 package dev.socialpeek
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import dev.socialpeek.model.PeekPost
 import dev.socialpeek.model.Platform
 import dev.socialpeek.network.SocialPeekHttpClient
@@ -13,12 +10,10 @@ import dev.socialpeek.resolver.facebook.FacebookOEmbedClient
 import dev.socialpeek.resolver.facebook.FacebookResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
-import org.slf4j.LoggerFactory
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -28,47 +23,6 @@ import kotlin.test.assertTrue
  * type, and the exception message (or "no message"), while CancellationException stays silent.
  */
 class DegradedFallbackLoggingTest {
-    private class ScriptedHttpClient(
-        private val onGet: suspend (String) -> String = { throw IllegalStateException("unexpected get") },
-        private val onResolveFinalUrl: suspend (String) -> String = { it },
-    ) : SocialPeekHttpClient {
-        val getUrls = mutableListOf<String>()
-        val resolveUrls = mutableListOf<String>()
-
-        override suspend fun get(
-            url: String,
-            headers: Map<String, String>,
-        ): String {
-            getUrls += url
-            return onGet(url)
-        }
-
-        override suspend fun resolveFinalUrl(
-            url: String,
-            headers: Map<String, String>,
-        ): String {
-            resolveUrls += url
-            return onResolveFinalUrl(url)
-        }
-    }
-
-    private suspend fun <T> captureLogs(
-        loggerClass: Class<*>,
-        block: suspend () -> T,
-    ): Pair<T, List<ILoggingEvent>> {
-        val logger = LoggerFactory.getLogger(loggerClass) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        return try {
-            val result = block()
-            result to appender.list.toList()
-        } finally {
-            logger.detachAppender(appender)
-        }
-    }
-
-    private fun warnMessages(logs: List<ILoggingEvent>): List<String> = logs.filter { it.level == Level.WARN }.map { it.formattedMessage }
-
     // --- SocialPeekClient.peekOrNull ---
 
     @Test
@@ -259,28 +213,24 @@ class DegradedFallbackLoggingTest {
             assertEquals("John Smith", author.displayName)
             assertEquals("johnsmith", author.username)
             assertEquals("https://www.facebook.com/johnsmith", author.profileUrl)
-            assertFalse(warnMessages(logs).any { it.contains("failed") }, "Successful fetch must not log failures")
+            assertTrue(warnMessages(logs).isEmpty(), "Successful fetch must not log WARN, got: ${warnMessages(logs)}")
         }
 
     @Test
     fun `fetchAuthor rethrows CancellationException from oEmbed fetch without logging WARN`() =
         runTest {
-            val logger = LoggerFactory.getLogger(FacebookOEmbedClient::class.java) as Logger
-            val appender = ListAppender<ILoggingEvent>().apply { start() }
-            logger.addAppender(appender)
-            try {
-                assertFailsWith<CancellationException> {
-                    FacebookOEmbedClient.fetchAuthor(
-                        client = ScriptedHttpClient(onGet = { throw CancellationException("cancelled fetch") }),
-                        oembedUrl = oembedUrl,
-                        headers = emptyMap(),
-                        extractUsername = ::extractTestUsername,
-                    )
+            val (_, logs) =
+                captureLogs(FacebookOEmbedClient::class.java) {
+                    assertFailsWith<CancellationException> {
+                        FacebookOEmbedClient.fetchAuthor(
+                            client = ScriptedHttpClient(onGet = { throw CancellationException("cancelled fetch") }),
+                            oembedUrl = oembedUrl,
+                            headers = emptyMap(),
+                            extractUsername = ::extractTestUsername,
+                        )
+                    }
                 }
-            } finally {
-                logger.detachAppender(appender)
-            }
 
-            assertTrue(warnMessages(appender.list.toList()).isEmpty(), "CancellationException must not log WARN")
+            assertTrue(warnMessages(logs).isEmpty(), "CancellationException must not log WARN")
         }
 }

@@ -10,17 +10,14 @@ import dev.socialpeek.util.UrlSanitizer
 import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
-import org.jsoup.Jsoup
 import org.slf4j.LoggerFactory
+
+internal val JsonElement?.asJsonObject: JsonObject? get() = this as? JsonObject
+internal val JsonElement?.asJsonArray: JsonArray? get() = this as? JsonArray
+internal val JsonElement?.asJsonPrimitive: JsonPrimitive? get() = this as? JsonPrimitive
 
 class RedditResolver : PlatformResolver {
     override val platform: Platform = Platform.REDDIT
-
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            isLenient = true
-        }
 
     private val redditCommentsPattern =
         Regex(
@@ -42,9 +39,11 @@ class RedditResolver : PlatformResolver {
                 HttpHeaders.UserAgent to KtorSocialPeekHttpClient.BOT_USER_AGENT,
             )
 
-        private val JsonElement?.asJsonObject: JsonObject? get() = this as? JsonObject
-        private val JsonElement?.asJsonArray: JsonArray? get() = this as? JsonArray
-        private val JsonElement?.asJsonPrimitive: JsonPrimitive? get() = this as? JsonPrimitive
+        internal val REDDIT_JSON =
+            Json {
+                ignoreUnknownKeys = true
+                isLenient = true
+            }
     }
 
     override fun canResolve(url: String): Boolean = redditCommentsPattern.containsMatchIn(url) || redditSharePattern.containsMatchIn(url)
@@ -99,7 +98,7 @@ class RedditResolver : PlatformResolver {
                 throw e
             } catch (e: Exception) {
                 logger.warn(
-                    "Reddit JSON API endpoint '{}' failed, trying next endpoint (cause={}, err={})",
+                    "Reddit JSON API endpoint '{}' failed, continuing fallback (cause={}, err={})",
                     jsonUrl,
                     e::class.simpleName ?: "Exception",
                     e.message ?: "no message",
@@ -145,7 +144,7 @@ class RedditResolver : PlatformResolver {
     ): PeekPost {
         val root =
             try {
-                json.parseToJsonElement(jsonText)
+                REDDIT_JSON.parseToJsonElement(jsonText)
             } catch (e: Exception) {
                 throw ParsingException(originalUrl, "Failed to parse Reddit JSON response", e)
             }

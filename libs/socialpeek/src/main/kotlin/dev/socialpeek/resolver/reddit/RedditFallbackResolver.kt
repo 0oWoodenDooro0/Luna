@@ -12,16 +12,6 @@ import org.slf4j.LoggerFactory
 internal object RedditFallbackResolver {
     private val logger = LoggerFactory.getLogger(RedditFallbackResolver::class.java)
 
-    private val json =
-        Json {
-            ignoreUnknownKeys = true
-            isLenient = true
-        }
-
-    private val JsonElement?.asJsonObject: JsonObject? get() = this as? JsonObject
-    private val JsonElement?.asJsonArray: JsonArray? get() = this as? JsonArray
-    private val JsonElement?.asJsonPrimitive: JsonPrimitive? get() = this as? JsonPrimitive
-
     suspend fun resolve(
         postId: String,
         originalUrl: String,
@@ -37,7 +27,7 @@ internal object RedditFallbackResolver {
         val oembedUrl = "https://www.reddit.com/oembed?url=$canonicalPathUrl"
         try {
             val oembedText = client.get(oembedUrl, RedditResolver.REDDIT_HEADERS)
-            val oembedJson = json.parseToJsonElement(oembedText).asJsonObject
+            val oembedJson = RedditResolver.REDDIT_JSON.parseToJsonElement(oembedText).asJsonObject
             oembedTitle = oembedJson?.get("title")?.asJsonPrimitive?.contentOrNull
             authorName = oembedJson?.get("author_name")?.asJsonPrimitive?.contentOrNull
 
@@ -126,7 +116,7 @@ internal object RedditFallbackResolver {
             throw e
         } catch (e: Exception) {
             logger.warn(
-                "Reddit HTML scraping failed for '{}', continuing with oEmbed data (cause={}, err={})",
+                "Reddit HTML scraping failed for '{}', continuing with available fallback data (cause={}, err={})",
                 canonicalPathUrl,
                 e::class.simpleName ?: "Exception",
                 e.message ?: "no message",
@@ -206,7 +196,7 @@ internal object RedditFallbackResolver {
         try {
             val aboutUrl = "https://api.reddit.com/r/$subreddit/about"
             val responseText = client.get(aboutUrl, RedditResolver.REDDIT_HEADERS)
-            val root = json.parseToJsonElement(responseText).asJsonObject
+            val root = RedditResolver.REDDIT_JSON.parseToJsonElement(responseText).asJsonObject
             val dataObj = root?.get("data")?.asJsonObject
             val icon =
                 dataObj
