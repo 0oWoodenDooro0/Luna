@@ -9,6 +9,17 @@ import dev.kord.core.entity.channel.GuildChannel
 import dev.kord.core.supplier.CacheEntitySupplier
 import dev.kord.core.supplier.EntitySupplyStrategy
 import kotlinx.coroutines.CancellationException
+import org.slf4j.LoggerFactory
+
+/**
+ * Result of a REST user/member mention lookup, distinguishing guild-scoped member display names
+ * (eligible for guild member caching) from global user fallbacks (which must not poison guild
+ * nickname caches).
+ */
+data class RestUserResolution(
+    val displayName: String,
+    val isGuildMember: Boolean,
+)
 
 /**
  * Explicit seam separating cache-only (zero-network) Discord entity access from bounded REST
@@ -64,6 +75,20 @@ interface DiscordMentionEntityPort {
         userId: Snowflake,
     ): String?
 
+    /**
+     * REST-resolved user/member display name paired with whether it came from a guild [dev.kord.core.entity.Member].
+     * Implementations that fall back from guild member to global user must override this method
+     * so global fallbacks are never cached as guild nicknames.
+     */
+    suspend fun getRestUserResolution(
+        guild: Guild?,
+        kord: Kord?,
+        userId: Snowflake,
+    ): RestUserResolution? =
+        getRestMemberOrUserName(guild, kord, userId)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { RestUserResolution(displayName = it, isGuildMember = guild != null) }
+
     /** REST-resolved role name for [roleId]. */
     suspend fun getRestRoleName(
         guild: Guild?,
@@ -97,6 +122,7 @@ internal inline fun <T> degradeToNull(block: () -> T): T? =
  * suppliers (`cacheWithRestFallback`) would silently escalate misses into REST traffic.
  */
 object KordDiscordMentionEntityPort : DiscordMentionEntityPort {
+    private val logger = LoggerFactory.getLogger(KordDiscordMentionEntityPort::class.java)
     private val CACHE_ONLY: EntitySupplyStrategy<CacheEntitySupplier> = EntitySupplyStrategy.cache
 
     override suspend fun resolveCachedGuild(messages: List<Message>): Guild? {
@@ -181,7 +207,19 @@ object KordDiscordMentionEntityPort : DiscordMentionEntityPort {
 
     override suspend fun resolveRestGuild(messages: List<Message>): Guild? {
         for (msg in messages) {
-            val guild = degradeToNull { msg.getGuildOrNull() }
+            val guild =
+                try {
+                    msg.getGuildOrNull()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.warn(
+                        "Failed to resolve guild via REST for message {}: {}",
+                        msg.id,
+                        e.message ?: e::class.simpleName,
+                    )
+                    null
+                }
             if (guild != null) return guild
         }
         return null
@@ -194,19 +232,27 @@ object KordDiscordMentionEntityPort : DiscordMentionEntityPort {
         guild: Guild?,
         kord: Kord?,
         userId: Snowflake,
-    ): String? {
+    ): String? = getRestUserResolution(guild, kord, userId)?.displayName
+
+    override suspend fun getRestUserResolution(
+        guild: Guild?,
+        kord: Kord?,
+        userId: Snowflake,
+    ): RestUserResolution? {
         val memberName =
             guild
                 ?.getMemberOrNull(userId)
                 ?.let { DiscordMentionResolver.extractUserDisplayName(it) }
                 ?.takeIf { it.isNotBlank() }
-        if (memberName != null) return memberName
+        if (memberName != null) {
+            return RestUserResolution(displayName = memberName, isGuildMember = true)
+        }
         val userName =
             kord
                 ?.getUser(userId)
                 ?.let(DiscordMentionResolver::extractUserDisplayName)
                 ?.takeIf { it.isNotBlank() }
-        return userName
+        return userName?.let { RestUserResolution(displayName = it, isGuildMember = false) }
     }
 
     override suspend fun getRestRoleName(

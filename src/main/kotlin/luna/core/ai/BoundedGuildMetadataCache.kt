@@ -89,19 +89,6 @@ class BoundedGuildMetadataCache(
         value: String,
     ) = put(RoleNameKey(guildId, roleId), value)
 
-    fun getChannelName(
-        guildId: Snowflake,
-        channelId: Snowflake,
-    ): String? = if (guildId.value > 0UL) get(ChannelNameKey(channelId)) else null
-
-    fun putChannelName(
-        guildId: Snowflake,
-        channelId: Snowflake,
-        value: String,
-    ) {
-        if (guildId.value > 0UL) put(ChannelNameKey(channelId), value)
-    }
-
     fun getChannelName(channelId: Snowflake): String? = get(ChannelNameKey(channelId))
 
     fun putChannelName(

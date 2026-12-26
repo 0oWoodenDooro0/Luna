@@ -88,13 +88,14 @@ internal class DiscordReplyReferenceResolver(
                 fetchRequests.add(FetchRequest(msg, null))
                 continue
             }
-            attemptedMessageIds.add(msg.id)
             if (knownRefId in windowMessageIds) {
+                attemptedMessageIds.add(msg.id)
                 continue
             }
             val alreadyResolved = externalRefsById[knownRefId]
             if (alreadyResolved != null) {
                 referencesByMessage[msg.id] = alreadyResolved
+                attemptedMessageIds.add(msg.id)
                 continue
             }
             val existingOwners = knownRefOwners[knownRefId]
@@ -109,6 +110,8 @@ internal class DiscordReplyReferenceResolver(
                     msg.id,
                     maxExternalReferences,
                 )
+                // Do not mark cap-skipped messages as attempted: an expanded window may drop
+                // decision-only external refs into the window, freeing slots for this message.
                 continue
             }
             knownRefOwners[knownRefId] = mutableListOf(msg.id)
@@ -141,16 +144,18 @@ internal class DiscordReplyReferenceResolver(
                         }.awaitAll()
                 }
             for ((request, ref) in fetchRequests.zip(fetched)) {
-                attemptedMessageIds.add(request.message.id)
-                if (ref == null) continue
-                if (ref.id in windowMessageIds) continue
                 val owners =
                     request.knownRefId?.let { knownRefOwners[it] } ?: listOf(request.message.id)
+                if (ref == null || ref.id in windowMessageIds) {
+                    attemptedMessageIds.addAll(owners)
+                    continue
+                }
                 val existing = externalRefsById[ref.id]
                 if (existing != null) {
                     for (ownerId in owners) {
                         referencesByMessage[ownerId] = existing
                     }
+                    attemptedMessageIds.addAll(owners)
                     continue
                 }
                 if (externalRefsById.size < maxExternalReferences) {
@@ -158,6 +163,7 @@ internal class DiscordReplyReferenceResolver(
                     for (ownerId in owners) {
                         referencesByMessage[ownerId] = ref
                     }
+                    attemptedMessageIds.addAll(owners)
                 } else {
                     logger.debug(
                         "Skipping external reply reference {} for message {}: reached maxExternalReferences={}",

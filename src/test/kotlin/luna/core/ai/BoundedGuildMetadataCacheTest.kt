@@ -40,28 +40,28 @@ class BoundedGuildMetadataCacheTest {
     @Test
     fun `lru eviction drops the least recently used entries beyond maxEntries`() {
         val cache = BoundedGuildMetadataCache(maxEntries = 2)
-        cache.putChannelName(guildId, Snowflake(1L), "one")
-        cache.putChannelName(guildId, Snowflake(2L), "two")
-        assertEquals("one", cache.getChannelName(guildId, Snowflake(1L)), "Read refreshes recency")
+        cache.putChannelName(Snowflake(1L), "one")
+        cache.putChannelName(Snowflake(2L), "two")
+        assertEquals("one", cache.getChannelName(Snowflake(1L)), "Read refreshes recency")
 
-        cache.putChannelName(guildId, Snowflake(3L), "three")
-        assertNull(cache.getChannelName(guildId, Snowflake(2L)), "Least recently used entry is evicted")
-        assertEquals("one", cache.getChannelName(guildId, Snowflake(1L)))
-        assertEquals("three", cache.getChannelName(guildId, Snowflake(3L)))
+        cache.putChannelName(Snowflake(3L), "three")
+        assertNull(cache.getChannelName(Snowflake(2L)), "Least recently used entry is evicted")
+        assertEquals("one", cache.getChannelName(Snowflake(1L)))
+        assertEquals("three", cache.getChannelName(Snowflake(3L)))
         assertEquals(2, cache.size)
     }
 
     @Test
-    fun `channel context keys stay independent from guild channel keys and clear resets everything`() {
+    fun `channel context keys stay independent from channel name keys and clear resets everything`() {
         val cache = BoundedGuildMetadataCache()
         cache.putChannelContext(Snowflake(7L), "dm-general")
         assertEquals("dm-general", cache.getChannelContext(Snowflake(7L)))
-        assertNull(cache.getChannelName(guildId, Snowflake(7L)), "ChannelContext must not leak into guild channel keys")
+        assertNull(cache.getChannelName(Snowflake(7L)), "ChannelContext must not leak into channel name keys")
 
-        cache.putChannelName(guildId, Snowflake(8L), "guild-chat")
+        cache.putChannelName(Snowflake(8L), "guild-chat")
         cache.clear()
         assertEquals(0, cache.size, "clear() empties the cache")
         assertNull(cache.getChannelContext(Snowflake(7L)))
-        assertNull(cache.getChannelName(guildId, Snowflake(8L)))
+        assertNull(cache.getChannelName(Snowflake(8L)))
     }
 }

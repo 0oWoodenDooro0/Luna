@@ -298,4 +298,53 @@ class DiscordReplyReferenceResolverTest {
                 )
             }
         }
+
+    @Test
+    fun `cap-skipped references in narrow window are not marked attempted and resolve once wider window frees slots`() =
+        runTest {
+            val olderInReplyWindow = message(1L)
+            val trueExternal = message(999L)
+            // Decision window only sees [m2, m3]: m2 points to m1 (external to decision, in-window for reply),
+            // filling maxExternalReferences=1 so m3 (pointing to trueExternal) is cap-skipped.
+            val m2 = messageWithReferenceMetadata(2L, refId = 1L)
+            val m3 = messageWithReferenceMetadata(3L, refId = 999L)
+            val refs = mapOf(2L to olderInReplyWindow, 3L to trueExternal)
+            val fetchedIds = mutableListOf<Long>()
+            val policy = DialogueContextPolicy.chatter(maxExternalReferences = 1)
+
+            val decisionPass =
+                engine.resolveExternalReplyReferencesDetailed(
+                    messages = listOf(m2, m3),
+                    policy = policy,
+                    referenceFetcher = { msg ->
+                        fetchedIds.add(msg.id.value.toLong())
+                        refs[msg.id.value.toLong()]
+                    },
+                )
+            assertEquals(mapOf(m2.id to olderInReplyWindow), decisionPass.referencesByMessage)
+            assertEquals(listOf(2L), fetchedIds, "m3 must be skipped before fetch when decision cap is full")
+            assertTrue(m3.id !in decisionPass.attemptedMessageIds, "Cap-skipped m3 must not be poisoned in attemptedMessageIds")
+
+            val replyPass =
+                engine.resolveExternalReplyReferencesDetailed(
+                    messages = listOf(olderInReplyWindow, m2, m3),
+                    policy = policy,
+                    referenceFetcher = { msg ->
+                        fetchedIds.add(msg.id.value.toLong())
+                        refs[msg.id.value.toLong()]
+                    },
+                    preResolvedByMessageId = decisionPass.referencesByMessage,
+                    alreadyAttemptedMessageIds = decisionPass.attemptedMessageIds,
+                )
+            assertEquals(
+                mapOf(m3.id to trueExternal),
+                replyPass.referencesByMessage,
+                "Wider reply window drops m2->m1 as in-window, freeing the cap slot so m3 resolves trueExternal",
+            )
+            assertEquals(
+                listOf(2L, 1L, 3L),
+                fetchedIds,
+                "m2 must not be re-fetched; reply pass probes newly-visible m1 and fetches cap-freed m3 once",
+            )
+        }
 }

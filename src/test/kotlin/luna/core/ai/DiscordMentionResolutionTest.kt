@@ -231,9 +231,22 @@ class DiscordMentionResolutionTest {
                         coEvery { getMemberOrNull(Snowflake(303L)) } returns null
                         coEvery { getMemberOrNull(Snowflake(404L)) } throws RuntimeException("Missing Access")
                     }
+                val emptyCacheSupplier =
+                    mockk<dev.kord.core.supplier.CacheEntitySupplier> {
+                        coEvery { getMemberOrNull(any(), any()) } returns null
+                        coEvery { getUserOrNull(any()) } returns null
+                        coEvery { getRoleOrNull(any(), any()) } returns null
+                        coEvery { getChannelOrNull(any()) } returns null
+                        coEvery { getGuildOrNull(any()) } returns null
+                    }
+                val emptyCacheMsg =
+                    mockk<Message> {
+                        coEvery { getGuildOrNull() } returns null
+                    }
                 val kordMock =
                     mockk<Kord>(relaxed = true).apply {
                         every { selfId } returns this@DiscordMentionResolutionTest.selfId
+                        every { with(EntitySupplyStrategy.cache) } returns emptyCacheSupplier
                         coEvery { getUser(Snowflake(202L), any()) } returns null
                         coEvery { getUser(Snowflake(303L), any()) } returns null
                         coEvery { getUser(Snowflake(404L), any()) } returns null
@@ -245,6 +258,7 @@ class DiscordMentionResolutionTest {
                         every { author } returns alice
                         every { content } returns "Ping <@202> and <@202> again, plus <@303>"
                         every { kord } returns kordMock
+                        every { withStrategy(EntitySupplyStrategy.cache) } returns emptyCacheMsg
                         coEvery { getGuildOrNull() } returns guild
                     }
                 val msg2 =
@@ -253,6 +267,7 @@ class DiscordMentionResolutionTest {
                         every { author } returns alice
                         every { content } returns "Also <@202> and <@404>"
                         every { kord } returns kordMock
+                        every { withStrategy(EntitySupplyStrategy.cache) } returns emptyCacheMsg
                         coEvery { getGuildOrNull() } returns guild
                     }
 

@@ -92,12 +92,17 @@ class DeferredCatchUpMentionResolutionTest {
                     every { name } returns "general"
                 }
             val cacheScope =
-                mockk<CacheEntitySupplier>(relaxed = true).apply {
+                mockk<CacheEntitySupplier> {
+                    coEvery { getMemberOrNull(any(), any()) } returns null
                     coEvery { getRoleOrNull(this@DeferredCatchUpMentionResolutionTest.guildId, Snowflake(300001UL)) } returns modRole
                     coEvery { getChannelOrNull(Snowflake(400001UL)) } returns generalChannel
                     coEvery { getUserOrNull(Snowflake(200002UL)) } returns bobUser
                 }
-            coEvery { kord.with(EntitySupplyStrategy.cache) } returns cacheScope
+            every { kord.with(EntitySupplyStrategy.cache) } returns cacheScope
+            val cachedMsg =
+                mockk<Message> {
+                    coEvery { getGuildOrNull() } returns null
+                }
 
             val msg =
                 mockk<Message>(relaxed = true).apply {
@@ -108,6 +113,7 @@ class DeferredCatchUpMentionResolutionTest {
                     every { type } returns MessageType.Default
                     every { timestamp } returns KotlinInstant.fromEpochMilliseconds(nowInstant.toEpochMilli() - 60_000L)
                     every { this@apply.kord } returns kord
+                    every { withStrategy(EntitySupplyStrategy.cache) } returns cachedMsg
                     every { attachments } returns emptySet()
                     every { mentionedUserIds } returns setOf(this@DeferredCatchUpMentionResolutionTest.selfId, Snowflake(200002UL))
                     every { referencedMessage } returns null

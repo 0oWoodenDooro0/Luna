@@ -1,19 +1,27 @@
 package luna.core.ai
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import dev.kord.common.entity.Snowflake
 import dev.kord.core.Kord
 import dev.kord.core.entity.Guild
 import dev.kord.core.entity.Member
 import dev.kord.core.entity.Message
 import dev.kord.core.entity.User
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import org.slf4j.LoggerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import ch.qos.logback.classic.Logger as LogbackLogger
 
 /**
  * Verifies the cache-first mention resolution contract: zero REST traffic outside the bounded
@@ -366,5 +374,74 @@ class DiscordMentionCachePolicyTest {
                 "Ping @RestUser201 (uid:201) @RestUser202 (uid:202) @RestUser203 (uid:203) @RestUser204 (uid:204)",
                 resolved.formatText(msg.content),
             )
+        }
+
+    @Test
+    fun `global user REST fallback does not poison member metadata cache and live member wins over stale cache`() =
+        runTest {
+            val guildId = Snowflake(500L)
+            val cache = BoundedGuildMetadataCache()
+            val port =
+                object : FakePort() {
+                    var allowGuildMemberCache = false
+
+                    override suspend fun getCachedMemberName(
+                        guild: Guild?,
+                        guildId: Snowflake?,
+                        kord: Kord?,
+                        userId: Snowflake,
+                    ): String? = if (allowGuildMemberCache && userId == Snowflake(202L)) "BobServerNick" else null
+
+                    override suspend fun getRestUserResolution(
+                        guild: Guild?,
+                        kord: Kord?,
+                        userId: Snowflake,
+                    ): RestUserResolution = RestUserResolution(displayName = "BobGlobalFallback", isGuildMember = false)
+                }
+            val resolver = DiscordMentionResolver(entityPort = port, metadataCache = cache)
+            val msg = message(id = 1L, author = plainUserAuthor(101L, "Alice"), content = "Ping <@202>")
+            every { msg.data.guildId.value } returns guildId
+
+            val first = resolver.resolveSlice(listOf(msg), policy = DialogueContextPolicy.chatter(), kordSelfId = selfId)
+            assertEquals("Ping @BobGlobalFallback (uid:202)", first.formatText(msg.content))
+            assertNull(
+                cache.getMemberName(guildId, Snowflake(202L)),
+                "Global user REST fallback must not poison guild member metadata cache",
+            )
+
+            port.allowGuildMemberCache = true
+            val upgraded = resolver.resolveSlice(listOf(msg), policy = DialogueContextPolicy.chatter(), kordSelfId = selfId)
+            assertEquals("Ping @BobServerNick (uid:202)", upgraded.formatText(msg.content))
+            assertEquals("BobServerNick", cache.getMemberName(guildId, Snowflake(202L)))
+
+            // A live Member author with a newer nickname in the slice must not be overwritten by stale cache
+            cache.putMemberName(guildId, Snowflake(101L), "StaleAliceNick")
+            val liveMsg = message(id = 2L, author = memberAuthor(101L, "FreshAliceNick"), content = "Self <@101>")
+            every { liveMsg.data.guildId.value } returns guildId
+            val liveResolved = resolver.resolveSlice(listOf(liveMsg), policy = DialogueContextPolicy.chatter(), kordSelfId = selfId)
+            assertEquals("Self @FreshAliceNick (uid:101)", liveResolved.formatText(liveMsg.content))
+        }
+
+    @Test
+    fun `resolveRestGuild failure logs observable warning instead of silently dropping`() =
+        runTest {
+            val portLogger = LoggerFactory.getLogger(KordDiscordMentionEntityPort::class.java) as LogbackLogger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            portLogger.addAppender(appender)
+            try {
+                val msg = message(id = 10L, author = plainUserAuthor(101L, "Alice"), content = "Ping <@202>")
+                coEvery { msg.getGuildOrNull() } throws RuntimeException("Discord 503 guild lookup")
+                val guild = KordDiscordMentionEntityPort.resolveRestGuild(listOf(msg))
+                assertNull(guild, "Transient REST guild lookup failure should degrade to null")
+                assertTrue(
+                    appender.list.any {
+                        it.level == Level.WARN && it.formattedMessage.contains("Discord 503 guild lookup")
+                    },
+                    "Expected WARN log with underlying failure cause when resolveRestGuild fails",
+                )
+            } finally {
+                portLogger.detachAppender(appender)
+                appender.stop()
+            }
         }
 }

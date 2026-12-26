@@ -115,6 +115,13 @@ open class DiscordMentionResolver(
         Channel("channel"),
     }
 
+    private data class RestLookupOutcome(
+        val kind: RestTargetKind,
+        val id: String,
+        val name: String?,
+        val isGuildMember: Boolean = false,
+    )
+
     private class SliceResolutionState {
         val userNames = linkedMapOf<String, String>()
         val roleNames = linkedMapOf<String, String>()
@@ -268,6 +275,8 @@ open class DiscordMentionResolver(
         if (cacheable && guildId != null) {
             for (idStr in state.targetUserIds) {
                 val userId = idStr.toPositiveSnowflakeOrNull() ?: continue
+                // Never overwrite a live Member.effectiveName already seeded from this slice.
+                if (userId in state.speakerNames) continue
                 val cached = metadataCache.getMemberName(guildId, userId)
                 if (cached != null) {
                     state.userNames[idStr] = cached
@@ -282,13 +291,13 @@ open class DiscordMentionResolver(
                     state.roleNames[idStr] = cached
                 }
             }
-            for (idStr in state.targetChannelIds) {
-                if (idStr in state.channelNames) continue
-                val channelId = idStr.toPositiveSnowflakeOrNull() ?: continue
-                val cached = metadataCache.getChannelName(channelId)
-                if (cached != null) {
-                    state.channelNames[idStr] = cached
-                }
+        }
+        for (idStr in state.targetChannelIds) {
+            if (idStr in state.channelNames) continue
+            val channelId = idStr.toPositiveSnowflakeOrNull() ?: continue
+            val cached = metadataCache.getChannelName(channelId)
+            if (cached != null) {
+                state.channelNames[idStr] = cached
             }
         }
         for (msg in messages) {
@@ -299,16 +308,6 @@ open class DiscordMentionResolver(
                 val cached = metadataCache.getMemberName(guildId, authorId)
                 if (cached != null) {
                     state.speakerNames[authorId] = cached
-                }
-            }
-        }
-        if (!cacheable) {
-            for (idStr in state.targetChannelIds) {
-                if (idStr in state.channelNames) continue
-                val channelId = idStr.toPositiveSnowflakeOrNull() ?: continue
-                val cached = metadataCache.getChannelName(channelId)
-                if (cached != null) {
-                    state.channelNames[idStr] = cached
                 }
             }
         }
@@ -440,7 +439,18 @@ open class DiscordMentionResolver(
         }
         if (toFetch.isEmpty()) return
 
-        val restGuild = degradeToNull { entityPort.resolveRestGuild(messages) }
+        val restGuild =
+            try {
+                entityPort.resolveRestGuild(messages)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(
+                    "Failed to resolve guild via REST for mention fallback: {}",
+                    e.message ?: e::class.simpleName,
+                )
+                null
+            }
         val semaphore = Semaphore(maxConcurrentRestLookups.coerceAtLeast(1))
         val results =
             coroutineScope {
@@ -448,57 +458,68 @@ open class DiscordMentionResolver(
                     .map { (kind, id) ->
                         async {
                             semaphore.withPermit {
-                                Triple(kind, id, fetchRestName(kind, id, restGuild, kord))
+                                fetchRestOutcome(kind, id, restGuild, kord)
                             }
                         }
                     }.awaitAll()
             }
 
-        val cacheable = guildId != null && guildId.value > 0UL
-        for ((kind, id, name) in results) {
-            if (name == null) continue
-            val snowflake = id.toPositiveSnowflakeOrNull() ?: continue
-            when (kind) {
+        val effectiveGuildId = guildId ?: restGuild?.id?.takeIf { it.value > 0UL }
+        val cacheable = effectiveGuildId != null && effectiveGuildId.value > 0UL
+        for (outcome in results) {
+            val name = outcome.name ?: continue
+            val snowflake = outcome.id.toPositiveSnowflakeOrNull() ?: continue
+            when (outcome.kind) {
                 RestTargetKind.User -> {
-                    state.userNames[id] = name
-                    if (cacheable && guildId != null) {
-                        metadataCache.putMemberName(guildId, snowflake, name)
+                    state.userNames[outcome.id] = name
+                    if (outcome.isGuildMember && cacheable && effectiveGuildId != null) {
+                        metadataCache.putMemberName(effectiveGuildId, snowflake, name)
                     }
                 }
 
                 RestTargetKind.Role -> {
-                    state.roleNames[id] = name
-                    if (cacheable && guildId != null) {
-                        metadataCache.putRoleName(guildId, snowflake, name)
+                    state.roleNames[outcome.id] = name
+                    if (cacheable && effectiveGuildId != null) {
+                        metadataCache.putRoleName(effectiveGuildId, snowflake, name)
                     }
                 }
 
                 RestTargetKind.Channel -> {
-                    state.channelNames[id] = name
+                    state.channelNames[outcome.id] = name
                     metadataCache.putChannelName(snowflake, name)
                 }
             }
         }
     }
 
-    private suspend fun fetchRestName(
+    private suspend fun fetchRestOutcome(
         kind: RestTargetKind,
         id: String,
         restGuild: Guild?,
         kord: Kord?,
-    ): String? {
+    ): RestLookupOutcome {
         val snowflake = id.toPositiveSnowflakeOrNull()
         if (snowflake == null) {
             logger.warn("Could not resolve {} mention {}; keeping raw token", kind.label, id)
-            return null
+            return RestLookupOutcome(kind, id, null)
         }
-        val resolved =
+        val outcome =
             try {
                 when (kind) {
-                    RestTargetKind.User -> entityPort.getRestMemberOrUserName(restGuild, kord, snowflake)
-                    RestTargetKind.Role -> entityPort.getRestRoleName(restGuild, snowflake)
-                    RestTargetKind.Channel -> entityPort.getRestChannelName(restGuild, kord, snowflake)
-                }?.takeIf { it.isNotBlank() }
+                    RestTargetKind.User -> {
+                        val resolved = entityPort.getRestUserResolution(restGuild, kord, snowflake)
+                        val validName = resolved?.displayName?.takeIf { it.isNotBlank() }
+                        RestLookupOutcome(kind, id, validName, isGuildMember = resolved?.isGuildMember == true)
+                    }
+
+                    RestTargetKind.Role -> {
+                        RestLookupOutcome(kind, id, entityPort.getRestRoleName(restGuild, snowflake)?.takeIf { it.isNotBlank() })
+                    }
+
+                    RestTargetKind.Channel -> {
+                        RestLookupOutcome(kind, id, entityPort.getRestChannelName(restGuild, kord, snowflake)?.takeIf { it.isNotBlank() })
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -508,12 +529,12 @@ open class DiscordMentionResolver(
                     id,
                     e.message ?: e::class.simpleName,
                 )
-                null
+                RestLookupOutcome(kind, id, null)
             }
-        if (resolved == null) {
+        if (outcome.name == null) {
             logger.warn("Could not resolve {} mention {}; keeping raw token", kind.label, id)
         }
-        return resolved
+        return outcome
     }
 
     private fun messageAuthorId(msg: Message): Snowflake? {
