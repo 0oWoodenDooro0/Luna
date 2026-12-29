@@ -271,13 +271,13 @@ open class DiscordMentionResolver(
         guildId: Snowflake?,
         kordSelfId: Snowflake?,
     ) {
-        val cacheable = guildId != null && guildId.value > 0UL
-        if (cacheable && guildId != null) {
+        val cacheableGuildId = guildId?.takeIf { it.value > 0UL }
+        if (cacheableGuildId != null) {
             for (idStr in state.targetUserIds) {
                 val userId = idStr.toPositiveSnowflakeOrNull() ?: continue
                 // Never overwrite a live Member.effectiveName already seeded from this slice.
                 if (userId in state.speakerNames) continue
-                val cached = metadataCache.getMemberName(guildId, userId)
+                val cached = metadataCache.getMemberName(cacheableGuildId, userId)
                 if (cached != null) {
                     state.userNames[idStr] = cached
                     state.speakerNames.putIfAbsent(userId, cached)
@@ -286,7 +286,7 @@ open class DiscordMentionResolver(
             for (idStr in state.targetRoleIds) {
                 if (idStr in state.roleNames) continue
                 val roleId = idStr.toPositiveSnowflakeOrNull() ?: continue
-                val cached = metadataCache.getRoleName(guildId, roleId)
+                val cached = metadataCache.getRoleName(cacheableGuildId, roleId)
                 if (cached != null) {
                     state.roleNames[idStr] = cached
                 }
@@ -304,8 +304,8 @@ open class DiscordMentionResolver(
             val authorId = messageAuthorId(msg) ?: continue
             if (kordSelfId != null && authorId == kordSelfId) continue
             if (authorId in state.speakerNames) continue
-            if (cacheable && guildId != null) {
-                val cached = metadataCache.getMemberName(guildId, authorId)
+            if (cacheableGuildId != null) {
+                val cached = metadataCache.getMemberName(cacheableGuildId, authorId)
                 if (cached != null) {
                     state.speakerNames[authorId] = cached
                 }
@@ -322,12 +322,12 @@ open class DiscordMentionResolver(
         cachedGuild: Guild?,
         guildId: Snowflake?,
     ) {
-        val cacheable = guildId != null && guildId.value > 0UL
+        val cacheableGuildId = guildId?.takeIf { it.value > 0UL }
 
         for (idStr in state.targetUserIds) {
             val userId = idStr.toPositiveSnowflakeOrNull() ?: continue
             val memberResolvedFromCache =
-                cacheable && guildId != null && metadataCache.getMemberName(guildId, userId) != null
+                cacheableGuildId != null && metadataCache.getMemberName(cacheableGuildId, userId) != null
             val alreadyMemberGrade = userId in state.speakerNames || memberResolvedFromCache
             if (!alreadyMemberGrade) {
                 val memberName =
@@ -336,8 +336,8 @@ open class DiscordMentionResolver(
                 if (memberName != null) {
                     state.userNames[idStr] = memberName
                     state.speakerNames.putIfAbsent(userId, memberName)
-                    if (cacheable && guildId != null) {
-                        metadataCache.putMemberName(guildId, userId, memberName)
+                    if (cacheableGuildId != null) {
+                        metadataCache.putMemberName(cacheableGuildId, userId, memberName)
                     }
                 }
             }
@@ -359,8 +359,8 @@ open class DiscordMentionResolver(
                     ?.takeIf { it.isNotBlank() }
             if (memberName != null) {
                 state.speakerNames[authorId] = memberName
-                if (cacheable && guildId != null) {
-                    metadataCache.putMemberName(guildId, authorId, memberName)
+                if (cacheableGuildId != null) {
+                    metadataCache.putMemberName(cacheableGuildId, authorId, memberName)
                 }
             }
         }
@@ -373,8 +373,8 @@ open class DiscordMentionResolver(
                     ?.takeIf { it.isNotBlank() }
             if (roleName != null) {
                 state.roleNames[idStr] = roleName
-                if (cacheable && guildId != null) {
-                    metadataCache.putRoleName(guildId, roleId, roleName)
+                if (cacheableGuildId != null) {
+                    metadataCache.putRoleName(cacheableGuildId, roleId, roleName)
                 }
             }
         }
@@ -464,23 +464,22 @@ open class DiscordMentionResolver(
                     }.awaitAll()
             }
 
-        val effectiveGuildId = guildId ?: restGuild?.id?.takeIf { it.value > 0UL }
-        val cacheable = effectiveGuildId != null && effectiveGuildId.value > 0UL
+        val cacheableGuildId = guildId?.takeIf { it.value > 0UL } ?: restGuild?.id?.takeIf { it.value > 0UL }
         for (outcome in results) {
             val name = outcome.name ?: continue
             val snowflake = outcome.id.toPositiveSnowflakeOrNull() ?: continue
             when (outcome.kind) {
                 RestTargetKind.User -> {
                     state.userNames[outcome.id] = name
-                    if (outcome.isGuildMember && cacheable && effectiveGuildId != null) {
-                        metadataCache.putMemberName(effectiveGuildId, snowflake, name)
+                    if (outcome.isGuildMember && cacheableGuildId != null) {
+                        metadataCache.putMemberName(cacheableGuildId, snowflake, name)
                     }
                 }
 
                 RestTargetKind.Role -> {
                     state.roleNames[outcome.id] = name
-                    if (cacheable && effectiveGuildId != null) {
-                        metadataCache.putRoleName(effectiveGuildId, snowflake, name)
+                    if (cacheableGuildId != null) {
+                        metadataCache.putRoleName(cacheableGuildId, snowflake, name)
                     }
                 }
 

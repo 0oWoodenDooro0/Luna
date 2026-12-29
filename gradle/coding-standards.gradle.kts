@@ -1980,6 +1980,29 @@ fun checkUnattendedDestructiveMcpTools(projectRoot: File): List<String> {
     return violations
 }
 
+fun checkNoRawKordMentionFlows(projectRoot: File): List<String> {
+    val mainRoots = findKotlinSourceRoots(projectRoot, "main")
+    val violations = mutableListOf<String>()
+    val mentionFlowRegex = Regex("""(?:\?\.|\.|::)\s*(mentionedUsers|mentionedRoles|mentionedChannels)\b""")
+
+    mainRoots.forEach { root ->
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+            val clean = stripCommentsAndStringsForParamScan(file.readText())
+            for (match in mentionFlowRegex.findAll(clean)) {
+                val lineNo = clean.take(match.range.first).count { it == '\n' } + 1
+                violations.add(
+                    "[Rule 26: no-raw-kord-mention-flows] $relPath:$lineNo: Direct access to Kord " +
+                        "'${match.groupValues[1]}' flow is forbidden in src/main (defaults to cacheWithRestFallback and " +
+                        "leaks unbounded REST calls). Use DiscordMentionResolver / DiscordMentionEntityPort cache-only " +
+                        "reads instead.",
+                )
+            }
+        }
+    }
+    return violations
+}
+
 tasks.register("lintCodingStandards") {
     group = "verification"
     description = "Enforces mechanical coding and architectural standards without compiling Kotlin sources."
@@ -2012,6 +2035,7 @@ tasks.register("lintCodingStandards") {
                 addAll(checkNoLocalSpecFiles(codingStandardsRoot))
                 addAll(checkChatterPluginTestIsolation(codingStandardsRoot))
                 addAll(checkUnattendedDestructiveMcpTools(codingStandardsRoot))
+                addAll(checkNoRawKordMentionFlows(codingStandardsRoot))
             }
 
         if (violations.isNotEmpty()) {
@@ -2020,7 +2044,7 @@ tasks.register("lintCodingStandards") {
                     violations.joinToString("\n\n"),
             )
         }
-        logger.lifecycle("lintCodingStandards: all 25 rules passed.")
+        logger.lifecycle("lintCodingStandards: all 26 rules passed.")
     }
 }
 
