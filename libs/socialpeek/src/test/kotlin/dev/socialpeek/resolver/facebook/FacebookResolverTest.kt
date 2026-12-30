@@ -539,9 +539,19 @@ class FacebookResolverTest {
                         }
                 }
 
-            assertFailsWith<CancellationException> {
-                resolver.resolve("https://www.facebook.com/share/v/159z623PwaY/?mibextid=wwXIfr", cancellingFallbackClient)
-            }
+            val (_, logs) =
+                captureLogs(FacebookResolver::class.java) {
+                    assertFailsWith<CancellationException> {
+                        resolver.resolve("https://www.facebook.com/share/v/159z623PwaY/?mibextid=wwXIfr", cancellingFallbackClient)
+                    }
+                }
+
+            val warns = warnMessages(logs)
+            assertEquals(1, warns.size, "Expected only the primary login-wall WARN, not a cancellation WARN: $warns")
+            assertFalse(
+                warns.single().contains("cancelled", ignoreCase = true),
+                "CancellationException must not be logged as WARN: ${warns.single()}",
+            )
         }
 
     @Test

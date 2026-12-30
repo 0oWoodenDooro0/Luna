@@ -199,7 +199,8 @@ class FacebookResolver : PlatformResolver {
             }
 
         val doc = Jsoup.parse(html)
-        FacebookAuthGateDetector.detectLoginWallReason(doc, cleanTargetUrl, ::isPlaceholder)?.let { reason ->
+        val metadata = FacebookAuthGateDetector.extractMetadata(doc, ::isPlaceholder)
+        FacebookAuthGateDetector.detectLoginWallReason(doc, metadata, cleanTargetUrl)?.let { reason ->
             throw FacebookLoginWallException(reason)
         }
 
@@ -211,7 +212,7 @@ class FacebookResolver : PlatformResolver {
                 null
             }
 
-        return parseHtml(doc, currentUrl, cleanTargetUrl, extractedId, oembedAuthor)
+        return parseHtml(doc, metadata, currentUrl, cleanTargetUrl, extractedId, oembedAuthor)
     }
 
     private fun isShareOrShortUrl(url: String): Boolean =
@@ -304,37 +305,24 @@ class FacebookResolver : PlatformResolver {
 
     private fun parseHtml(
         doc: Document,
+        metadata: FacebookPageMetadata,
         originalUrl: String,
         cleanUrl: String,
         fallbackId: String?,
         oembedAuthor: FacebookOEmbedAuthor? = null,
     ): PeekPost {
-        val ogTitle =
-            doc.selectFirst("meta[property=og:title]")?.attr("content")
-                ?: doc.selectFirst("meta[name=twitter:title]")?.attr("content")
-        val socialOgDescription =
-            doc.selectFirst("meta[property=og:description]")?.attr("content")
-                ?: doc.selectFirst("meta[name=twitter:description]")?.attr("content")
-        val metaDescription = doc.selectFirst("meta[name=description]")?.attr("content")
-        val ogDescription = socialOgDescription ?: metaDescription
-        val ogType = doc.selectFirst("meta[property=og:type]")?.attr("content")
-        val ogUrl = doc.selectFirst("meta[property=og:url]")?.attr("content")
-        val canonicalHref = doc.selectFirst("link[rel=canonical]")?.attr("href")
-
-        val ogImages =
-            doc
-                .select("meta[property=og:image], meta[name=twitter:image]")
-                .mapNotNull { it.attr("content").takeIf { c -> c.isNotBlank() } }
-                .distinct()
-        val ogVideo =
-            doc
-                .selectFirst("meta[property=og:video], meta[property=og:video:url], meta[property=og:video:secure_url]")
-                ?.attr("content")
-
-        val pageTitle = doc.title()
-
-        val hasMedia = ogImages.any { !isPlaceholder(it) } || !ogVideo.isNullOrBlank()
-        val hasSocialMeta = !ogTitle.isNullOrBlank() || !socialOgDescription.isNullOrBlank() || hasMedia
+        val ogTitle = metadata.ogTitle
+        val socialOgDescription = metadata.socialOgDescription
+        val metaDescription = metadata.metaDescription
+        val ogDescription = metadata.ogDescription
+        val ogType = metadata.ogType
+        val ogUrl = metadata.ogUrl
+        val canonicalHref = metadata.canonicalHref
+        val ogImages = metadata.ogImages
+        val ogVideo = metadata.ogVideo
+        val pageTitle = metadata.pageTitle
+        val hasMedia = metadata.hasMedia
+        val hasSocialMeta = metadata.hasSocialMeta
 
         // Detect not found or private
         val isEmptyOg = !hasSocialMeta && metaDescription.isNullOrBlank()

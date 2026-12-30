@@ -7,6 +7,23 @@ internal class FacebookLoginWallException(
     reason: String,
 ) : Exception(reason)
 
+internal data class FacebookPageMetadata(
+    val ogTitle: String?,
+    val socialOgDescription: String?,
+    val metaDescription: String?,
+    val ogType: String?,
+    val ogUrl: String?,
+    val canonicalHref: String?,
+    val ogImages: List<String>,
+    val ogVideo: String?,
+    val pageTitle: String,
+    val hasMedia: Boolean,
+    val hasSocialMeta: Boolean,
+) {
+    val ogDescription: String?
+        get() = socialOgDescription ?: metaDescription
+}
+
 internal object FacebookAuthGateDetector {
     private val AUTH_GATE_SEGMENTS =
         setOf(
@@ -29,6 +46,48 @@ internal object FacebookAuthGateDetector {
             "facebook - 登入或註冊",
         )
 
+    fun extractMetadata(
+        doc: Document,
+        isPlaceholder: (String) -> Boolean,
+    ): FacebookPageMetadata {
+        val ogTitle =
+            doc.selectFirst("meta[property=og:title]")?.attr("content")
+                ?: doc.selectFirst("meta[name=twitter:title]")?.attr("content")
+        val socialOgDescription =
+            doc.selectFirst("meta[property=og:description]")?.attr("content")
+                ?: doc.selectFirst("meta[name=twitter:description]")?.attr("content")
+        val metaDescription = doc.selectFirst("meta[name=description]")?.attr("content")
+        val ogType = doc.selectFirst("meta[property=og:type]")?.attr("content")
+        val ogUrl = doc.selectFirst("meta[property=og:url]")?.attr("content")
+        val canonicalHref = doc.selectFirst("link[rel=canonical]")?.attr("href")
+        val ogImages =
+            doc
+                .select("meta[property=og:image], meta[name=twitter:image]")
+                .mapNotNull { it.attr("content").takeIf { c -> c.isNotBlank() } }
+                .distinct()
+        val ogVideo =
+            doc
+                .selectFirst("meta[property=og:video], meta[property=og:video:url], meta[property=og:video:secure_url]")
+                ?.attr("content")
+        val pageTitle = doc.title()
+        val hasMedia = ogImages.any { !isPlaceholder(it) } || !ogVideo.isNullOrBlank()
+        val hasSocialMeta = !ogTitle.isNullOrBlank() || !socialOgDescription.isNullOrBlank() || hasMedia
+
+        return FacebookPageMetadata(
+            ogTitle = ogTitle,
+            socialOgDescription = socialOgDescription,
+            metaDescription = metaDescription,
+            ogType = ogType,
+            ogUrl = ogUrl,
+            canonicalHref = canonicalHref,
+            ogImages = ogImages,
+            ogVideo = ogVideo,
+            pageTitle = pageTitle,
+            hasMedia = hasMedia,
+            hasSocialMeta = hasSocialMeta,
+        )
+    }
+
     fun isAuthGateUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val parsed =
@@ -45,55 +104,33 @@ internal object FacebookAuthGateDetector {
 
     fun detectLoginWallReason(
         doc: Document,
+        metadata: FacebookPageMetadata,
         cleanUrl: String,
-        isPlaceholder: (String) -> Boolean,
     ): String? {
-        val ogUrl = doc.selectFirst("meta[property=og:url]")?.attr("content")
-        val canonicalHref = doc.selectFirst("link[rel=canonical]")?.attr("href")
-
         if (isAuthGateUrl(cleanUrl)) {
             return "Redirected to Facebook auth gate: $cleanUrl"
         }
-        if (isAuthGateUrl(ogUrl)) {
-            return "Facebook og:url points to auth gate: $ogUrl"
+        if (isAuthGateUrl(metadata.ogUrl)) {
+            return "Facebook og:url points to auth gate: ${metadata.ogUrl}"
         }
-        if (isAuthGateUrl(canonicalHref)) {
-            return "Facebook canonical URL points to auth gate: $canonicalHref"
-        }
-
-        val ogTitle =
-            doc.selectFirst("meta[property=og:title]")?.attr("content")
-                ?: doc.selectFirst("meta[name=twitter:title]")?.attr("content")
-        val socialOgDescription =
-            doc.selectFirst("meta[property=og:description]")?.attr("content")
-                ?: doc.selectFirst("meta[name=twitter:description]")?.attr("content")
-        val ogVideo =
-            doc
-                .selectFirst("meta[property=og:video], meta[property=og:video:url], meta[property=og:video:secure_url]")
-                ?.attr("content")
-        val hasRealImage =
-            doc
-                .select("meta[property=og:image], meta[name=twitter:image]")
-                .mapNotNull { it.attr("content").takeIf { c -> c.isNotBlank() } }
-                .any { !isPlaceholder(it) }
-        val hasMedia = hasRealImage || !ogVideo.isNullOrBlank()
-        val hasSocialMeta = !ogTitle.isNullOrBlank() || !socialOgDescription.isNullOrBlank() || hasMedia
-
-        val normalizedOgTitle = ogTitle?.trim()?.lowercase()
-        if (normalizedOgTitle != null && normalizedOgTitle in LOGIN_EXACT_TITLES && !hasMedia) {
-            return "Facebook returned login-wall og:title: $ogTitle"
+        if (isAuthGateUrl(metadata.canonicalHref)) {
+            return "Facebook canonical URL points to auth gate: ${metadata.canonicalHref}"
         }
 
-        if (!hasSocialMeta) {
-            val pageTitle = doc.title()
-            val normalizedPageTitle = pageTitle.trim().lowercase()
+        val normalizedOgTitle = metadata.ogTitle?.trim()?.lowercase()
+        if (normalizedOgTitle != null && normalizedOgTitle in LOGIN_EXACT_TITLES && !metadata.hasMedia) {
+            return "Facebook returned login-wall og:title: ${metadata.ogTitle}"
+        }
+
+        if (!metadata.hasSocialMeta) {
+            val normalizedPageTitle = metadata.pageTitle.trim().lowercase()
             val hasLoginTitle =
                 normalizedPageTitle in LOGIN_EXACT_TITLES ||
                     normalizedPageTitle.contains("log in") ||
                     normalizedPageTitle.contains("登入")
             val hasLoginForm = doc.selectFirst("#login_form, form[action*=/login]") != null
             if (hasLoginTitle || hasLoginForm) {
-                return "Facebook returned login-wall page (title='$pageTitle')"
+                return "Facebook returned login-wall page (title='${metadata.pageTitle}')"
             }
         }
 
