@@ -1,12 +1,17 @@
 package dev.socialpeek.resolver.facebook
 
+import dev.socialpeek.captureLogs
 import dev.socialpeek.exception.PostNotFoundException
 import dev.socialpeek.model.Media
 import dev.socialpeek.model.Platform
+import dev.socialpeek.network.KtorSocialPeekHttpClient
+import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.test.createMockHttpClient
 import dev.socialpeek.test.htmlResponse
+import dev.socialpeek.warnMessages
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlin.test.*
 
@@ -59,6 +64,10 @@ class FacebookResolverTest {
     fun `extractPostId should extract correct IDs from diverse Facebook URL formats`() {
         assertEquals("pfbid02517vL7rZ9k", resolver.extractPostId("https://www.facebook.com/zuck/posts/pfbid02517vL7rZ9k"))
         assertEquals("10159496668744991", resolver.extractPostId("https://www.facebook.com/Meta/posts/10159496668744991"))
+        assertEquals(
+            "1240688981616191",
+            resolver.extractPostId("https://www.facebook.com/secondaryleagueoflegends/posts/%E6%A5%B5%E8%87%B4%E7%89%A9%E7%A9%BF/1240688981616191/"),
+        )
         assertEquals("10153231379946729", resolver.extractPostId("https://www.facebook.com/watch/?v=10153231379946729"))
         assertEquals("10153231379946729", resolver.extractPostId("https://www.facebook.com/reel/10153231379946729"))
         assertEquals("10153231379946729", resolver.extractPostId("https://www.facebook.com/photo.php?fbid=10153231379946729"))
@@ -308,5 +317,282 @@ class FacebookResolverTest {
             assertFailsWith<PostNotFoundException> {
                 resolver.resolve("https://www.facebook.com/private/posts/123456", client)
             }
+        }
+
+    @Test
+    fun `resolve should throw PostNotFoundException when share link redirects to Facebook login page with meta description`() =
+        runTest {
+            val loginPageHtml =
+                """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <link rel="canonical" href="https://www.facebook.com/login" />
+                    <meta name="description" content="Log into Facebook to start sharing and connecting with your friends, family, and people you know." />
+                    <title>Log into Facebook</title>
+                </head>
+                <body></body>
+                </html>
+                """.trimIndent()
+
+            val client =
+                createMockHttpClient { request ->
+                    when (request.url.encodedPath) {
+                        "/share/v/159z623PwaY/" -> {
+                            respond(
+                                content = "",
+                                status = HttpStatusCode.Found,
+                                headers =
+                                    headersOf(
+                                        HttpHeaders.Location,
+                                        "https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fstory.php%3Fstory_fbid%3D2658491344595356",
+                                    ),
+                            )
+                        }
+
+                        else -> {
+                            htmlResponse(loginPageHtml)
+                        }
+                    }
+                }
+
+            assertFailsWith<PostNotFoundException> {
+                resolver.resolve("https://www.facebook.com/share/v/159z623PwaY/?mibextid=wwXIfr", client)
+            }
+        }
+
+    @Test
+    fun `resolve should retry with Discordbot UA and log WARN when primary crawler hits login redirect`() =
+        runTest {
+            val loginPageHtml =
+                """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <link rel="canonical" href="https://www.facebook.com/login" />
+                    <meta name="description" content="Log into Facebook to start sharing and connecting with your friends, family, and people you know." />
+                    <title>Log into Facebook</title>
+                </head>
+                <body></body>
+                </html>
+                """.trimIndent()
+
+            val discordBotHtml =
+                """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <title>極致物穿流福利熊，滿血就是斬殺線！ - League of Legends : 中二英雄联盟 | Facebook</title>
+                    <meta property="og:type" content="video.other" />
+                    <meta property="og:title" content="League of Legends : 中二英雄联盟" />
+                    <meta property="og:description" content="極致物穿流福利熊，滿血就是斬殺線！" />
+                    <meta property="og:url" content="https://www.facebook.com/secondaryleagueoflegends/posts/%E6%A5%B5%E8%87%B4%E7%89%A9%E7%A9%BF%E6%B5%81%E7%A6%8F%E5%88%A9%E7%86%8A%E6%BB%BF%E8%A1%80%E5%B0%B1%E6%98%AF%E6%96%AC%E6%AE%BA%E7%B7%9A/1240688981616191/" />
+                    <meta property="og:image" content="https://scontent-sea5-1.xx.fbcdn.net/v/t15.5256-10/thumb.jpg" />
+                </head>
+                </html>
+                """.trimIndent()
+
+            val seenUserAgents = mutableListOf<String>()
+            val client =
+                createMockHttpClient { request ->
+                    val ua = request.headers[HttpHeaders.UserAgent].orEmpty()
+                    seenUserAgents.add(ua)
+                    if (ua.contains("Discordbot")) {
+                        htmlResponse(discordBotHtml)
+                    } else if (request.url.encodedPath == "/share/v/159z623PwaY/") {
+                        respond(
+                            content = "",
+                            status = HttpStatusCode.Found,
+                            headers =
+                                headersOf(
+                                    HttpHeaders.Location,
+                                    "https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fstory.php%3Fstory_fbid%3D2658491344595356",
+                                ),
+                        )
+                    } else {
+                        htmlResponse(loginPageHtml)
+                    }
+                }
+
+            val shareUrl = "https://www.facebook.com/share/v/159z623PwaY/?mibextid=wwXIfr"
+            val (post, logs) =
+                captureLogs(FacebookResolver::class.java) {
+                    resolver.resolve(shareUrl, client)
+                }
+
+            assertEquals("1240688981616191", post.id)
+            assertEquals("League of Legends : 中二英雄联盟", post.author.displayName)
+            assertEquals("secondaryleagueoflegends", post.author.username)
+            assertEquals("極致物穿流福利熊，滿血就是斬殺線！", post.content)
+            assertFalse(post.cleanUrl.contains("/login"), "cleanUrl must never resolve to Facebook login page: ${post.cleanUrl}")
+            assertTrue(
+                post.cleanUrl.startsWith("https://www.facebook.com/secondaryleagueoflegends/posts/"),
+                "Expected canonical post cleanUrl, got: ${post.cleanUrl}",
+            )
+            assertEquals(1, post.media.size)
+            assertTrue(
+                seenUserAgents.any { it == KtorSocialPeekHttpClient.BOT_USER_AGENT },
+                "Expected fallback request with Discordbot UA, saw: $seenUserAgents",
+            )
+            val warns = warnMessages(logs)
+            assertEquals(1, warns.size, "Expected one WARN when degrading to Discordbot UA, got: $warns")
+            assertTrue(warns.single().contains(shareUrl), "Expected share URL in WARN log: ${warns.single()}")
+        }
+
+    @Test
+    fun `resolve should reject login page without canonical tag when only meta description is present`() =
+        runTest {
+            val loginHtmlNoCanonical =
+                """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <meta name="description" content="Log into Facebook to start sharing and connecting with your friends, family, and people you know." />
+                    <title>Log into Facebook</title>
+                </head>
+                <body></body>
+                </html>
+                """.trimIndent()
+
+            val client =
+                createMockHttpClient {
+                    htmlResponse(loginHtmlNoCanonical)
+                }
+
+            assertFailsWith<PostNotFoundException> {
+                resolver.resolve("https://www.facebook.com/story.php?story_fbid=2658491344595356&id=100070253015850", client)
+            }
+        }
+
+    @Test
+    fun `resolve should reject checkpoint redirect auth gate`() =
+        runTest {
+            val client =
+                createMockHttpClient { request ->
+                    if (request.url.encodedPath == "/share/p/check123/") {
+                        respond(
+                            content = "",
+                            status = HttpStatusCode.Found,
+                            headers = headersOf(HttpHeaders.Location, "https://www.facebook.com/checkpoint/123456"),
+                        )
+                    } else {
+                        htmlResponse("<html><head><title>Security Check</title><meta name=\"description\" content=\"Verify\" /></head></html>")
+                    }
+                }
+
+            assertFailsWith<PostNotFoundException> {
+                resolver.resolve("https://www.facebook.com/share/p/check123/", client)
+            }
+        }
+
+    @Test
+    fun `resolve should not reject real post whose title contains login keyword`() =
+        runTest {
+            val postHtml =
+                """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <title>新版本登入送好禮 | Facebook</title>
+                    <meta property="og:title" content="GamePage - 新版本登入送好禮 | Facebook" />
+                    <meta property="og:description" content="活動詳情請見貼文" />
+                    <meta property="og:url" content="https://www.facebook.com/gamepage/posts/987654" />
+                </head>
+                </html>
+                """.trimIndent()
+
+            val client =
+                createMockHttpClient {
+                    htmlResponse(postHtml)
+                }
+
+            val post = resolver.resolve("https://www.facebook.com/gamepage/posts/987654", client)
+            assertEquals("987654", post.id)
+            assertEquals("GamePage", post.author.displayName)
+            assertEquals("新版本登入送好禮", post.title)
+            assertEquals("活動詳情請見貼文", post.content)
+        }
+
+    @Test
+    fun `resolve should rethrow CancellationException during Discordbot fallback without logging WARN for cancellation`() =
+        runTest {
+            val cancellingFallbackClient =
+                object : SocialPeekHttpClient {
+                    override suspend fun get(
+                        url: String,
+                        headers: Map<String, String>,
+                    ): String {
+                        if (headers[HttpHeaders.UserAgent] == KtorSocialPeekHttpClient.BOT_USER_AGENT) {
+                            throw CancellationException("fallback cancelled")
+                        }
+                        return """<html><head><title>Log into Facebook</title><link rel="canonical" href="https://www.facebook.com/login" /></head></html>"""
+                    }
+
+                    override suspend fun resolveFinalUrl(
+                        url: String,
+                        headers: Map<String, String>,
+                    ): String =
+                        if (headers[HttpHeaders.UserAgent] == KtorSocialPeekHttpClient.BOT_USER_AGENT) {
+                            throw CancellationException("fallback redirect cancelled")
+                        } else {
+                            "https://www.facebook.com/login/?next=$url"
+                        }
+                }
+
+            val (_, logs) =
+                captureLogs(FacebookResolver::class.java) {
+                    assertFailsWith<CancellationException> {
+                        resolver.resolve("https://www.facebook.com/share/v/159z623PwaY/?mibextid=wwXIfr", cancellingFallbackClient)
+                    }
+                }
+
+            val warns = warnMessages(logs)
+            assertEquals(1, warns.size, "Expected only the primary login-wall WARN, not a cancellation WARN: $warns")
+            assertFalse(
+                warns.single().contains("cancelled", ignoreCase = true),
+                "CancellationException must not be logged as WARN: ${warns.single()}",
+            )
+        }
+
+    @Test
+    fun `resolve should retry with Discordbot UA when direct post returns login-wall HTML without redirect`() =
+        runTest {
+            val loginHtml =
+                """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <link rel="canonical" href="https://www.facebook.com/login" />
+                    <meta name="description" content="Log into Facebook to start sharing and connecting with your friends, family, and people you know." />
+                    <title>Log into Facebook</title>
+                </head>
+                </html>
+                """.trimIndent()
+            val validHtml =
+                """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <meta property="og:title" content="Meta | Facebook" />
+                    <meta property="og:description" content="Public post content" />
+                    <meta property="og:url" content="https://www.facebook.com/Meta/posts/998877" />
+                </head>
+                </html>
+                """.trimIndent()
+
+            val client =
+                createMockHttpClient { request ->
+                    if (request.headers[HttpHeaders.UserAgent] == KtorSocialPeekHttpClient.BOT_USER_AGENT) {
+                        htmlResponse(validHtml)
+                    } else {
+                        htmlResponse(loginHtml)
+                    }
+                }
+
+            val post = resolver.resolve("https://www.facebook.com/Meta/posts/998877", client)
+            assertEquals("998877", post.id)
+            assertEquals("Meta", post.author.displayName)
+            assertEquals("Public post content", post.content)
+            assertEquals("https://www.facebook.com/Meta/posts/998877/", post.cleanUrl)
         }
 }

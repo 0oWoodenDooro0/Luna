@@ -2,6 +2,7 @@ package dev.socialpeek.resolver.facebook
 
 import dev.socialpeek.exception.PostNotFoundException
 import dev.socialpeek.model.*
+import dev.socialpeek.network.KtorSocialPeekHttpClient
 import dev.socialpeek.network.SocialPeekHttpClient
 import dev.socialpeek.resolver.PlatformResolver
 import dev.socialpeek.util.UrlSanitizer
@@ -23,6 +24,12 @@ class FacebookResolver : PlatformResolver {
                 HttpHeaders.AcceptLanguage to "en-US,en;q=0.9",
             )
 
+        internal val DISCORD_BOT_HEADERS =
+            mapOf(
+                HttpHeaders.UserAgent to KtorSocialPeekHttpClient.BOT_USER_AGENT,
+                HttpHeaders.AcceptLanguage to "en-US,en;q=0.9",
+            )
+
         private val FB_DOMAINS =
             setOf(
                 "facebook.com",
@@ -38,7 +45,7 @@ class FacebookResolver : PlatformResolver {
 
         private val POST_PATH_REGEX =
             Regex(
-                """/(?:[^/]+/)?posts/([a-zA-Z0-9_.-]+)""",
+                """/(?:[^/]+/)?posts/(?:[^/]+/)?([a-zA-Z0-9_.-]+)(?:/|$)""",
                 RegexOption.IGNORE_CASE,
             )
         private val REEL_PATH_REGEX =
@@ -74,27 +81,6 @@ class FacebookResolver : PlatformResolver {
         private val FB_SHORT_REGEX =
             Regex(
                 """^https?://(?:www\.)?fb\.(?:com|me)/([a-zA-Z0-9_.-]+)""",
-                RegexOption.IGNORE_CASE,
-            )
-
-        private val METRIC_VIEWS_REGEX =
-            Regex(
-                """([\d,.]+[KMBkmb萬億]?)\s*(?:views|觀看|次觀看)""",
-                RegexOption.IGNORE_CASE,
-            )
-        private val METRIC_REACTIONS_REGEX =
-            Regex(
-                """([\d,.]+[KMBkmb萬億]?)\s*(?:reactions|likes|個心情|個讚|讚)""",
-                RegexOption.IGNORE_CASE,
-            )
-        private val METRIC_COMMENTS_REGEX =
-            Regex(
-                """([\d,.]+[KMBkmb萬億]?)\s*(?:comments|則留言|留言)""",
-                RegexOption.IGNORE_CASE,
-            )
-        private val METRIC_SHARES_REGEX =
-            Regex(
-                """([\d,.]+[KMBkmb萬億]?)\s*(?:shares|次分享|分享)""",
                 RegexOption.IGNORE_CASE,
             )
 
@@ -154,6 +140,26 @@ class FacebookResolver : PlatformResolver {
     override suspend fun resolve(
         url: String,
         client: SocialPeekHttpClient,
+    ): PeekPost =
+        try {
+            resolveWithHeaders(url, client, FACEBOOK_HEADERS)
+        } catch (e: FacebookLoginWallException) {
+            logger.warn(
+                "Facebook primary crawler hit login wall for '{}', retrying with Discordbot User-Agent (reason={})",
+                url,
+                e.message ?: "login wall",
+            )
+            try {
+                resolveWithHeaders(url, client, DISCORD_BOT_HEADERS)
+            } catch (fallbackEx: FacebookLoginWallException) {
+                throw PostNotFoundException(url, fallbackEx.message ?: "Facebook post requires login or is unavailable")
+            }
+        }
+
+    private suspend fun resolveWithHeaders(
+        url: String,
+        client: SocialPeekHttpClient,
+        headers: Map<String, String>,
     ): PeekPost {
         var currentUrl = url
 
@@ -161,7 +167,7 @@ class FacebookResolver : PlatformResolver {
         if (isShareOrShortUrl(url)) {
             currentUrl =
                 try {
-                    client.resolveFinalUrl(url, FACEBOOK_HEADERS)
+                    client.resolveFinalUrl(url, headers)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -176,11 +182,14 @@ class FacebookResolver : PlatformResolver {
         }
 
         val cleanTargetUrl = UrlSanitizer.clean(currentUrl, Platform.FACEBOOK)
+        if (FacebookAuthGateDetector.isAuthGateUrl(currentUrl) || FacebookAuthGateDetector.isAuthGateUrl(cleanTargetUrl)) {
+            throw FacebookLoginWallException("Redirected to Facebook auth gate: $cleanTargetUrl")
+        }
         val extractedId = extractPostId(currentUrl) ?: extractPostId(cleanTargetUrl)
 
         val html =
             try {
-                client.get(cleanTargetUrl, FACEBOOK_HEADERS)
+                client.get(cleanTargetUrl, headers)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PostNotFoundException) {
@@ -190,15 +199,20 @@ class FacebookResolver : PlatformResolver {
             }
 
         val doc = Jsoup.parse(html)
+        val metadata = FacebookAuthGateDetector.extractMetadata(doc, ::isPlaceholder)
+        FacebookAuthGateDetector.detectLoginWallReason(doc, metadata, cleanTargetUrl)?.let { reason ->
+            throw FacebookLoginWallException(reason)
+        }
+
         val oembedUrl = doc.selectFirst("link[rel=alternate][type='application/json+oembed']")?.attr("href")
         val oembedAuthor =
             if (!oembedUrl.isNullOrBlank()) {
-                FacebookOEmbedClient.fetchAuthor(client, oembedUrl, FACEBOOK_HEADERS, ::extractUsernameFromUrl)
+                FacebookOEmbedClient.fetchAuthor(client, oembedUrl, headers, ::extractUsernameFromUrl)
             } else {
                 null
             }
 
-        return parseHtml(doc, currentUrl, cleanTargetUrl, extractedId, oembedAuthor)
+        return parseHtml(doc, metadata, currentUrl, cleanTargetUrl, extractedId, oembedAuthor)
     }
 
     private fun isShareOrShortUrl(url: String): Boolean =
@@ -291,44 +305,32 @@ class FacebookResolver : PlatformResolver {
 
     private fun parseHtml(
         doc: Document,
+        metadata: FacebookPageMetadata,
         originalUrl: String,
         cleanUrl: String,
         fallbackId: String?,
         oembedAuthor: FacebookOEmbedAuthor? = null,
     ): PeekPost {
-        val ogTitle =
-            doc.selectFirst("meta[property=og:title]")?.attr("content")
-                ?: doc.selectFirst("meta[name=twitter:title]")?.attr("content")
-        val ogDescription =
-            doc.selectFirst("meta[property=og:description]")?.attr("content")
-                ?: doc.selectFirst("meta[name=description]")?.attr("content")
-        val ogType = doc.selectFirst("meta[property=og:type]")?.attr("content")
-        val ogUrl = doc.selectFirst("meta[property=og:url]")?.attr("content")
-        val canonicalHref = doc.selectFirst("link[rel=canonical]")?.attr("href")
-
-        val ogImages =
-            doc
-                .select("meta[property=og:image], meta[name=twitter:image]")
-                .mapNotNull { it.attr("content").takeIf { c -> c.isNotBlank() } }
-                .distinct()
-        val ogVideo =
-            doc
-                .selectFirst("meta[property=og:video], meta[property=og:video:url], meta[property=og:video:secure_url]")
-                ?.attr("content")
-
-        val pageTitle = doc.title()
+        val ogTitle = metadata.ogTitle
+        val socialOgDescription = metadata.socialOgDescription
+        val metaDescription = metadata.metaDescription
+        val ogDescription = metadata.ogDescription
+        val ogType = metadata.ogType
+        val ogUrl = metadata.ogUrl
+        val canonicalHref = metadata.canonicalHref
+        val ogImages = metadata.ogImages
+        val ogVideo = metadata.ogVideo
+        val pageTitle = metadata.pageTitle
+        val hasMedia = metadata.hasMedia
+        val hasSocialMeta = metadata.hasSocialMeta
 
         // Detect not found or private
-        val isEmptyOg = ogTitle.isNullOrBlank() && ogDescription.isNullOrBlank() && ogImages.isEmpty()
+        val isEmptyOg = !hasSocialMeta && metaDescription.isNullOrBlank()
         val isGenericTitle =
             (ogTitle.equals("Facebook", ignoreCase = true) || pageTitle.equals("Facebook", ignoreCase = true)) &&
-                ogDescription.isNullOrBlank() && ogImages.isEmpty()
-        val isLoginBlocked =
-            pageTitle.contains("Log in", ignoreCase = true) ||
-                pageTitle.contains("Log In", ignoreCase = true) ||
-                pageTitle.contains("登入")
+                socialOgDescription.isNullOrBlank() && !hasMedia
 
-        if (isEmptyOg || isGenericTitle || (isLoginBlocked && isEmptyOg)) {
+        if (isEmptyOg || isGenericTitle) {
             throw PostNotFoundException(originalUrl, "Facebook post not found, private, or removed")
         }
 
@@ -341,9 +343,17 @@ class FacebookResolver : PlatformResolver {
 
         val finalCleanUrl =
             when {
-                !ogUrl.isNullOrBlank() && !ogUrl.contains("/share/") -> UrlSanitizer.clean(ogUrl, Platform.FACEBOOK)
-                !canonicalHref.isNullOrBlank() && !canonicalHref.contains("/share/") -> UrlSanitizer.clean(canonicalHref, Platform.FACEBOOK)
-                else -> cleanUrl
+                !ogUrl.isNullOrBlank() && !ogUrl.contains("/share/") && !FacebookAuthGateDetector.isAuthGateUrl(ogUrl) -> {
+                    UrlSanitizer.clean(ogUrl, Platform.FACEBOOK)
+                }
+
+                !canonicalHref.isNullOrBlank() && !canonicalHref.contains("/share/") && !FacebookAuthGateDetector.isAuthGateUrl(canonicalHref) -> {
+                    UrlSanitizer.clean(canonicalHref, Platform.FACEBOOK)
+                }
+
+                else -> {
+                    cleanUrl
+                }
             }
 
         // Author & Title extraction
@@ -372,7 +382,7 @@ class FacebookResolver : PlatformResolver {
 
         // Metrics
         val metricsText = "$ogTitle ${ogDescription.orEmpty()}"
-        val metrics = parseMetrics(metricsText)
+        val metrics = FacebookMetricsParser.parse(metricsText)
 
         // Media
         val mediaList = mutableListOf<Media>()
@@ -505,62 +515,5 @@ class FacebookResolver : PlatformResolver {
             (lower.contains("static.xx.fbcdn.net/rsrc.php") && lower.endsWith(".gif")) ||
             lower.contains("blank.gif") ||
             lower.contains("spacer.gif")
-    }
-
-    private fun parseMetrics(text: String): Metrics? {
-        val views =
-            METRIC_VIEWS_REGEX
-                .find(text)
-                ?.groupValues
-                ?.get(1)
-                ?.let { parseMetricNumber(it) }
-        val reactions =
-            METRIC_REACTIONS_REGEX
-                .find(text)
-                ?.groupValues
-                ?.get(1)
-                ?.let { parseMetricNumber(it) }
-        val comments =
-            METRIC_COMMENTS_REGEX
-                .find(text)
-                ?.groupValues
-                ?.get(1)
-                ?.let { parseMetricNumber(it) }
-        val shares =
-            METRIC_SHARES_REGEX
-                .find(text)
-                ?.groupValues
-                ?.get(1)
-                ?.let { parseMetricNumber(it) }
-
-        if (views == null && reactions == null && comments == null && shares == null) {
-            return null
-        }
-
-        return Metrics(
-            views = views,
-            likes = reactions,
-            comments = comments,
-            reposts = shares,
-        )
-    }
-
-    private fun parseMetricNumber(raw: String): Long? {
-        val cleaned = raw.replace(",", "").trim()
-        val lower = cleaned.lowercase()
-
-        val multiplier =
-            when {
-                lower.endsWith("b") -> 1_000_000_000.0
-                lower.endsWith("m") -> 1_000_000.0
-                lower.endsWith("k") -> 1_000.0
-                lower.endsWith("億") -> 100_000_000.0
-                lower.endsWith("萬") -> 10_000.0
-                else -> 1.0
-            }
-
-        val numStr = cleaned.filter { it.isDigit() || it == '.' }
-        val value = numStr.toDoubleOrNull() ?: return null
-        return (value * multiplier).toLong()
     }
 }
