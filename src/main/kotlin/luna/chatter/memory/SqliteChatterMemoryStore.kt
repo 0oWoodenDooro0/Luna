@@ -64,29 +64,7 @@ class SqliteChatterMemoryStore(
 
     override suspend fun getCursor(channelId: String): ChatterMemoryCursor? =
         sqlite.read {
-            val conn = jdbcConnection()
-            conn
-                .prepareStatement(
-                    """
-                    SELECT channel_id, guild_id, last_summarized_message_id, updated_at
-                    FROM chatter_memory_cursors
-                    WHERE channel_id = ?
-                    """.trimIndent(),
-                ).use { ps ->
-                    ps.setString(1, channelId)
-                    ps.executeQuery().use { rs ->
-                        if (rs.next()) {
-                            ChatterMemoryCursor(
-                                channelId = rs.getString("channel_id"),
-                                guildId = rs.getString("guild_id"),
-                                lastSummarizedMessageId = rs.getString("last_summarized_message_id"),
-                                updatedAt = rs.getLong("updated_at"),
-                            )
-                        } else {
-                            null
-                        }
-                    }
-                }
+            SqliteMemorySearchHelper.getCursor(jdbcConnection(), channelId)
         }
 
     override suspend fun upsertCursor(
@@ -309,16 +287,16 @@ class SqliteChatterMemoryStore(
                 scoreCutoff = scoreCutoff,
                 updateLastAccessed = updateLastAccessed,
             )
-        val executeSearch: JdbcTransaction.() -> List<ChatterMemorySearchHit> = {
+        val runSearch: JdbcTransaction.(() -> Unit) -> List<ChatterMemorySearchHit> = { onHeatUpdated ->
             SqliteChatterMemoryBatchHelper.executeHybridSearch(
                 conn = jdbcConnection(),
                 now = clock.millis(),
                 config = searchConfig,
                 params = params,
-                onHeatUpdated = { heatMutationVersion.incrementAndGet() },
+                onHeatUpdated = onHeatUpdated,
             )
         }
-        return if (updateLastAccessed) sqlite.write(executeSearch) else sqlite.read(executeSearch)
+        return if (updateLastAccessed) writeTrackingHeat(runSearch) else sqlite.read { runSearch {} }
     }
 
     override suspend fun insertUnderstanding(
@@ -551,16 +529,23 @@ class SqliteChatterMemoryStore(
         if (request.limit <= 0 && (!request.includeTargetUserContext || request.targetUserId.isNullOrBlank())) {
             return AgenticMemoryRetrievalResult()
         }
-        return sqlite.write {
+        return writeTrackingHeat { onHeatUpdated ->
             SqliteChatterMemoryBatchHelper.retrieveForTool(
                 conn = jdbcConnection(),
                 now = clock.millis(),
                 config = searchConfig,
                 request = request,
-                onHeatUpdated = { heatMutationVersion.incrementAndGet() },
+                onHeatUpdated = onHeatUpdated,
                 logger = logger,
             )
         }
+    }
+
+    private suspend fun <T> writeTrackingHeat(block: JdbcTransaction.(() -> Unit) -> T): T {
+        var heatUpdated = false
+        val result = sqlite.write { block { heatUpdated = true } }
+        if (heatUpdated) heatMutationVersion.incrementAndGet()
+        return result
     }
 
     override suspend fun loadUnderstandingPatchState(
@@ -568,7 +553,7 @@ class SqliteChatterMemoryStore(
         speakerIds: Collection<String>,
     ): UnderstandingPatchState =
         sqlite.read {
-            SqliteChatterMemoryBatchHelper.loadUnderstandingPatchState(jdbcConnection(), guildId, speakerIds, clock.millis(), logger)
+            SqliteChatterMemoryBatchHelper.loadUnderstandingPatchState(jdbcConnection(), guildId, speakerIds, clock.millis())
         }
 
     override suspend fun applyUnderstandingAndRelationshipPatch(
@@ -586,7 +571,6 @@ class SqliteChatterMemoryStore(
                 relationshipUpdates = relationshipUpdates,
                 now = clock.millis(),
                 caps = caps,
-                logger = logger,
             )
         }
     }

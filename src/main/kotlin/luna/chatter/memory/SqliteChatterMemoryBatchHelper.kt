@@ -120,21 +120,12 @@ internal object SqliteChatterMemoryBatchHelper {
         now: Long,
         logger: Logger,
     ): PreInjectionState {
-        val effectiveNow = request.nowMs ?: now
         val relationships =
             if (request.relationshipUserIds.isEmpty()) {
                 emptyMap()
             } else {
-                runCatching {
-                    SqliteUserRelationshipHelper.list(conn, request.guildId, request.relationshipUserIds, effectiveNow)
-                }.getOrElse { ex ->
-                    if (ex is CancellationException) throw ex
-                    logger.warn(
-                        "UnderstandingPreInjector failed open during UserRelationship lookup (guildId={}): {}",
-                        request.guildId,
-                        ex.message,
-                    )
-                    emptyMap()
+                failOpen(emptyMap(), logger, "UnderstandingPreInjector failed open during UserRelationship lookup (guildId=${request.guildId})") {
+                    SqliteUserRelationshipHelper.list(conn, request.guildId, request.relationshipUserIds, now)
                 }
             }
 
@@ -147,30 +138,14 @@ internal object SqliteChatterMemoryBatchHelper {
         val userCoreFacts =
             request.speakers.associate { speaker ->
                 val facts =
-                    runCatching {
+                    failOpen(emptyList(), logger, "UnderstandingPreInjector failed open during user ltm_facts lookup (guildId=${request.guildId})") {
                         SqliteLtmFactHelper.listUser(conn, request.guildId, speaker.userId, speaker.coreFactLimit)
-                    }.getOrElse { ex ->
-                        if (ex is CancellationException) throw ex
-                        logger.warn(
-                            "UnderstandingPreInjector failed open during user ltm_facts lookup (guildId={}): {}",
-                            request.guildId,
-                            ex.message,
-                        )
-                        emptyList()
                     }
                 speaker.userId to facts
             }
         val guildCoreFacts =
-            runCatching {
+            failOpen(emptyList(), logger, "UnderstandingPreInjector failed open during guild ltm_facts lookup (guildId=${request.guildId})") {
                 SqliteLtmFactHelper.listGuild(conn, request.guildId, request.guildCoreFactLimit)
-            }.getOrElse { ex ->
-                if (ex is CancellationException) throw ex
-                logger.warn(
-                    "UnderstandingPreInjector failed open during guild ltm_facts lookup (guildId={}): {}",
-                    request.guildId,
-                    ex.message,
-                )
-                emptyList()
             }
 
         return PreInjectionState(
@@ -232,39 +207,29 @@ internal object SqliteChatterMemoryBatchHelper {
         }
 
         val userUnderstandings =
-            runCatching {
+            failOpen(
+                emptyList(),
+                logger,
+                "Social Understanding lookup failed open in search_long_term_memory (guildId=${request.guildId}, targetUserId=$targetUid)",
+            ) {
                 val loaded = SqliteSocialUnderstandingHelper.listUser(conn, request.guildId, targetUid, request.maxUserUnderstandings)
                 if (loaded.isNotEmpty()) {
                     SqliteSocialUnderstandingHelper.touch(conn, request.guildId, loaded.map { it.id }, now)
                 }
                 loaded
-            }.getOrElse { ex ->
-                if (ex is CancellationException) throw ex
-                logger.warn(
-                    "Social Understanding lookup failed open in search_long_term_memory (guildId={}, targetUserId={}): {}",
-                    request.guildId,
-                    targetUid,
-                    ex.message,
-                )
-                emptyList()
             }
 
         val userLtmFacts =
-            runCatching {
+            failOpen(
+                emptyList(),
+                logger,
+                "Core Fact lookup failed open in search_long_term_memory (guildId=${request.guildId}, targetUserId=$targetUid)",
+            ) {
                 val loaded = SqliteLtmFactHelper.listUser(conn, request.guildId, targetUid, request.maxUserLtmFacts)
                 if (loaded.isNotEmpty()) {
                     SqliteLtmFactHelper.touch(conn, request.guildId, loaded.map { it.id }, now)
                 }
                 loaded
-            }.getOrElse { ex ->
-                if (ex is CancellationException) throw ex
-                logger.warn(
-                    "Core Fact lookup failed open in search_long_term_memory (guildId={}, targetUserId={}): {}",
-                    request.guildId,
-                    targetUid,
-                    ex.message,
-                )
-                emptyList()
             }
 
         return AgenticMemoryRetrievalResult(
@@ -279,7 +244,6 @@ internal object SqliteChatterMemoryBatchHelper {
         guildId: String,
         speakerIds: Collection<String>,
         now: Long,
-        logger: Logger,
     ): UnderstandingPatchState {
         val userUnderstandings = SqliteSocialUnderstandingHelper.listUsers(conn, guildId, speakerIds)
         val guildUnderstandings = SqliteSocialUnderstandingHelper.listGuild(conn, guildId, Int.MAX_VALUE)
@@ -292,7 +256,6 @@ internal object SqliteChatterMemoryBatchHelper {
                     SqliteUserRelationshipHelper.list(conn, guildId, speakerIds, now)
                 }.getOrElse { ex ->
                     if (ex is CancellationException) throw ex
-                    logger.warn("Failed to load UserRelationships for guild {} (failing open): {}", guildId, ex.message)
                     relationshipLoadError = ex.message ?: ex::class.simpleName
                     emptyMap()
                 }
@@ -312,10 +275,10 @@ internal object SqliteChatterMemoryBatchHelper {
         relationshipUpdates: List<RelationshipUpdatePatch>,
         now: Long,
         caps: UnderstandingCaps,
-        logger: Logger,
     ): UnderstandingPatchApplyResult {
         var understandingError: String? = null
         if (understandingMutations.isNotEmpty()) {
+            conn.createStatement().use { it.execute("SAVEPOINT sp_understanding_mutations") }
             runCatching {
                 SqliteSocialUnderstandingHelper.applyMutations(
                     conn = conn,
@@ -324,9 +287,16 @@ internal object SqliteChatterMemoryBatchHelper {
                     maxPerUser = caps.maxPerUser,
                     maxPerGuild = caps.maxPerGuild,
                 )
+            }.onSuccess {
+                conn.createStatement().use { it.execute("RELEASE SAVEPOINT sp_understanding_mutations") }
             }.onFailure { ex ->
+                runCatching {
+                    conn.createStatement().use { stmt ->
+                        stmt.execute("ROLLBACK TO SAVEPOINT sp_understanding_mutations")
+                        stmt.execute("RELEASE SAVEPOINT sp_understanding_mutations")
+                    }
+                }
                 if (ex is CancellationException) throw ex
-                logger.warn("Failed to apply UnderstandingPatch mutations for guild {} (failing open): {}", guildId, ex.message)
                 understandingError = ex.message ?: ex::class.simpleName
             }
         }
@@ -344,13 +314,7 @@ internal object SqliteChatterMemoryBatchHelper {
                 )
             }.onFailure { ex ->
                 if (ex is CancellationException) throw ex
-                logger.warn(
-                    "Failed to apply UserRelationship update for guild {} user {} (failing open): {}",
-                    guildId,
-                    update.userId,
-                    ex.message,
-                )
-                relationshipErrors.add(ex.message ?: ex::class.simpleName ?: "unknown error")
+                relationshipErrors.add("user=${update.userId}: ${ex.message ?: ex::class.simpleName ?: "unknown error"}")
             }
         }
 
@@ -359,4 +323,16 @@ internal object SqliteChatterMemoryBatchHelper {
             relationshipErrors = relationshipErrors,
         )
     }
+
+    private inline fun <T> failOpen(
+        defaultValue: T,
+        logger: Logger,
+        contextMessage: String,
+        block: () -> T,
+    ): T =
+        runCatching(block).getOrElse { ex ->
+            if (ex is CancellationException) throw ex
+            logger.warn("{}: {}", contextMessage, ex.message)
+            defaultValue
+        }
 }

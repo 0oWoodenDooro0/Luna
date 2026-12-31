@@ -330,6 +330,33 @@ internal object SqliteMemorySearchHelper {
         return deleted
     }
 
+    fun getCursor(
+        conn: Connection,
+        channelId: String,
+    ): ChatterMemoryCursor? =
+        conn
+            .prepareStatement(
+                """
+                SELECT channel_id, guild_id, last_summarized_message_id, updated_at
+                FROM chatter_memory_cursors
+                WHERE channel_id = ?
+                """.trimIndent(),
+            ).use { ps ->
+                ps.setString(1, channelId)
+                ps.executeQuery().use { rs ->
+                    if (rs.next()) {
+                        ChatterMemoryCursor(
+                            channelId = rs.getString("channel_id"),
+                            guildId = rs.getString("guild_id"),
+                            lastSummarizedMessageId = rs.getString("last_summarized_message_id"),
+                            updatedAt = rs.getLong("updated_at"),
+                        )
+                    } else {
+                        null
+                    }
+                }
+            }
+
     fun upsertCursor(
         conn: Connection,
         cursor: ChatterMemoryCursor,

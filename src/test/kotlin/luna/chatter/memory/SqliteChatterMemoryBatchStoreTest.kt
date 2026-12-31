@@ -402,4 +402,42 @@ class SqliteChatterMemoryBatchStoreTest {
                 db.close()
             }
         }
+
+    @Test
+    fun `applyUnderstandingAndRelationshipPatch rolls back partial understanding batch via SAVEPOINT while preserving relationship updates`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val (store, db) = createStore(clock)
+            try {
+                val applyResult =
+                    store.applyUnderstandingAndRelationshipPatch(
+                        guildId = "g1",
+                        understandingMutations =
+                            listOf(
+                                UnderstandingMutation.Add("g1", MemoryScope.USER, "101", "valid", "First valid understanding"),
+                                UnderstandingMutation.Add("g1", MemoryScope.USER, "101", "invalid", "   "),
+                            ),
+                        relationshipUpdates =
+                            listOf(
+                                RelationshipUpdatePatch("101", affinityDelta = 5, toneStyle = "warm"),
+                            ),
+                    )
+
+                assertNotNull(applyResult.understandingError)
+                assertTrue(applyResult.relationshipErrors.isEmpty(), "Expected relationship updates to succeed independently")
+                assertTrue(
+                    store.listUserUnderstandings("g1", "101").isEmpty(),
+                    "Expected SAVEPOINT rollback so earlier understanding mutation is not partially committed",
+                )
+                assertEquals(5, store.getUserRelationship("g1", "101").affinityScore)
+                assertEquals("warm", store.getUserRelationship("g1", "101").toneStyle)
+
+                val reqA = AgenticMemoryRetrievalRequest(guildId = "g1", queryText = "tea", queryEmbedding = floatArrayOf(1f, 2f))
+                val reqB = AgenticMemoryRetrievalRequest(guildId = "g1", queryText = "tea", queryEmbedding = floatArrayOf(1f, 2f))
+                assertEquals(reqA, reqB)
+                assertEquals(reqA.hashCode(), reqB.hashCode())
+            } finally {
+                db.close()
+            }
+        }
 }

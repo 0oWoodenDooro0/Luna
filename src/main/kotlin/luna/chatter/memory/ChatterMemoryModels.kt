@@ -201,7 +201,6 @@ data class PreInjectionLoadRequest(
     val relationshipUserIds: Collection<String>,
     val guildUnderstandingLimit: Int,
     val guildCoreFactLimit: Int,
-    val nowMs: Long? = null,
 )
 
 /**
@@ -231,7 +230,40 @@ data class AgenticMemoryRetrievalRequest(
     val includeTargetUserContext: Boolean = false,
     val maxUserUnderstandings: Int = ChatterMemoryToolHandler.MAX_USER_UNDERSTANDINGS_IN_TOOL,
     val maxUserLtmFacts: Int = ChatterMemoryToolHandler.MAX_USER_LTM_FACTS_IN_TOOL,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AgenticMemoryRetrievalRequest) return false
+        return guildId == other.guildId &&
+            queryText == other.queryText &&
+            queryEmbedding.contentEquals(other.queryEmbedding) &&
+            scope == other.scope &&
+            targetUserId == other.targetUserId &&
+            limit == other.limit &&
+            recencyExcludeMinutes == other.recencyExcludeMinutes &&
+            maxUpdatedAtMs == other.maxUpdatedAtMs &&
+            scoreCutoff == other.scoreCutoff &&
+            includeTargetUserContext == other.includeTargetUserContext &&
+            maxUserUnderstandings == other.maxUserUnderstandings &&
+            maxUserLtmFacts == other.maxUserLtmFacts
+    }
+
+    override fun hashCode(): Int {
+        var result = guildId.hashCode()
+        result = 31 * result + queryText.hashCode()
+        result = 31 * result + (queryEmbedding?.contentHashCode() ?: 0)
+        result = 31 * result + scope.hashCode()
+        result = 31 * result + (targetUserId?.hashCode() ?: 0)
+        result = 31 * result + limit
+        result = 31 * result + (recencyExcludeMinutes ?: 0)
+        result = 31 * result + (maxUpdatedAtMs?.hashCode() ?: 0)
+        result = 31 * result + (scoreCutoff?.hashCode() ?: 0)
+        result = 31 * result + includeTargetUserContext.hashCode()
+        result = 31 * result + maxUserUnderstandings
+        result = 31 * result + maxUserLtmFacts
+        return result
+    }
+}
 
 /**
  * Combined result of [ChatterMemoryStore.retrieveForTool]: ranked `Atomic Fact` hits plus optional
