@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
 import luna.core.LunaHost
 import luna.sqlite.SqliteRuntime
+import luna.sqlite.jdbcConnection
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
@@ -33,11 +34,19 @@ class UnderstandingPreInjectorTest {
         openedRuntimes.clear()
     }
 
-    private fun createStore(clock: Clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)): SqliteChatterMemoryStore {
+    private fun createStoreWithDb(
+        clock: Clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC),
+    ): Pair<SqliteChatterMemoryStore, SqliteRuntime> {
         val dbPath = tempDir.resolve("pre-injector-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
-        return SqliteChatterMemoryStore(sqlite = db, clock = clock)
+        val db =
+            LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also {
+                openedRuntimes += it
+            }
+        return SqliteChatterMemoryStore(sqlite = db, clock = clock) to db
     }
+
+    private fun createStore(clock: Clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)): SqliteChatterMemoryStore =
+        createStoreWithDb(clock).first
 
     @Test
     fun `pre-injects author up to 10, up to 2 other recent human speakers up to 5 each, and guild up to 8 while touching accessed ids`() =
@@ -159,11 +168,8 @@ class UnderstandingPreInjectorTest {
                 val baseStore = createStore()
                 val failingStore =
                     object : ChatterMemoryStore by baseStore {
-                        override suspend fun listUserUnderstandings(
-                            guildId: String,
-                            userId: String,
-                            limit: Int,
-                        ): List<SocialUnderstandingRecord> = throw IllegalStateException("sqlite disk io error")
+                        override suspend fun loadPreInjectionState(request: PreInjectionLoadRequest): PreInjectionState =
+                            throw IllegalStateException("sqlite disk io error")
                     }
 
                 val injector = UnderstandingPreInjector(memoryStore = failingStore)
@@ -307,24 +313,21 @@ class UnderstandingPreInjectorTest {
         }
 
     @Test
-    fun `fails open with warning log when listUserRelationships throws while preserving Social Understanding`() =
+    fun `fails open with warning log when chatter_relationships table fails while preserving Social Understanding`() =
         runTest {
-            val logger = LoggerFactory.getLogger(UnderstandingPreInjector::class.java) as Logger
+            val logger = LoggerFactory.getLogger(SqliteChatterMemoryStore::class.java) as Logger
             val appender = ListAppender<ILoggingEvent>().apply { start() }
             logger.addAppender(appender)
             try {
-                val baseStore = createStore()
-                baseStore.insertUnderstanding("1001", MemoryScope.USER, "101", "習慣", "晚上常寫扣")
-                val failingStore =
-                    object : ChatterMemoryStore by baseStore {
-                        override suspend fun listUserRelationships(
-                            guildId: String,
-                            userIds: Collection<String>,
-                            now: Long?,
-                        ): Map<String, UserRelationship> = throw IllegalStateException("relationship table locked")
+                val (store, db) = createStoreWithDb()
+                store.insertUnderstanding("1001", MemoryScope.USER, "101", "習慣", "晚上常寫扣")
+                db.write {
+                    jdbcConnection().createStatement().use { stmt ->
+                        stmt.execute("DROP TABLE chatter_relationships;")
                     }
+                }
 
-                val injector = UnderstandingPreInjector(memoryStore = failingStore)
+                val injector = UnderstandingPreInjector(memoryStore = store)
                 val section =
                     injector.buildPreInjectionSection(
                         guildId = "1001",
@@ -342,5 +345,171 @@ class UnderstandingPreInjectorTest {
             } finally {
                 logger.detachAppender(appender)
             }
+        }
+
+    @Test
+    fun `uses one loadPreInjectionState and one touchPreInjected call and skips author lookup only when preloadedAuthorRelationship matches`() =
+        runTest {
+            val baseStore = createStore()
+            baseStore.insertUnderstanding("1001", MemoryScope.USER, "101", "習慣", "愛喝拿鐵")
+            baseStore.insertUnderstanding("1001", MemoryScope.USER, "202", "風格", "吐槽精準")
+            baseStore.applyRelationshipUpdate("1001", "202", affinityDelta = -25, toneStyle = "略冷淡")
+
+            val capturedRequests = mutableListOf<PreInjectionLoadRequest>()
+            var touchCallCount = 0
+            val fineGrainedCalls = mutableListOf<String>()
+            val countingStore =
+                object : ChatterMemoryStore by baseStore {
+                    override suspend fun loadPreInjectionState(request: PreInjectionLoadRequest): PreInjectionState {
+                        capturedRequests += request
+                        return baseStore.loadPreInjectionState(request)
+                    }
+
+                    override suspend fun touchPreInjected(
+                        guildId: String,
+                        understandingIds: List<Long>,
+                        ltmFactIds: List<Long>,
+                    ) {
+                        touchCallCount++
+                        baseStore.touchPreInjected(guildId, understandingIds, ltmFactIds)
+                    }
+
+                    override suspend fun listUserRelationships(
+                        guildId: String,
+                        userIds: Collection<String>,
+                        now: Long?,
+                    ): Map<String, UserRelationship> {
+                        fineGrainedCalls += "listUserRelationships"
+                        return baseStore.listUserRelationships(guildId, userIds, now)
+                    }
+
+                    override suspend fun listUserUnderstandings(
+                        guildId: String,
+                        userId: String,
+                        limit: Int,
+                    ): List<SocialUnderstandingRecord> {
+                        fineGrainedCalls += "listUserUnderstandings"
+                        return baseStore.listUserUnderstandings(guildId, userId, limit)
+                    }
+
+                    override suspend fun listGuildUnderstandings(
+                        guildId: String,
+                        limit: Int,
+                    ): List<SocialUnderstandingRecord> {
+                        fineGrainedCalls += "listGuildUnderstandings"
+                        return baseStore.listGuildUnderstandings(guildId, limit)
+                    }
+
+                    override suspend fun listUserLtmFacts(
+                        guildId: String,
+                        userId: String,
+                        limit: Int,
+                    ): List<LtmFactRecord> {
+                        fineGrainedCalls += "listUserLtmFacts"
+                        return baseStore.listUserLtmFacts(guildId, userId, limit)
+                    }
+
+                    override suspend fun listGuildLtmFacts(
+                        guildId: String,
+                        limit: Int,
+                    ): List<LtmFactRecord> {
+                        fineGrainedCalls += "listGuildLtmFacts"
+                        return baseStore.listGuildLtmFacts(guildId, limit)
+                    }
+
+                    override suspend fun getUserRelationship(
+                        guildId: String,
+                        userId: String,
+                        now: Long?,
+                    ): UserRelationship {
+                        fineGrainedCalls += "getUserRelationship"
+                        return baseStore.getUserRelationship(guildId, userId, now)
+                    }
+
+                    override suspend fun touchUnderstandings(
+                        guildId: String,
+                        ids: List<Long>,
+                    ) {
+                        fineGrainedCalls += "touchUnderstandings"
+                        baseStore.touchUnderstandings(guildId, ids)
+                    }
+
+                    override suspend fun touchLtmFacts(
+                        guildId: String,
+                        ids: List<Long>,
+                    ) {
+                        fineGrainedCalls += "touchLtmFacts"
+                        baseStore.touchLtmFacts(guildId, ids)
+                    }
+                }
+
+            val injector = UnderstandingPreInjector(memoryStore = countingStore, maxChars = 4000)
+            val transcript = "Bob (uid:202): 早安\nAlice (uid:101): 哈囉"
+            val matchingRel = UserRelationship(guildId = "1001", userId = "101", affinityScore = 55, toneStyle = "超熟好友")
+
+            val matchedSection =
+                injector.buildPreInjectionSection(
+                    guildId = "1001",
+                    authorId = "101",
+                    transcript = transcript,
+                    preloadedAuthorRelationship = matchingRel,
+                )
+            assertNotNull(matchedSection)
+            assertEquals(1, capturedRequests.size, "Expected exactly 1 loadPreInjectionState call")
+            assertEquals(1, touchCallCount, "Expected exactly 1 touchPreInjected call")
+            assertTrue(fineGrainedCalls.isEmpty(), "Expected 0 fine-grained store calls, got: $fineGrainedCalls")
+            assertEquals(listOf("202"), capturedRequests.last().relationshipUserIds.toList(), "Matched author should be omitted from relationshipUserIds")
+            assertTrue(matchedSection.contains("FAVORITE"), "Expected preloaded FAVORITE tier in section: $matchedSection")
+            assertTrue(matchedSection.contains("超熟好友"), "Expected preloaded toneStyle in section: $matchedSection")
+            assertTrue(matchedSection.contains("COOL"), "Expected other speaker COOL tier loaded from store: $matchedSection")
+
+            val mismatchedGuildRel = UserRelationship(guildId = "9999", userId = "101", affinityScore = 55, toneStyle = "錯群")
+            injector.buildPreInjectionSection(
+                guildId = "1001",
+                authorId = "101",
+                transcript = transcript,
+                preloadedAuthorRelationship = mismatchedGuildRel,
+            )
+            assertEquals(
+                listOf("101", "202"),
+                capturedRequests.last().relationshipUserIds.toList(),
+                "Mismatched guildId must still query authorId",
+            )
+
+            val mismatchedUserRel = UserRelationship(guildId = "1001", userId = "999", affinityScore = 55, toneStyle = "錯人")
+            injector.buildPreInjectionSection(
+                guildId = "1001",
+                authorId = "101",
+                transcript = transcript,
+                preloadedAuthorRelationship = mismatchedUserRel,
+            )
+            assertEquals(
+                listOf("101", "202"),
+                capturedRequests.last().relationshipUserIds.toList(),
+                "Mismatched userId must still query authorId",
+            )
+
+            injector.buildPreInjectionSection(
+                guildId = "1001",
+                authorId = "101",
+                transcript = transcript,
+                preloadedAuthorRelationship = null,
+            )
+            assertEquals(
+                listOf("101", "202"),
+                capturedRequests.last().relationshipUserIds.toList(),
+                "Null preloadedAuthorRelationship must query authorId",
+            )
+
+            touchCallCount = 0
+            val emptySection =
+                injector.buildPreInjectionSection(
+                    guildId = "empty-guild",
+                    authorId = "101",
+                    transcript = "Alice (uid:101): hi",
+                    preloadedAuthorRelationship = null,
+                )
+            assertNull(emptySection)
+            assertEquals(0, touchCallCount, "Expected 0 touchPreInjected calls when nothing is injected")
         }
 }

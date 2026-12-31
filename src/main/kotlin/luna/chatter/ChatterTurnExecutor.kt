@@ -472,6 +472,8 @@ class ChatterTurnExecutor(
                 guildId = context.guildId?.toString(),
                 channelId = context.message.channelId.toString(),
                 authorId = context.authorId?.toString(),
+                authorRelationship =
+                    context.relationship.takeIf { context.guildId != null && context.authorId != null && chatterGenerator.memoryStore != null },
                 allowMentionDisengagement = allowMentionDisengagement,
             )
 

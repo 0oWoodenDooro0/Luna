@@ -37,6 +37,7 @@ open class UnderstandingPreInjector(
         authorId: String?,
         transcript: String,
         selfId: String? = null,
+        preloadedAuthorRelationship: UserRelationship? = null,
     ): String? {
         val cleanGuildId = guildId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (maxChars <= 0) return null
@@ -49,100 +50,107 @@ open class UnderstandingPreInjector(
                 selfId = selfId,
             )
 
-        val speakerIds =
+        val matchedAuthorRelationship =
+            preloadedAuthorRelationship?.takeIf {
+                cleanAuthorId != null && it.guildId == cleanGuildId && it.userId == cleanAuthorId
+            }
+        val speakers =
             buildList {
-                if (cleanAuthorId != null) add(cleanAuthorId)
+                if (cleanAuthorId != null) {
+                    add(
+                        PreInjectionSpeakerSpec(
+                            userId = cleanAuthorId,
+                            understandingLimit = AUTHOR_LIMIT,
+                            coreFactLimit = AUTHOR_CORE_FACT_LIMIT,
+                        ),
+                    )
+                }
+                otherSpeakers.forEach { speaker ->
+                    add(
+                        PreInjectionSpeakerSpec(
+                            userId = speaker.userId,
+                            understandingLimit = OTHER_SPEAKER_ENTRY_LIMIT,
+                            coreFactLimit = OTHER_SPEAKER_CORE_FACT_LIMIT,
+                        ),
+                    )
+                }
+            }
+        val relationshipUserIds =
+            buildList {
+                if (cleanAuthorId != null && matchedAuthorRelationship == null) add(cleanAuthorId)
                 otherSpeakers.forEach { add(it.userId) }
             }
-        val relationships =
-            if (speakerIds.isEmpty()) {
-                emptyMap()
-            } else {
-                try {
-                    memoryStore.listUserRelationships(
-                        guildId = cleanGuildId,
-                        userIds = speakerIds,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    logger.warn(
-                        "UnderstandingPreInjector failed open during UserRelationship lookup (guildId={}): {}",
-                        cleanGuildId,
-                        e.message,
-                    )
-                    emptyMap()
-                }
-            }
 
-        val groups =
+        val state =
             try {
-                buildList<UnderstandingGroup> {
-                    if (cleanAuthorId != null) {
-                        val entries =
-                            memoryStore.listUserUnderstandings(
-                                guildId = cleanGuildId,
-                                userId = cleanAuthorId,
-                                limit = AUTHOR_LIMIT,
-                            )
-                        val coreFacts = loadUserLtmFactsFailOpen(cleanGuildId, cleanAuthorId, AUTHOR_CORE_FACT_LIMIT)
-                        val relLine = formatRelationshipLine(relationships[cleanAuthorId])
-                        if (relLine != null || coreFacts.isNotEmpty() || entries.isNotEmpty()) {
-                            add(
-                                UnderstandingGroup(
-                                    header = "[當前發言者 (uid:$cleanAuthorId)]",
-                                    relationshipLine = relLine,
-                                    coreFacts = coreFacts,
-                                    entries = entries,
-                                ),
-                            )
-                        }
-                    }
-                    for (speaker in otherSpeakers) {
-                        val entries =
-                            memoryStore.listUserUnderstandings(
-                                guildId = cleanGuildId,
-                                userId = speaker.userId,
-                                limit = OTHER_SPEAKER_ENTRY_LIMIT,
-                            )
-                        val coreFacts = loadUserLtmFactsFailOpen(cleanGuildId, speaker.userId, OTHER_SPEAKER_CORE_FACT_LIMIT)
-                        val relLine = formatRelationshipLine(relationships[speaker.userId])
-                        if (relLine != null || coreFacts.isNotEmpty() || entries.isNotEmpty()) {
-                            add(
-                                UnderstandingGroup(
-                                    header = "[近期群友 ${speaker.displayName} (uid:${speaker.userId})]",
-                                    relationshipLine = relLine,
-                                    coreFacts = coreFacts,
-                                    entries = entries,
-                                ),
-                            )
-                        }
-                    }
-                    val guildEntries =
-                        memoryStore.listGuildUnderstandings(
-                            guildId = cleanGuildId,
-                            limit = GUILD_LIMIT,
-                        )
-                    val guildCoreFacts = loadGuildLtmFactsFailOpen(cleanGuildId, GUILD_CORE_FACT_LIMIT)
-                    if (guildCoreFacts.isNotEmpty() || guildEntries.isNotEmpty()) {
-                        add(
-                            UnderstandingGroup(
-                                header = "[本伺服器印象]",
-                                coreFacts = guildCoreFacts,
-                                entries = guildEntries,
-                            ),
-                        )
-                    }
-                }
+                memoryStore.loadPreInjectionState(
+                    PreInjectionLoadRequest(
+                        guildId = cleanGuildId,
+                        speakers = speakers,
+                        relationshipUserIds = relationshipUserIds,
+                        guildUnderstandingLimit = GUILD_LIMIT,
+                        guildCoreFactLimit = GUILD_CORE_FACT_LIMIT,
+                    ),
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 logger.warn(
-                    "UnderstandingPreInjector failed open during Social Understanding lookup (guildId={}): {}",
+                    "UnderstandingPreInjector failed open during pre-injection lookup (guildId={}): {}",
                     cleanGuildId,
                     e.message,
                 )
                 return null
+            }
+
+        val relationships =
+            if (matchedAuthorRelationship != null && cleanAuthorId != null) {
+                state.relationships + (cleanAuthorId to matchedAuthorRelationship)
+            } else {
+                state.relationships
+            }
+
+        val groups =
+            buildList<UnderstandingGroup> {
+                if (cleanAuthorId != null) {
+                    val entries = state.userUnderstandings[cleanAuthorId].orEmpty()
+                    val coreFacts = state.userCoreFacts[cleanAuthorId].orEmpty()
+                    val relLine = formatRelationshipLine(relationships[cleanAuthorId])
+                    if (relLine != null || coreFacts.isNotEmpty() || entries.isNotEmpty()) {
+                        add(
+                            UnderstandingGroup(
+                                header = "[當前發言者 (uid:$cleanAuthorId)]",
+                                relationshipLine = relLine,
+                                coreFacts = coreFacts,
+                                entries = entries,
+                            ),
+                        )
+                    }
+                }
+                for (speaker in otherSpeakers) {
+                    val entries = state.userUnderstandings[speaker.userId].orEmpty()
+                    val coreFacts = state.userCoreFacts[speaker.userId].orEmpty()
+                    val relLine = formatRelationshipLine(relationships[speaker.userId])
+                    if (relLine != null || coreFacts.isNotEmpty() || entries.isNotEmpty()) {
+                        add(
+                            UnderstandingGroup(
+                                header = "[近期群友 ${speaker.displayName} (uid:${speaker.userId})]",
+                                relationshipLine = relLine,
+                                coreFacts = coreFacts,
+                                entries = entries,
+                            ),
+                        )
+                    }
+                }
+                if (state.guildCoreFacts.isNotEmpty() || state.guildUnderstandings.isNotEmpty()) {
+                    add(
+                        UnderstandingGroup(
+                            header = "[本伺服器印象]",
+                            coreFacts = state.guildCoreFacts,
+                            entries = state.guildUnderstandings,
+                        ),
+                    )
+                }
             }
 
         if (groups.isEmpty()) return null
@@ -207,30 +215,16 @@ open class UnderstandingPreInjector(
 
         if (!hasContent) return null
 
-        if (touchedIds.isNotEmpty()) {
+        if (touchedIds.isNotEmpty() || touchedLtmFactIds.isNotEmpty()) {
             try {
-                memoryStore.touchUnderstandings(cleanGuildId, touchedIds)
+                memoryStore.touchPreInjected(cleanGuildId, touchedIds, touchedLtmFactIds)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 logger.warn(
-                    "UnderstandingPreInjector failed to touch last_accessed_at (guildId={}, count={}): {}",
+                    "UnderstandingPreInjector failed to touch pre-injected last_accessed_at (guildId={}, understandings={}, ltmFacts={}): {}",
                     cleanGuildId,
                     touchedIds.size,
-                    e.message,
-                )
-            }
-        }
-
-        if (touchedLtmFactIds.isNotEmpty()) {
-            try {
-                memoryStore.touchLtmFacts(cleanGuildId, touchedLtmFactIds)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logger.warn(
-                    "UnderstandingPreInjector failed to touch ltm_facts last_accessed_at (guildId={}, count={}): {}",
-                    cleanGuildId,
                     touchedLtmFactIds.size,
                     e.message,
                 )
@@ -321,33 +315,6 @@ open class UnderstandingPreInjector(
             else -> null
         }
     }
-
-    private suspend fun loadUserLtmFactsFailOpen(
-        guildId: String,
-        userId: String,
-        limit: Int,
-    ): List<LtmFactRecord> =
-        try {
-            memoryStore.listUserLtmFacts(guildId = guildId, userId = userId, limit = limit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.warn("UnderstandingPreInjector failed open during user ltm_facts lookup (guildId={}): {}", guildId, e.message)
-            emptyList()
-        }
-
-    private suspend fun loadGuildLtmFactsFailOpen(
-        guildId: String,
-        limit: Int,
-    ): List<LtmFactRecord> =
-        try {
-            memoryStore.listGuildLtmFacts(guildId = guildId, limit = limit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.warn("UnderstandingPreInjector failed open during guild ltm_facts lookup (guildId={}): {}", guildId, e.message)
-            emptyList()
-        }
 
     private data class UnderstandingGroup(
         val header: String,

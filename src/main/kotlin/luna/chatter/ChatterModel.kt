@@ -2,6 +2,7 @@ package luna.chatter
 
 import dev.kord.common.entity.Snowflake
 import dev.kord.core.entity.ReactionEmoji
+import luna.chatter.memory.UserRelationship
 import luna.gemini.ChatImageAttachment
 
 /**
@@ -82,6 +83,7 @@ data class ChatterInput(
     val guildId: String? = null,
     val channelId: String? = null,
     val authorId: String? = null,
+    val authorRelationship: UserRelationship? = null,
     val recentReactions: List<String> = emptyList(),
     val workingMemoryStartMs: Long? = null,
     val allowMentionDisengagement: Boolean = false,

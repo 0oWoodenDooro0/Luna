@@ -173,6 +173,7 @@ open class ChatterGenerator(
                     authorId = effectiveInput.authorId,
                     transcript = effectiveInput.transcript,
                     selfId = kordSelfId,
+                    preloadedAuthorRelationship = effectiveInput.authorRelationship,
                 )
             } else {
                 null
