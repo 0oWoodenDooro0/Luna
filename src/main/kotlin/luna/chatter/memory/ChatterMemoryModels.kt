@@ -182,3 +182,91 @@ sealed class LtmFactMutation {
         val guildId: String,
     ) : LtmFactMutation()
 }
+
+/**
+ * Per-speaker fetch caps for `Understanding Pre-Injection`.
+ */
+data class PreInjectionSpeakerSpec(
+    val userId: String,
+    val understandingLimit: Int,
+    val coreFactLimit: Int,
+)
+
+/**
+ * Single-transaction read request assembling `Understanding Pre-Injection` state for a reply turn.
+ */
+data class PreInjectionLoadRequest(
+    val guildId: String,
+    val speakers: List<PreInjectionSpeakerSpec>,
+    val relationshipUserIds: Collection<String>,
+    val guildUnderstandingLimit: Int,
+    val guildCoreFactLimit: Int,
+    val nowMs: Long? = null,
+)
+
+/**
+ * Loaded `Understanding Pre-Injection` state returned by [ChatterMemoryStore.loadPreInjectionState].
+ */
+data class PreInjectionState(
+    val relationships: Map<String, UserRelationship> = emptyMap(),
+    val userUnderstandings: Map<String, List<SocialUnderstandingRecord>> = emptyMap(),
+    val userCoreFacts: Map<String, List<LtmFactRecord>> = emptyMap(),
+    val guildUnderstandings: List<SocialUnderstandingRecord> = emptyList(),
+    val guildCoreFacts: List<LtmFactRecord> = emptyList(),
+)
+
+/**
+ * Single-transaction request for `Agentic Memory Retrieval` (`search_long_term_memory`).
+ */
+data class AgenticMemoryRetrievalRequest(
+    val guildId: String,
+    val queryText: String,
+    val queryEmbedding: FloatArray? = null,
+    val scope: SearchScope = SearchScope.BOTH,
+    val targetUserId: String? = null,
+    val limit: Int = ChatterMemoryToolHandler.DEFAULT_LIMIT,
+    val recencyExcludeMinutes: Int? = null,
+    val maxUpdatedAtMs: Long? = null,
+    val scoreCutoff: Double? = null,
+    val includeTargetUserContext: Boolean = false,
+    val maxUserUnderstandings: Int = ChatterMemoryToolHandler.MAX_USER_UNDERSTANDINGS_IN_TOOL,
+    val maxUserLtmFacts: Int = ChatterMemoryToolHandler.MAX_USER_LTM_FACTS_IN_TOOL,
+)
+
+/**
+ * Combined result of [ChatterMemoryStore.retrieveForTool]: ranked `Atomic Fact` hits plus optional
+ * off-screen target user `Social Understanding` and `Core Fact` context.
+ */
+data class AgenticMemoryRetrievalResult(
+    val hits: List<ChatterMemorySearchHit> = emptyList(),
+    val userUnderstandings: List<SocialUnderstandingRecord> = emptyList(),
+    val userLtmFacts: List<LtmFactRecord> = emptyList(),
+)
+
+/**
+ * Per-user `User Relationship` delta applied during `Memory Distillation` Stage 3.
+ */
+data class RelationshipUpdatePatch(
+    val userId: String,
+    val affinityDelta: Int,
+    val toneStyle: String? = null,
+)
+
+/**
+ * Batched Stage 3 `UnderstandingPatch` read state loaded in a single read transaction.
+ */
+data class UnderstandingPatchState(
+    val userUnderstandings: Map<String, List<SocialUnderstandingRecord>> = emptyMap(),
+    val guildUnderstandings: List<SocialUnderstandingRecord> = emptyList(),
+    val userRelationships: Map<String, UserRelationship> = emptyMap(),
+    val relationshipLoadError: String? = null,
+)
+
+/**
+ * Outcome of [ChatterMemoryStore.applyUnderstandingAndRelationshipPatch], preserving isolated
+ * fail-open errors for observability and trace degradation.
+ */
+data class UnderstandingPatchApplyResult(
+    val understandingError: String? = null,
+    val relationshipErrors: List<String> = emptyList(),
+)

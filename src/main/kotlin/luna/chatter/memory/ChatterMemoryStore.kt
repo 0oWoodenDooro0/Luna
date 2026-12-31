@@ -200,6 +200,27 @@ interface ChatterMemoryStore {
         guildId: String,
     ) {}
 
+    suspend fun loadPreInjectionState(request: PreInjectionLoadRequest): PreInjectionState = PreInjectionState()
+
+    suspend fun touchPreInjected(
+        guildId: String,
+        understandingIds: List<Long>,
+        ltmFactIds: List<Long>,
+    ) {}
+
+    suspend fun retrieveForTool(request: AgenticMemoryRetrievalRequest): AgenticMemoryRetrievalResult = AgenticMemoryRetrievalResult()
+
+    suspend fun loadUnderstandingPatchState(
+        guildId: String,
+        speakerIds: Collection<String>,
+    ): UnderstandingPatchState = UnderstandingPatchState()
+
+    suspend fun applyUnderstandingAndRelationshipPatch(
+        guildId: String,
+        understandingMutations: List<UnderstandingMutation>,
+        relationshipUpdates: List<RelationshipUpdatePatch>,
+    ): UnderstandingPatchApplyResult = UnderstandingPatchApplyResult()
+
     companion object {
         const val DEFAULT_IMPORTANCE = 3
         const val MIN_IMPORTANCE = 1

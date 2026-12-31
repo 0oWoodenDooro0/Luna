@@ -209,6 +209,38 @@ internal object SqliteSocialUnderstandingHelper {
             }
     }
 
+    fun listUsers(
+        conn: Connection,
+        guildId: String,
+        userIds: Collection<String>,
+    ): Map<String, List<SocialUnderstandingRecord>> {
+        val distinctIds = userIds.distinct()
+        if (distinctIds.isEmpty()) return emptyMap()
+        val placeholders = distinctIds.joinToString(",") { "?" }
+        val grouped = linkedMapOf<String, MutableList<SocialUnderstandingRecord>>()
+        distinctIds.forEach { grouped[it] = mutableListOf() }
+        conn
+            .prepareStatement(
+                """
+                SELECT id, guild_id, scope, target_user_id, subject, content, created_at, updated_at, last_accessed_at
+                FROM chatter_understandings
+                WHERE guild_id = ? AND scope = 'user' AND target_user_id IN ($placeholders)
+                ORDER BY updated_at DESC, id DESC
+                """.trimIndent(),
+            ).use { ps ->
+                ps.setString(1, guildId)
+                distinctIds.forEachIndexed { index, userId -> ps.setString(index + 2, userId) }
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        val record = readRecord(rs)
+                        val uid = record.targetUserId ?: continue
+                        grouped.getOrPut(uid) { mutableListOf() }.add(record)
+                    }
+                }
+            }
+        return grouped
+    }
+
     fun listGuild(
         conn: Connection,
         guildId: String,
