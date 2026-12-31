@@ -7,6 +7,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.test.runTest
 import luna.chatter.memory.AffinityTier
 import luna.chatter.memory.ChatterMemoryStore
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ChatterTurnExecutorTest {
@@ -471,5 +473,64 @@ class ChatterTurnExecutorTest {
             assertFalse(result, "Unavailable schedule before COLD_REACT dispatch should skip")
             assertEquals(AiTraceOutcome.SKIPPED, traceRecorder.records.last().outcome, "Should skip trace")
             assertTrue(fixture.channelPort.addedReactions.isEmpty(), "Should not add cold reaction")
+        }
+
+    @Test
+    fun `live direct mention forwards resolved authorRelationship into ChatterInput only when memoryStore and ids are present`() =
+        runTest {
+            val guildId = Snowflake(500L)
+            val authorId = Snowflake(200L)
+            val expectedRelationship = UserRelationship(guildId = "500", userId = "200", affinityScore = 60, toneStyle = "好友")
+            val memoryStore = mockk<ChatterMemoryStore>(relaxed = true)
+            coEvery {
+                memoryStore.getUserRelationship(guildId = "500", userId = "200")
+            } returns expectedRelationship
+            every { fixture.chatterGenerator.memoryStore } returns memoryStore
+
+            val inputSlot = slot<ChatterInput>()
+            coEvery { fixture.chatterGenerator.generateReply(capture(inputSlot)) } returns "嗨！"
+
+            val executor = createExecutor()
+            val message =
+                fixture.createMockMessage(
+                    id = 27L,
+                    channelId = 100L,
+                    authorId = 200L,
+                    content = "<@9999> hi",
+                    mentionedUserIds = setOf(Snowflake(9999L)),
+                )
+            attachGuildId(message, guildId)
+
+            val withStoreResult =
+                executor.executeLiveTurn(
+                    LiveTurnRequest(
+                        message = message,
+                        selfId = Snowflake(9999L),
+                        guildId = guildId,
+                        authorId = authorId,
+                        isBotAuthor = false,
+                        isDirectMention = true,
+                        trigger = AiTraceTrigger.MENTION,
+                        markDispatching = { true },
+                    ),
+                )
+            assertTrue(withStoreResult, "Live turn with memoryStore should succeed")
+            assertEquals(expectedRelationship, inputSlot.captured.authorRelationship, "Expected resolved authorRelationship in ChatterInput")
+
+            val withoutGuildResult =
+                executor.executeLiveTurn(
+                    LiveTurnRequest(
+                        message = message,
+                        selfId = Snowflake(9999L),
+                        guildId = null,
+                        authorId = authorId,
+                        isBotAuthor = false,
+                        isDirectMention = true,
+                        trigger = AiTraceTrigger.MENTION,
+                        markDispatching = { true },
+                    ),
+                )
+            assertTrue(withoutGuildResult, "Live turn without guildId should succeed")
+            assertNull(inputSlot.captured.authorRelationship, "Expected null authorRelationship when guildId is null")
         }
 }

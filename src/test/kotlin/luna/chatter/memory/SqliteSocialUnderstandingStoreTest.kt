@@ -120,7 +120,7 @@ class SqliteSocialUnderstandingStoreTest {
             clock.advanceMinutes(10)
 
             // Touch 'first' so its last_accessed_at becomes newer than 'second'
-            store.touchUnderstandings("g1", listOf(first.id))
+            store.touchPreInjected("g1", understandingIds = listOf(first.id), ltmFactIds = emptyList())
             clock.advanceMinutes(5)
 
             val third = store.insertUnderstanding("g1", MemoryScope.USER, "u1", "sub3", "Third user impression")

@@ -94,38 +94,28 @@ open class ChatterMemoryToolHandler(
                     } else {
                         null
                     }
-                val hits =
-                    memoryStore.search(
-                        guildId = cleanGuildId,
-                        queryText = query,
-                        queryEmbedding = queryEmbedding,
-                        scope = scope,
-                        targetUserId = resolvedTargetUserId,
-                        limit = limit,
-                        recencyExcludeMinutes = config.recencyExcludeMinutes.toInt(),
-                        maxUpdatedAtMs = effectiveMaxUpdatedAtMs,
-                        scoreCutoff = config.scoreCutoff,
-                        updateLastAccessed = true,
+                val retrievalResult =
+                    memoryStore.retrieveForTool(
+                        AgenticMemoryRetrievalRequest(
+                            guildId = cleanGuildId,
+                            queryText = query,
+                            queryEmbedding = queryEmbedding,
+                            scope = scope,
+                            targetUserId = resolvedTargetUserId,
+                            limit = limit,
+                            recencyExcludeMinutes = config.recencyExcludeMinutes.toInt(),
+                            maxUpdatedAtMs = effectiveMaxUpdatedAtMs,
+                            scoreCutoff = config.scoreCutoff,
+                            includeTargetUserContext = rawTargetUserId != null && resolvedTargetUserId != null,
+                            maxUserUnderstandings = MAX_USER_UNDERSTANDINGS_IN_TOOL,
+                            maxUserLtmFacts = MAX_USER_LTM_FACTS_IN_TOOL,
+                        ),
                     )
-                val userUnderstandings =
-                    if (rawTargetUserId != null && resolvedTargetUserId != null) {
-                        fetchAndTouchUserUnderstandingsFailOpen(
-                            guildId = cleanGuildId,
-                            targetUserId = resolvedTargetUserId,
-                        )
-                    } else {
-                        emptyList()
-                    }
-                val userLtmFacts =
-                    if (rawTargetUserId != null && resolvedTargetUserId != null) {
-                        fetchAndTouchUserLtmFactsFailOpen(
-                            guildId = cleanGuildId,
-                            targetUserId = resolvedTargetUserId,
-                        )
-                    } else {
-                        emptyList()
-                    }
-                formatHitsResponse(hits, userUnderstandings, userLtmFacts)
+                formatHitsResponse(
+                    hits = retrievalResult.hits,
+                    userUnderstandings = retrievalResult.userUnderstandings,
+                    userLtmFacts = retrievalResult.userLtmFacts,
+                )
             }
         } catch (e: TimeoutCancellationException) {
             logger.warn(
@@ -149,60 +139,6 @@ open class ChatterMemoryToolHandler(
             unavailableResponse()
         }
     }
-
-    private suspend fun fetchAndTouchUserUnderstandingsFailOpen(
-        guildId: String,
-        targetUserId: String,
-    ): List<SocialUnderstandingRecord> =
-        try {
-            val understandings =
-                memoryStore.listUserUnderstandings(
-                    guildId = guildId,
-                    userId = targetUserId,
-                    limit = MAX_USER_UNDERSTANDINGS_IN_TOOL,
-                )
-            if (understandings.isNotEmpty()) {
-                memoryStore.touchUnderstandings(guildId, understandings.map { it.id })
-            }
-            understandings
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.warn(
-                "Social Understanding lookup failed open in search_long_term_memory (guildId={}, targetUserId={}): {}",
-                guildId,
-                targetUserId,
-                e.message,
-            )
-            emptyList()
-        }
-
-    private suspend fun fetchAndTouchUserLtmFactsFailOpen(
-        guildId: String,
-        targetUserId: String,
-    ): List<LtmFactRecord> =
-        try {
-            val facts =
-                memoryStore.listUserLtmFacts(
-                    guildId = guildId,
-                    userId = targetUserId,
-                    limit = MAX_USER_LTM_FACTS_IN_TOOL,
-                )
-            if (facts.isNotEmpty()) {
-                memoryStore.touchLtmFacts(guildId, facts.map { it.id })
-            }
-            facts
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.warn(
-                "Core Fact lookup failed open in search_long_term_memory (guildId={}, targetUserId={}): {}",
-                guildId,
-                targetUserId,
-                e.message,
-            )
-            emptyList()
-        }
 
     private fun formatHitsResponse(
         hits: List<ChatterMemorySearchHit>,

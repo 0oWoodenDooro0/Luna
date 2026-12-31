@@ -310,6 +310,99 @@ internal object SqliteMemorySearchHelper {
         }
     }
 
+    fun deleteMemoryRow(
+        conn: Connection,
+        id: Long,
+        guildId: String,
+        vecEnabled: Boolean,
+    ): Boolean {
+        val deleted =
+            conn
+                .prepareStatement("DELETE FROM chatter_memories WHERE id = ? AND guild_id = ?")
+                .use { ps ->
+                    ps.setLong(1, id)
+                    ps.setString(2, guildId)
+                    ps.executeUpdate() > 0
+                }
+        if (deleted && vecEnabled) {
+            deleteVectorRow(conn, id)
+        }
+        return deleted
+    }
+
+    fun getCursor(
+        conn: Connection,
+        channelId: String,
+    ): ChatterMemoryCursor? =
+        conn
+            .prepareStatement(
+                """
+                SELECT channel_id, guild_id, last_summarized_message_id, updated_at
+                FROM chatter_memory_cursors
+                WHERE channel_id = ?
+                """.trimIndent(),
+            ).use { ps ->
+                ps.setString(1, channelId)
+                ps.executeQuery().use { rs ->
+                    if (rs.next()) {
+                        ChatterMemoryCursor(
+                            channelId = rs.getString("channel_id"),
+                            guildId = rs.getString("guild_id"),
+                            lastSummarizedMessageId = rs.getString("last_summarized_message_id"),
+                            updatedAt = rs.getLong("updated_at"),
+                        )
+                    } else {
+                        null
+                    }
+                }
+            }
+
+    fun upsertCursor(
+        conn: Connection,
+        cursor: ChatterMemoryCursor,
+    ) {
+        conn
+            .prepareStatement(
+                """
+                INSERT INTO chatter_memory_cursors(channel_id, guild_id, last_summarized_message_id, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(channel_id) DO UPDATE SET
+                    guild_id = excluded.guild_id,
+                    last_summarized_message_id = excluded.last_summarized_message_id,
+                    updated_at = excluded.updated_at
+                """.trimIndent(),
+            ).use { ps ->
+                ps.setString(1, cursor.channelId)
+                ps.setString(2, cursor.guildId)
+                ps.setString(3, cursor.lastSummarizedMessageId)
+                ps.setLong(4, cursor.updatedAt)
+                ps.executeUpdate()
+            }
+    }
+
+    fun evictAllGuildOverflowAfterMigration(
+        conn: Connection,
+        maxPerGuild: Int,
+        vecEnabled: Boolean,
+    ) {
+        if (vecEnabled) {
+            conn.createStatement().use { stmt ->
+                stmt.execute("DELETE FROM chatter_memories_vec WHERE memory_id NOT IN (SELECT id FROM chatter_memories);")
+            }
+        }
+        val guildIds =
+            conn
+                .prepareStatement("SELECT DISTINCT guild_id FROM chatter_memories WHERE scope = 'guild'")
+                .use { ps ->
+                    ps.executeQuery().use { rs ->
+                        buildList { while (rs.next()) add(rs.getString("guild_id")) }
+                    }
+                }
+        for (guildId in guildIds) {
+            evictLruOverflow(conn, guildId, MemoryScope.GUILD, null, maxPerGuild, vecEnabled)
+        }
+    }
+
     fun readMemoryRecord(rs: ResultSet): ChatterMemoryRecord =
         ChatterMemoryRecord(
             id = rs.getLong("id"),

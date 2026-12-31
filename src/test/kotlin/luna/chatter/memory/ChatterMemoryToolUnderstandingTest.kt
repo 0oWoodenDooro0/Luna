@@ -20,6 +20,7 @@ import kotlinx.serialization.json.put
 import luna.core.LunaHost
 import luna.gemini.GeminiEmbeddingClient
 import luna.sqlite.SqliteRuntime
+import luna.sqlite.jdbcConnection
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import org.slf4j.LoggerFactory
@@ -51,11 +52,19 @@ class ChatterMemoryToolUnderstandingTest {
         return """{"embedding":{"values":[$values]}}"""
     }
 
-    private fun createStore(clock: Clock = Clock.fixed(Instant.parse("2026-01-01T01:00:00Z"), ZoneOffset.UTC)): SqliteChatterMemoryStore {
+    private fun createStoreWithDb(
+        clock: Clock = Clock.fixed(Instant.parse("2026-01-01T01:00:00Z"), ZoneOffset.UTC),
+    ): Pair<SqliteChatterMemoryStore, SqliteRuntime> {
         val dbPath = tempDir.resolve("tool-understanding-${System.nanoTime()}.db").toString()
-        val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
-        return SqliteChatterMemoryStore(sqlite = db, clock = clock)
+        val db =
+            LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also {
+                openedRuntimes += it
+            }
+        return SqliteChatterMemoryStore(sqlite = db, clock = clock) to db
     }
+
+    private fun createStore(clock: Clock = Clock.fixed(Instant.parse("2026-01-01T01:00:00Z"), ZoneOffset.UTC)): SqliteChatterMemoryStore =
+        createStoreWithDb(clock).first
 
     private fun createMockEmbeddingClient(callCounter: AtomicInteger = AtomicInteger(0)): GeminiEmbeddingClient {
         val engine =
@@ -186,32 +195,29 @@ class ChatterMemoryToolUnderstandingTest {
         }
 
     @Test
-    fun `search_long_term_memory fails open with warning log when Social Understanding lookup throws`() =
+    fun `search_long_term_memory fails open with warning log when chatter_understandings table fails`() =
         runBlocking {
-            val logger = LoggerFactory.getLogger(ChatterMemoryToolHandler::class.java) as Logger
+            val logger = LoggerFactory.getLogger(SqliteChatterMemoryStore::class.java) as Logger
             val appender = ListAppender<ILoggingEvent>().apply { start() }
             logger.addAppender(appender)
             try {
-                val baseStore = createStore()
-                baseStore.insertMemory(
+                val (store, db) = createStoreWithDb()
+                store.insertMemory(
                     guildId = "1001",
                     scope = MemoryScope.USER,
                     targetUserId = "999002",
                     content = "Bob enjoys pour-over Ethiopian coffee",
                 )
-                val failingUnderstandingStore =
-                    object : ChatterMemoryStore by baseStore {
-                        override suspend fun listUserUnderstandings(
-                            guildId: String,
-                            userId: String,
-                            limit: Int,
-                        ): List<SocialUnderstandingRecord> = throw IllegalStateException("sqlite understanding lookup error")
+                db.write {
+                    jdbcConnection().createStatement().use { stmt ->
+                        stmt.execute("DROP TABLE chatter_understandings;")
                     }
+                }
 
                 val handler =
                     ChatterMemoryToolHandler(
                         embeddingClient = createMockEmbeddingClient(),
-                        memoryStore = failingUnderstandingStore,
+                        memoryStore = store,
                         config = ChatterMemoryConfig(recencyExcludeMinutes = 0L),
                     )
 
@@ -241,5 +247,98 @@ class ChatterMemoryToolUnderstandingTest {
             } finally {
                 logger.detachAppender(appender)
             }
+        }
+
+    @Test
+    fun `search_long_term_memory makes single retrieveForTool call and zero fine-grained store calls`() =
+        runBlocking {
+            val baseStore = createStore()
+            baseStore.insertMemory("1001", MemoryScope.USER, "999002", "Bob likes Ethiopian coffee")
+            baseStore.insertUnderstanding("1001", MemoryScope.USER, "999002", "語氣", "冷靜幽默")
+            baseStore.insertLtmFact("1001", MemoryScope.USER, "999002", "Bob roasts coffee beans")
+
+            val captured = mutableListOf<AgenticMemoryRetrievalRequest>()
+            val fineGrainedCalls = mutableListOf<String>()
+            val countingStore =
+                object : ChatterMemoryStore by baseStore {
+                    override suspend fun retrieveForTool(request: AgenticMemoryRetrievalRequest): AgenticMemoryRetrievalResult {
+                        captured += request
+                        return baseStore.retrieveForTool(request)
+                    }
+
+                    override suspend fun search(
+                        guildId: String,
+                        queryText: String,
+                        queryEmbedding: FloatArray?,
+                        scope: SearchScope,
+                        targetUserId: String?,
+                        limit: Int,
+                        recencyExcludeMinutes: Int?,
+                        maxUpdatedAtMs: Long?,
+                        scoreCutoff: Double?,
+                        updateLastAccessed: Boolean,
+                    ): List<ChatterMemorySearchHit> {
+                        fineGrainedCalls += "search"
+                        return baseStore.search(
+                            guildId,
+                            queryText,
+                            queryEmbedding,
+                            scope,
+                            targetUserId,
+                            limit,
+                            recencyExcludeMinutes,
+                            maxUpdatedAtMs,
+                            scoreCutoff,
+                            updateLastAccessed,
+                        )
+                    }
+
+                    override suspend fun listUserUnderstandings(
+                        guildId: String,
+                        userId: String,
+                        limit: Int,
+                    ): List<SocialUnderstandingRecord> {
+                        fineGrainedCalls += "listUserUnderstandings"
+                        return baseStore.listUserUnderstandings(guildId, userId, limit)
+                    }
+
+                    override suspend fun listUserLtmFacts(
+                        guildId: String,
+                        userId: String,
+                        limit: Int,
+                    ): List<LtmFactRecord> {
+                        fineGrainedCalls += "listUserLtmFacts"
+                        return baseStore.listUserLtmFacts(guildId, userId, limit)
+                    }
+                }
+
+            val handler =
+                ChatterMemoryToolHandler(
+                    embeddingClient = createMockEmbeddingClient(),
+                    memoryStore = countingStore,
+                    config = ChatterMemoryConfig(recencyExcludeMinutes = 0L),
+                )
+            val resultJson =
+                handler.handleToolCall(
+                    arguments =
+                        buildJsonObject {
+                            put("query", "coffee")
+                            put("scope", "user")
+                            put("target_user_id", "999002")
+                        },
+                    guildId = "1001",
+                    channelId = "2001",
+                    defaultAuthorId = "999001",
+                )
+            val obj = json.parseToJsonElement(resultJson).jsonObject
+            assertEquals("ok", obj["status"]?.jsonPrimitive?.content)
+            assertEquals(1, obj["memories"]?.jsonArray?.size)
+            assertEquals(1, obj["user_understandings"]?.jsonArray?.size)
+            assertEquals(1, obj["user_ltm_facts"]?.jsonArray?.size)
+            assertEquals(1, captured.size, "Expected exactly 1 retrieveForTool call")
+            assertTrue(captured.single().includeTargetUserContext, "Expected includeTargetUserContext=true for explicit target_user_id")
+            assertEquals(ChatterMemoryToolHandler.MAX_USER_UNDERSTANDINGS_IN_TOOL, captured.single().maxUserUnderstandings)
+            assertEquals(ChatterMemoryToolHandler.MAX_USER_LTM_FACTS_IN_TOOL, captured.single().maxUserLtmFacts)
+            assertTrue(fineGrainedCalls.isEmpty(), "Expected 0 fine-grained store calls, got: $fineGrainedCalls")
         }
 }

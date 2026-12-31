@@ -25,21 +25,6 @@ interface ChatterMemoryStore {
         keywords: String = "",
     ): ChatterMemoryRecord
 
-    suspend fun updateMemory(
-        id: Long,
-        guildId: String,
-        content: String,
-        embedding: FloatArray? = null,
-        expiresAt: Long? = null,
-        importance: Int = DEFAULT_IMPORTANCE,
-        keywords: String = "",
-    ): Boolean
-
-    suspend fun deleteMemory(
-        id: Long,
-        guildId: String,
-    ): Boolean
-
     suspend fun applyReconciliation(
         mutations: List<MemoryMutation>,
         cursorUpdate: ChatterMemoryCursor? = null,
@@ -96,11 +81,6 @@ interface ChatterMemoryStore {
         guildId: String,
     ): Boolean
 
-    suspend fun deleteUnderstanding(
-        id: Long,
-        guildId: String,
-    ): Boolean
-
     suspend fun deleteOwnedUserUnderstanding(
         id: Long,
         guildId: String,
@@ -122,11 +102,6 @@ interface ChatterMemoryStore {
         guildId: String,
         limit: Int = Int.MAX_VALUE,
     ): List<SocialUnderstandingRecord>
-
-    suspend fun touchUnderstandings(
-        guildId: String,
-        ids: List<Long>,
-    )
 
     suspend fun applyUnderstandingMutations(mutations: List<UnderstandingMutation>)
 
@@ -178,11 +153,6 @@ interface ChatterMemoryStore {
         limit: Int = Int.MAX_VALUE,
     ): List<LtmFactRecord> = emptyList()
 
-    suspend fun touchLtmFacts(
-        guildId: String,
-        ids: List<Long>,
-    ) {}
-
     suspend fun deleteOwnedUserLtmFact(
         id: Long,
         guildId: String,
@@ -199,6 +169,27 @@ interface ChatterMemoryStore {
         promotedMemoryIds: List<Long>,
         guildId: String,
     ) {}
+
+    suspend fun loadPreInjectionState(request: PreInjectionLoadRequest): PreInjectionState = PreInjectionState()
+
+    suspend fun touchPreInjected(
+        guildId: String,
+        understandingIds: List<Long>,
+        ltmFactIds: List<Long>,
+    ) {}
+
+    suspend fun retrieveForTool(request: AgenticMemoryRetrievalRequest): AgenticMemoryRetrievalResult = AgenticMemoryRetrievalResult()
+
+    suspend fun loadUnderstandingPatchState(
+        guildId: String,
+        speakerIds: Collection<String>,
+    ): UnderstandingPatchState = UnderstandingPatchState()
+
+    suspend fun applyUnderstandingAndRelationshipPatch(
+        guildId: String,
+        understandingMutations: List<UnderstandingMutation>,
+        relationshipUpdates: List<RelationshipUpdatePatch>,
+    ): UnderstandingPatchApplyResult = UnderstandingPatchApplyResult()
 
     companion object {
         const val DEFAULT_IMPORTANCE = 3

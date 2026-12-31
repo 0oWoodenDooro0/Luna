@@ -169,6 +169,7 @@ class SqliteChatterMemoryStoreMigrationTest {
                         }
                     }
                 assertTrue(indexNames.contains("idx_chatter_memories_expires_at"), "Expected expires_at index: $indexNames")
+                assertTrue(indexNames.contains("idx_chatter_memories_hot"), "Expected partial hot index after migration: $indexNames")
             }
 
             // Cursor remains per-channel

@@ -318,7 +318,7 @@ class SqliteLtmFactAndHeatStoreTest {
             val existing2 = store.insertLtmFact("g1", MemoryScope.USER, "u1", "Alice speaks Japanese.")
             clock.advanceMinutes(5)
             // Touch existing1 so existing2 becomes the LRU victim when a 3rd user fact is added
-            store.touchLtmFacts("g1", listOf(existing1.id))
+            store.touchPreInjected("g1", understandingIds = emptyList(), ltmFactIds = listOf(existing1.id))
             clock.advanceMinutes(5)
 
             store.applyHeatPromotion(

@@ -7,7 +7,7 @@ import org.slf4j.LoggerFactory
 import java.sql.Connection
 import java.sql.Statement
 import java.time.Clock
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * SQLite-backed hybrid (`sqlite-vec` cosine + `FTS5 trigram` / `LIKE` fallback) implementation
@@ -26,8 +26,20 @@ class SqliteChatterMemoryStore(
     private val heatPromotionConfig: HeatPromotionConfig = HeatPromotionConfig(),
 ) : ChatterMemoryStore {
     private val logger = LoggerFactory.getLogger(SqliteChatterMemoryStore::class.java)
+    private val heatMutationVersion = AtomicLong(1L)
+    private val lastEmptyHeatScanVersion = AtomicLong(0L)
 
     override val isVectorSearchEnabled: Boolean
+
+    private val searchConfig: SqliteChatterMemoryBatchHelper.SearchConfig by lazy {
+        SqliteChatterMemoryBatchHelper.SearchConfig(
+            isVectorSearchEnabled = isVectorSearchEnabled,
+            embeddingDimension = embeddingDimension,
+            defaultRecencyExcludeMinutes = defaultRecencyExcludeMinutes,
+            defaultScoreCutoff = defaultScoreCutoff,
+            heatPromotionConfig = heatPromotionConfig,
+        )
+    }
 
     init {
         require(defaultRecencyExcludeMinutes >= 0) { "defaultRecencyExcludeMinutes must be >= 0" }
@@ -44,7 +56,7 @@ class SqliteChatterMemoryStore(
                 val migrated = ChatterMemorySchemaMigrator.initializeAndMigrateBaseSchema(conn)
                 val vecEnabled = ChatterMemorySchemaMigrator.initializeVectorSchemaFailOpen(conn, embeddingDimension, logger)
                 if (migrated) {
-                    evictAllGuildOverflowAfterMigration(conn, vecEnabled)
+                    SqliteMemorySearchHelper.evictAllGuildOverflowAfterMigration(conn, maxPerGuild, vecEnabled)
                 }
                 vecEnabled
             }
@@ -52,29 +64,7 @@ class SqliteChatterMemoryStore(
 
     override suspend fun getCursor(channelId: String): ChatterMemoryCursor? =
         sqlite.read {
-            val conn = jdbcConnection()
-            conn
-                .prepareStatement(
-                    """
-                    SELECT channel_id, guild_id, last_summarized_message_id, updated_at
-                    FROM chatter_memory_cursors
-                    WHERE channel_id = ?
-                    """.trimIndent(),
-                ).use { ps ->
-                    ps.setString(1, channelId)
-                    ps.executeQuery().use { rs ->
-                        if (rs.next()) {
-                            ChatterMemoryCursor(
-                                channelId = rs.getString("channel_id"),
-                                guildId = rs.getString("guild_id"),
-                                lastSummarizedMessageId = rs.getString("last_summarized_message_id"),
-                                updatedAt = rs.getLong("updated_at"),
-                            )
-                        } else {
-                            null
-                        }
-                    }
-                }
+            SqliteMemorySearchHelper.getCursor(jdbcConnection(), channelId)
         }
 
     override suspend fun upsertCursor(
@@ -91,7 +81,7 @@ class SqliteChatterMemoryStore(
                     lastSummarizedMessageId = lastSummarizedMessageId,
                     updatedAt = now,
                 )
-            upsertCursorInternal(jdbcConnection(), cursor)
+            SqliteMemorySearchHelper.upsertCursor(jdbcConnection(), cursor)
             cursor
         }
 
@@ -118,37 +108,6 @@ class SqliteChatterMemoryStore(
                 keywords = keywords,
                 now = clock.millis(),
             )
-        }
-
-    override suspend fun updateMemory(
-        id: Long,
-        guildId: String,
-        content: String,
-        embedding: FloatArray?,
-        expiresAt: Long?,
-        importance: Int,
-        keywords: String,
-    ): Boolean =
-        sqlite.write {
-            updateMemoryInternal(
-                conn = jdbcConnection(),
-                id = id,
-                guildId = guildId,
-                content = content,
-                embedding = embedding,
-                expiresAt = expiresAt,
-                importance = importance,
-                keywords = keywords,
-                now = clock.millis(),
-            )
-        }
-
-    override suspend fun deleteMemory(
-        id: Long,
-        guildId: String,
-    ): Boolean =
-        sqlite.write {
-            deleteMemoryInternal(jdbcConnection(), id = id, guildId = guildId)
         }
 
     override suspend fun applyReconciliation(
@@ -190,16 +149,17 @@ class SqliteChatterMemoryStore(
                     }
 
                     is MemoryMutation.Delete -> {
-                        deleteMemoryInternal(
+                        SqliteMemorySearchHelper.deleteMemoryRow(
                             conn = conn,
                             id = mutation.id,
                             guildId = mutation.guildId,
+                            vecEnabled = isVectorSearchEnabled,
                         )
                     }
                 }
             }
             if (cursorUpdate != null) {
-                upsertCursorInternal(conn, cursorUpdate)
+                SqliteMemorySearchHelper.upsertCursor(conn, cursorUpdate)
             }
         }
     }
@@ -313,74 +273,30 @@ class SqliteChatterMemoryStore(
         updateLastAccessed: Boolean,
     ): List<ChatterMemorySearchHit> {
         if (limit <= 0) return emptyList()
-        if (queryEmbedding != null) {
-            require(queryEmbedding.size == embeddingDimension) {
-                "Expected $embeddingDimension-dimensional queryEmbedding, got ${queryEmbedding.size}"
-            }
+        SqliteChatterMemoryBatchHelper.validateEmbeddingDimension(queryEmbedding, embeddingDimension)
+        val params =
+            SqliteChatterMemoryBatchHelper.HybridSearchParams(
+                guildId = guildId,
+                queryText = queryText,
+                queryEmbedding = queryEmbedding,
+                scope = scope,
+                targetUserId = targetUserId,
+                limit = limit,
+                recencyExcludeMinutes = recencyExcludeMinutes,
+                maxUpdatedAtMs = maxUpdatedAtMs,
+                scoreCutoff = scoreCutoff,
+                updateLastAccessed = updateLastAccessed,
+            )
+        val runSearch: JdbcTransaction.(() -> Unit) -> List<ChatterMemorySearchHit> = { onHeatUpdated ->
+            SqliteChatterMemoryBatchHelper.executeHybridSearch(
+                conn = jdbcConnection(),
+                now = clock.millis(),
+                config = searchConfig,
+                params = params,
+                onHeatUpdated = onHeatUpdated,
+            )
         }
-
-        val scopeFilter = SqliteMemorySearchHelper.buildScopeFilter(scope = scope, targetUserId = targetUserId) ?: return emptyList()
-        val effectiveRecencyMinutes = (recencyExcludeMinutes ?: defaultRecencyExcludeMinutes).coerceAtLeast(0)
-        val effectiveCutoff = (scoreCutoff ?: defaultScoreCutoff).coerceIn(0.0, 1.0)
-
-        val executeSearch: JdbcTransaction.() -> List<ChatterMemorySearchHit> = {
-            val conn = jdbcConnection()
-            val now = clock.millis()
-            val maxUpdatedAt =
-                when {
-                    recencyExcludeMinutes == 0 -> null
-                    maxUpdatedAtMs != null -> maxUpdatedAtMs
-                    effectiveRecencyMinutes > 0 -> now - TimeUnit.MINUTES.toMillis(effectiveRecencyMinutes.toLong())
-                    else -> null
-                }
-
-            val candidateLimit = maxOf(limit * 5, 40)
-            val lexicalCandidates =
-                SqliteMemorySearchHelper.searchLexical(
-                    conn = conn,
-                    guildId = guildId,
-                    scopeFilter = scopeFilter,
-                    now = now,
-                    maxUpdatedAt = maxUpdatedAt,
-                    queryText = queryText,
-                    limit = candidateLimit,
-                )
-            val vectorCandidates =
-                if (isVectorSearchEnabled && queryEmbedding != null) {
-                    SqliteMemorySearchHelper.searchVector(
-                        conn = conn,
-                        guildId = guildId,
-                        scopeFilter = scopeFilter,
-                        now = now,
-                        maxUpdatedAt = maxUpdatedAt,
-                        queryEmbedding = queryEmbedding,
-                        limit = candidateLimit,
-                    )
-                } else {
-                    emptyList()
-                }
-
-            val fused =
-                ChatterMemoryRrfRanker.fuseCandidatesWithRrf(
-                    lexicalCandidates = lexicalCandidates,
-                    vectorCandidates = vectorCandidates,
-                    scoreCutoff = effectiveCutoff,
-                    limit = limit,
-                    nowMs = now,
-                    heatPromotionConfig = heatPromotionConfig,
-                )
-
-            if (updateLastAccessed && fused.isNotEmpty()) {
-                SqliteMemorySearchHelper.recordAccessAndHeat(
-                    conn = conn,
-                    records = fused.map { it.memory },
-                    now = now,
-                    heatConfig = heatPromotionConfig,
-                )
-            }
-            fused
-        }
-        return if (updateLastAccessed) sqlite.write(executeSearch) else sqlite.read(executeSearch)
+        return if (updateLastAccessed) writeTrackingHeat(runSearch) else sqlite.read { runSearch {} }
     }
 
     override suspend fun insertUnderstanding(
@@ -432,14 +348,6 @@ class SqliteChatterMemoryStore(
                 guildId = guildId,
                 now = clock.millis(),
             )
-        }
-
-    override suspend fun deleteUnderstanding(
-        id: Long,
-        guildId: String,
-    ): Boolean =
-        sqlite.write {
-            SqliteSocialUnderstandingHelper.delete(jdbcConnection(), id = id, guildId = guildId)
         }
 
     override suspend fun deleteOwnedUserUnderstanding(
@@ -494,21 +402,6 @@ class SqliteChatterMemoryStore(
             )
         }
 
-    override suspend fun touchUnderstandings(
-        guildId: String,
-        ids: List<Long>,
-    ) {
-        if (ids.isEmpty()) return
-        sqlite.write {
-            SqliteSocialUnderstandingHelper.touch(
-                conn = jdbcConnection(),
-                guildId = guildId,
-                ids = ids,
-                now = clock.millis(),
-            )
-        }
-    }
-
     override suspend fun applyUnderstandingMutations(mutations: List<UnderstandingMutation>) {
         if (mutations.isEmpty()) return
         sqlite.write {
@@ -550,10 +443,19 @@ class SqliteChatterMemoryStore(
     override suspend fun findHotMemories(
         nowMs: Long,
         limit: Int,
-    ): List<ChatterMemoryRecord> =
-        sqlite.read {
-            SqliteMemorySearchHelper.findHotMemories(jdbcConnection(), nowMs, heatPromotionConfig, limit)
+    ): List<ChatterMemoryRecord> {
+        if (limit <= 0) return emptyList()
+        val versionBeforeScan = heatMutationVersion.get()
+        if (lastEmptyHeatScanVersion.get() == versionBeforeScan) return emptyList()
+        val results =
+            sqlite.read {
+                SqliteMemorySearchHelper.findHotMemories(jdbcConnection(), nowMs, heatPromotionConfig, limit)
+            }
+        if (results.isEmpty()) {
+            lastEmptyHeatScanVersion.accumulateAndGet(versionBeforeScan, ::maxOf)
         }
+        return results
+    }
 
     override suspend fun insertLtmFact(
         guildId: String,
@@ -576,14 +478,6 @@ class SqliteChatterMemoryStore(
         guildId: String,
         limit: Int,
     ): List<LtmFactRecord> = sqlite.read { SqliteLtmFactHelper.listGuild(jdbcConnection(), guildId, limit) }
-
-    override suspend fun touchLtmFacts(
-        guildId: String,
-        ids: List<Long>,
-    ) {
-        if (ids.isEmpty()) return
-        sqlite.write { SqliteLtmFactHelper.touch(jdbcConnection(), guildId, ids, clock.millis()) }
-    }
 
     override suspend fun deleteOwnedUserLtmFact(
         id: Long,
@@ -609,58 +503,76 @@ class SqliteChatterMemoryStore(
                 SqliteLtmFactHelper.applyMutations(conn, mutations, now, heatPromotionConfig)
             }
             for (memoryId in promotedMemoryIds) {
-                deleteMemoryInternal(conn, id = memoryId, guildId = guildId)
+                SqliteMemorySearchHelper.deleteMemoryRow(conn, id = memoryId, guildId = guildId, vecEnabled = isVectorSearchEnabled)
             }
         }
     }
 
-    private fun evictAllGuildOverflowAfterMigration(
-        conn: Connection,
-        vecEnabled: Boolean,
-    ) {
-        if (vecEnabled) {
-            conn.createStatement().use { stmt ->
-                stmt.execute("DELETE FROM chatter_memories_vec WHERE memory_id NOT IN (SELECT id FROM chatter_memories);")
-            }
+    override suspend fun loadPreInjectionState(request: PreInjectionLoadRequest): PreInjectionState =
+        sqlite.read {
+            SqliteChatterMemoryBatchHelper.loadPreInjectionState(jdbcConnection(), request, clock.millis(), logger)
         }
-        val guildIds =
-            conn
-                .prepareStatement("SELECT DISTINCT guild_id FROM chatter_memories WHERE scope = 'guild'")
-                .use { ps ->
-                    ps.executeQuery().use { rs ->
-                        buildList {
-                            while (rs.next()) {
-                                add(rs.getString("guild_id"))
-                            }
-                        }
-                    }
-                }
-        for (guildId in guildIds) {
-            SqliteMemorySearchHelper.evictLruOverflow(conn, guildId, MemoryScope.GUILD, null, maxPerGuild, vecEnabled)
+
+    override suspend fun touchPreInjected(
+        guildId: String,
+        understandingIds: List<Long>,
+        ltmFactIds: List<Long>,
+    ) {
+        if (understandingIds.isEmpty() && ltmFactIds.isEmpty()) return
+        sqlite.write {
+            SqliteChatterMemoryBatchHelper.touchPreInjected(jdbcConnection(), guildId, understandingIds, ltmFactIds, clock.millis())
         }
     }
 
-    private fun upsertCursorInternal(
-        conn: Connection,
-        cursor: ChatterMemoryCursor,
-    ) {
-        conn
-            .prepareStatement(
-                """
-                INSERT INTO chatter_memory_cursors(channel_id, guild_id, last_summarized_message_id, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(channel_id) DO UPDATE SET
-                    guild_id = excluded.guild_id,
-                    last_summarized_message_id = excluded.last_summarized_message_id,
-                    updated_at = excluded.updated_at
-                """.trimIndent(),
-            ).use { ps ->
-                ps.setString(1, cursor.channelId)
-                ps.setString(2, cursor.guildId)
-                ps.setString(3, cursor.lastSummarizedMessageId)
-                ps.setLong(4, cursor.updatedAt)
-                ps.executeUpdate()
-            }
+    override suspend fun retrieveForTool(request: AgenticMemoryRetrievalRequest): AgenticMemoryRetrievalResult {
+        SqliteChatterMemoryBatchHelper.validateEmbeddingDimension(request.queryEmbedding, embeddingDimension)
+        if (request.limit <= 0 && (!request.includeTargetUserContext || request.targetUserId.isNullOrBlank())) {
+            return AgenticMemoryRetrievalResult()
+        }
+        return writeTrackingHeat { onHeatUpdated ->
+            SqliteChatterMemoryBatchHelper.retrieveForTool(
+                conn = jdbcConnection(),
+                now = clock.millis(),
+                config = searchConfig,
+                request = request,
+                onHeatUpdated = onHeatUpdated,
+                logger = logger,
+            )
+        }
+    }
+
+    private suspend fun <T> writeTrackingHeat(block: JdbcTransaction.(() -> Unit) -> T): T {
+        var heatUpdated = false
+        val result = sqlite.write { block { heatUpdated = true } }
+        if (heatUpdated) heatMutationVersion.incrementAndGet()
+        return result
+    }
+
+    override suspend fun loadUnderstandingPatchState(
+        guildId: String,
+        speakerIds: Collection<String>,
+    ): UnderstandingPatchState =
+        sqlite.read {
+            SqliteChatterMemoryBatchHelper.loadUnderstandingPatchState(jdbcConnection(), guildId, speakerIds, clock.millis())
+        }
+
+    override suspend fun applyUnderstandingAndRelationshipPatch(
+        guildId: String,
+        understandingMutations: List<UnderstandingMutation>,
+        relationshipUpdates: List<RelationshipUpdatePatch>,
+    ): UnderstandingPatchApplyResult {
+        if (understandingMutations.isEmpty() && relationshipUpdates.isEmpty()) return UnderstandingPatchApplyResult()
+        val caps = SqliteChatterMemoryBatchHelper.UnderstandingCaps(maxUnderstandingsPerUser, maxUnderstandingsPerGuild)
+        return sqlite.write {
+            SqliteChatterMemoryBatchHelper.applyUnderstandingAndRelationshipPatch(
+                conn = jdbcConnection(),
+                guildId = guildId,
+                understandingMutations = understandingMutations,
+                relationshipUpdates = relationshipUpdates,
+                now = clock.millis(),
+                caps = caps,
+            )
+        }
     }
 
     private fun insertMemoryInternal(
@@ -796,30 +708,6 @@ class SqliteChatterMemoryStore(
             SqliteMemorySearchHelper.insertVectorRow(conn, id, embedding)
         }
         return updated
-    }
-
-    private fun deleteMemoryInternal(
-        conn: Connection,
-        id: Long,
-        guildId: String,
-        vecEnabled: Boolean = isVectorSearchEnabled,
-    ): Boolean {
-        val deleted =
-            conn
-                .prepareStatement(
-                    """
-                    DELETE FROM chatter_memories
-                    WHERE id = ? AND guild_id = ?
-                    """.trimIndent(),
-                ).use { ps ->
-                    ps.setLong(1, id)
-                    ps.setString(2, guildId)
-                    ps.executeUpdate() > 0
-                }
-        if (deleted && vecEnabled) {
-            SqliteMemorySearchHelper.deleteVectorRow(conn, id)
-        }
-        return deleted
     }
 
     internal data class VectorCandidate(

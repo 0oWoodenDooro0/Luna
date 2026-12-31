@@ -356,6 +356,53 @@ class MemoryDistillerLifecycleTest {
         }
 
     @Test
+    fun `observeMessage hits the database only for cold-start cursor and never for tracked-channel messages`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val (realStore, _) = createStore(clock)
+            var getCursorCalls = 0
+            var upsertCursorCalls = 0
+            val countingStore =
+                object : ChatterMemoryStore by realStore {
+                    override suspend fun getCursor(channelId: String): ChatterMemoryCursor? {
+                        getCursorCalls++
+                        return realStore.getCursor(channelId)
+                    }
+
+                    override suspend fun upsertCursor(
+                        channelId: String,
+                        guildId: String,
+                        lastSummarizedMessageId: String,
+                    ): ChatterMemoryCursor {
+                        upsertCursorCalls++
+                        return realStore.upsertCursor(channelId, guildId, lastSummarizedMessageId)
+                    }
+                }
+            val distiller =
+                MemoryDistiller(
+                    memoryStore = countingStore,
+                    embeddingClient = GeminiEmbeddingClient(httpClient = createMockEmbeddingHttp(), apiKey = "test-key"),
+                    interactionClient = GeminiInteractionClient(httpClient = createMockInteractionHttp { HttpStatusCode.OK to "[]" }),
+                    noiseFilter = ChatterNoiseFilter(),
+                    config = ChatterMemoryConfig(),
+                    apiKey = "test-key",
+                    baseUrl = "https://generativelanguage.googleapis.com",
+                    clock = clock,
+                    messagesAfterFetcher = { _, _, _ -> emptyList() },
+                )
+
+            distiller.observeMessage(mockMessage(id = 100L), guildId = "2000")
+            assertEquals(1, getCursorCalls, "Cold start must read the cursor exactly once")
+            assertEquals(1, upsertCursorCalls, "Cold start must upsert the cursor exactly once")
+
+            repeat(10) { i ->
+                distiller.observeMessage(mockMessage(id = 101L + i), guildId = "2000")
+            }
+            assertEquals(1, getCursorCalls, "Tracked-channel observations must not read the cursor from the database")
+            assertEquals(1, upsertCursorCalls, "Tracked-channel observations must not upsert the cursor")
+        }
+
+    @Test
     fun `LRU activity tracker bounds capacity to 1000 channels by default`() =
         runTest {
             val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))

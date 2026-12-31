@@ -165,6 +165,13 @@ class MemoryDistiller(
         val messageId = message.id.toString()
         val nowMs = clock.millis()
 
+        synchronized(lock) {
+            activityTracker[channelId]?.let {
+                recordTrackedActivity(it, nowMs, isHuman)
+                return
+            }
+        }
+
         val existingCursor =
             runCatching { memoryStore.getCursor(channelId) }
                 .onFailure { ex ->
@@ -187,34 +194,27 @@ class MemoryDistiller(
             if (!coldStarted) return
 
             synchronized(lock) {
-                activityTracker[channelId] =
-                    ChannelActivityState(
-                        channelId = channelId,
-                        guildId = guildId,
-                        lastActivityAtMs = nowMs,
-                        oldestUnprocessedAtMs = null,
-                        unprocessedHumanCount = 0,
-                        inFlight = false,
-                    )
+                activityTracker.putIfAbsent(channelId, ChannelActivityState(channelId, guildId, nowMs))
             }
             return
         }
 
         synchronized(lock) {
-            val state =
-                activityTracker[channelId]
-                    ?: ChannelActivityState(
-                        channelId = channelId,
-                        guildId = guildId,
-                        lastActivityAtMs = nowMs,
-                    ).also { activityTracker[channelId] = it }
+            val state = activityTracker.getOrPut(channelId) { ChannelActivityState(channelId, guildId, nowMs) }
+            recordTrackedActivity(state, nowMs, isHuman)
+        }
+    }
 
-            state.lastActivityAtMs = nowMs
-            if (isHuman) {
-                state.unprocessedHumanCount += 1
-                if (state.oldestUnprocessedAtMs == null) {
-                    state.oldestUnprocessedAtMs = nowMs
-                }
+    private fun recordTrackedActivity(
+        state: ChannelActivityState,
+        nowMs: Long,
+        isHuman: Boolean,
+    ) {
+        state.lastActivityAtMs = nowMs
+        if (isHuman) {
+            state.unprocessedHumanCount += 1
+            if (state.oldestUnprocessedAtMs == null) {
+                state.oldestUnprocessedAtMs = nowMs
             }
         }
     }

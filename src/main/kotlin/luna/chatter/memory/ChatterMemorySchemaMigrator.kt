@@ -133,6 +133,7 @@ internal object ChatterMemorySchemaMigrator {
             stmt.execute("DROP INDEX IF EXISTS idx_chatter_memories_guild_channel;")
             stmt.execute("DROP INDEX IF EXISTS idx_chatter_memories_guild_scope;")
             stmt.execute("DROP INDEX IF EXISTS idx_chatter_memories_expires_at;")
+            stmt.execute("DROP INDEX IF EXISTS idx_chatter_memories_hot;")
             stmt.execute(
                 """
                 CREATE TABLE chatter_memories_new (
@@ -361,6 +362,13 @@ internal object ChatterMemorySchemaMigrator {
                 CREATE INDEX IF NOT EXISTS idx_chatter_memories_expires_at
                     ON chatter_memories(expires_at)
                     WHERE expires_at IS NOT NULL;
+                """.trimIndent(),
+            )
+            stmt.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_chatter_memories_hot
+                    ON chatter_memories(heat_score DESC, updated_at DESC, id DESC)
+                    WHERE heat_score > 0.0;
                 """.trimIndent(),
             )
             if (ftsNeedsRebuild) {
