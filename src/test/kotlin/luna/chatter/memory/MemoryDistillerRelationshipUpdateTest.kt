@@ -278,19 +278,27 @@ class MemoryDistillerRelationshipUpdateTest {
 
             val failingRelStore =
                 object : ChatterMemoryStore by backingStore {
-                    override suspend fun listUserRelationships(
+                    override suspend fun loadUnderstandingPatchState(
                         guildId: String,
-                        userIds: Collection<String>,
-                        now: Long?,
-                    ): Map<String, UserRelationship> = throw IllegalStateException("SQLite relationship read boom")
+                        speakerIds: Collection<String>,
+                    ): UnderstandingPatchState =
+                        backingStore
+                            .loadUnderstandingPatchState(guildId = guildId, speakerIds = speakerIds)
+                            .copy(relationshipLoadError = "SQLite relationship read boom")
 
-                    override suspend fun applyRelationshipUpdate(
+                    override suspend fun applyUnderstandingAndRelationshipPatch(
                         guildId: String,
-                        userId: String,
-                        affinityDelta: Int,
-                        toneStyle: String?,
-                        now: Long?,
-                    ): UserRelationship = throw IllegalStateException("SQLite relationship write boom")
+                        understandingMutations: List<UnderstandingMutation>,
+                        relationshipUpdates: List<RelationshipUpdatePatch>,
+                    ): UnderstandingPatchApplyResult =
+                        backingStore
+                            .applyUnderstandingAndRelationshipPatch(
+                                guildId = guildId,
+                                understandingMutations = understandingMutations,
+                                relationshipUpdates = emptyList(),
+                            ).copy(
+                                relationshipErrors = relationshipUpdates.map { "SQLite relationship write boom: ${it.userId}" },
+                            )
                 }
 
             val stageLogger = LoggerFactory.getLogger(UnderstandingPatchPrompt::class.java) as Logger

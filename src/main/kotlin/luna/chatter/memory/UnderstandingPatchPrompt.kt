@@ -334,31 +334,22 @@ internal object UnderstandingPatchPrompt {
                 }
             }
 
-            val userUnderstandings =
-                humanSpeakers.keys.associateWith { uid ->
-                    ctx.memoryStore.listUserUnderstandings(guildId = guildId, userId = uid)
-                }
-            val guildUnderstandings = ctx.memoryStore.listGuildUnderstandings(guildId = guildId)
-            val userRelationships =
-                if (humanSpeakers.isEmpty()) {
-                    emptyMap()
-                } else {
-                    runCatching {
-                        ctx.memoryStore.listUserRelationships(guildId = guildId, userIds = humanSpeakers.keys)
-                    }.getOrElse { ex ->
-                        if (ex is CancellationException) throw ex
-                        logger.warn("Failed to load UserRelationships for guild {} (failing open): {}", guildId, ex.message)
-                        ctx.session.markDegraded("UserRelationship load failed: ${ex.message}")
-                        emptyMap()
-                    }
-                }
+            val patchState =
+                ctx.memoryStore.loadUnderstandingPatchState(
+                    guildId = guildId,
+                    speakerIds = humanSpeakers.keys,
+                )
+            if (patchState.relationshipLoadError != null) {
+                logger.warn("Failed to load UserRelationships for guild {} (failing open): {}", guildId, patchState.relationshipLoadError)
+                ctx.session.markDegraded("UserRelationship load failed: ${patchState.relationshipLoadError}")
+            }
             val (prompt, aliasMap) =
                 buildPrompt(
                     humanSpeakers = humanSpeakers,
-                    userUnderstandings = userUnderstandings,
-                    guildUnderstandings = guildUnderstandings,
+                    userUnderstandings = patchState.userUnderstandings,
+                    guildUnderstandings = patchState.guildUnderstandings,
                     transcript = ctx.transcript,
-                    userRelationships = userRelationships,
+                    userRelationships = patchState.userRelationships,
                 )
 
             val request =
@@ -410,33 +401,23 @@ internal object UnderstandingPatchPrompt {
                     return
                 }
 
-            if (stage3Result.understandingMutations.isNotEmpty()) {
-                runCatching {
-                    ctx.memoryStore.applyUnderstandingMutations(stage3Result.understandingMutations)
-                }.onFailure { ex ->
-                    if (ex is CancellationException) throw ex
-                    logger.warn("Failed to apply UnderstandingPatch mutations for guild {} (failing open): {}", guildId, ex.message)
-                    ctx.session.markDegraded("UnderstandingPatch apply failed: ${ex.message}")
-                }
-            }
-
-            for (update in stage3Result.relationshipUpdates) {
-                runCatching {
-                    ctx.memoryStore.applyRelationshipUpdate(
+            if (stage3Result.understandingMutations.isNotEmpty() || stage3Result.relationshipUpdates.isNotEmpty()) {
+                val applyResult =
+                    ctx.memoryStore.applyUnderstandingAndRelationshipPatch(
                         guildId = guildId,
-                        userId = update.targetUserId,
-                        affinityDelta = update.affinityDelta,
-                        toneStyle = update.toneStyle,
+                        understandingMutations = stage3Result.understandingMutations,
+                        relationshipUpdates =
+                            stage3Result.relationshipUpdates.map {
+                                RelationshipUpdatePatch(userId = it.targetUserId, affinityDelta = it.affinityDelta, toneStyle = it.toneStyle)
+                            },
                     )
-                }.onFailure { ex ->
-                    if (ex is CancellationException) throw ex
-                    logger.warn(
-                        "Failed to apply UserRelationship update for guild {} user {} (failing open): {}",
-                        guildId,
-                        update.targetUserId,
-                        ex.message,
-                    )
-                    ctx.session.markDegraded("UserRelationship update failed: ${ex.message}")
+                if (applyResult.understandingError != null) {
+                    logger.warn("Failed to apply UnderstandingPatch mutations for guild {} (failing open): {}", guildId, applyResult.understandingError)
+                    ctx.session.markDegraded("UnderstandingPatch apply failed: ${applyResult.understandingError}")
+                }
+                for (err in applyResult.relationshipErrors) {
+                    logger.warn("Failed to apply UserRelationship update for guild {} (failing open): {}", guildId, err)
+                    ctx.session.markDegraded("UserRelationship update failed: $err")
                 }
             }
         } catch (ex: CancellationException) {

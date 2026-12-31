@@ -4,6 +4,27 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import dev.kord.common.entity.Snowflake
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import luna.chatter.ChatMessage
+import luna.core.ai.AiTraceDiscordContext
+import luna.core.ai.AiTracePipeline
+import luna.core.ai.AiTraceTrigger
+import luna.core.ai.NoOpAiTraceRecorder
+import luna.gemini.GeminiInteractionClient
 import org.slf4j.LoggerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -246,4 +267,76 @@ class UnderstandingPatchPromptTest {
             updates.single(),
         )
     }
+
+    @Test
+    fun `executeFailOpen uses one coarse load and one coarse patch apply across multiple human speakers`() =
+        runTest {
+            val store = mockk<ChatterMemoryStore>(relaxed = true)
+            coEvery { store.loadUnderstandingPatchState(guildId = "890892967991189534", speakerIds = setOf("111", "222", "333")) } returns
+                UnderstandingPatchState(
+                    userUnderstandings = mapOf("111" to listOf(existingRecord)),
+                    guildUnderstandings = emptyList(),
+                    userRelationships =
+                        mapOf(
+                            "111" to UserRelationship(guildId = "890892967991189534", userId = "111", affinityScore = 20, toneStyle = "warm"),
+                        ),
+                )
+            coEvery { store.applyUnderstandingAndRelationshipPatch(any(), any(), any()) } returns UnderstandingPatchApplyResult()
+
+            val interactionHttp =
+                HttpClient(MockEngine) {
+                    install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+                    engine {
+                        addHandler {
+                            respond(
+                                content =
+                                    """{"id": "stage3", "status": "completed", "output_text": "{\"understandingPatches\": [{\"action\": \"ADD\", \"scope\": \"user\", \"target_user_id\": \"111\", \"subject\": \"tea\", \"content\": \"Loves oolong chats\"}], \"relationshipUpdates\": [{\"targetUserId\": \"222\", \"affinityDelta\": 5}]}"}""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                            )
+                        }
+                    }
+                }
+
+            val ctx =
+                UnderstandingPatchContext(
+                    memoryStore = store,
+                    interactionClient = GeminiInteractionClient(httpClient = interactionHttp),
+                    model = "test-model",
+                    baseUrl = "https://mock",
+                    apiKey = "k",
+                    maxOutputTokens = 512,
+                    guildId = "890892967991189534",
+                    chatMessages =
+                        listOf(
+                            ChatMessage("Alice", "hello", "111"),
+                            ChatMessage("Bob", "hi", "222"),
+                            ChatMessage("Cy", "hey", "333"),
+                        ),
+                    transcript = "Alice: hello\nBob: hi\nCy: hey",
+                    selfId = Snowflake(999L),
+                    session =
+                        NoOpAiTraceRecorder.startSession(
+                            pipeline = AiTracePipeline.CHATTER_MEMORY_DISTILL,
+                            trigger = AiTraceTrigger.AMBIENT,
+                            discord = AiTraceDiscordContext(guildId = "890892967991189534", channelId = "1000", messageId = "105"),
+                        ),
+                )
+
+            UnderstandingPatchPrompt.executeFailOpen(ctx)
+
+            coVerify(exactly = 1) { store.loadUnderstandingPatchState(guildId = "890892967991189534", speakerIds = setOf("111", "222", "333")) }
+            coVerify(exactly = 1) {
+                store.applyUnderstandingAndRelationshipPatch(
+                    guildId = "890892967991189534",
+                    understandingMutations = any(),
+                    relationshipUpdates = listOf(RelationshipUpdatePatch(userId = "222", affinityDelta = 5, toneStyle = null)),
+                )
+            }
+            coVerify(exactly = 0) { store.listUserUnderstandings(any(), any(), any()) }
+            coVerify(exactly = 0) { store.listGuildUnderstandings(any(), any()) }
+            coVerify(exactly = 0) { store.listUserRelationships(any(), any(), any()) }
+            coVerify(exactly = 0) { store.applyUnderstandingMutations(any()) }
+            coVerify(exactly = 0) { store.applyRelationshipUpdate(any(), any(), any(), any(), any()) }
+        }
 }

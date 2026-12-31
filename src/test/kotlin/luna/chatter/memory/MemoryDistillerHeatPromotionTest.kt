@@ -27,6 +27,7 @@ import luna.core.ai.asGeminiTraceSink
 import luna.gemini.GeminiEmbeddingClient
 import luna.gemini.GeminiInteractionClient
 import luna.sqlite.SqliteRuntime
+import luna.sqlite.jdbcConnection
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -317,6 +318,54 @@ class MemoryDistillerHeatPromotionTest {
             distiller.tick()
             assertEquals(HeatPromotionPrompt.MAX_GROUPS_PER_TICK, captured.size)
             assertEquals(5 - HeatPromotionPrompt.MAX_GROUPS_PER_TICK, store.findHotMemories(clock.millis()).size)
+            http.close()
+        }
+
+    @Test
+    fun `tick skips repeated idle heat scans until a retrieval hit re-arms them`() =
+        runTest {
+            val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+            val dbPath = tempDir.resolve("heat-idle-${System.nanoTime()}.db").toString()
+            val db = LunaHost.initSqliteRuntime(dbPath = dbPath, vecExtensionPath = tempDir.resolve("missing-vec0.so").toString()).also { openedRuntimes += it }
+            val store = SqliteChatterMemoryStore(sqlite = db, clock = clock, heatPromotionConfig = HeatPromotionConfig(promoteThreshold = 2.0))
+            store.insertMemory("g1", MemoryScope.USER, "u1", "Alice collects vintage keyboards.")
+            clock.advanceMinutes(15)
+
+            val promotionReply = """[{"action": "ADD", "content": "Alice collects vintage keyboards."}]"""
+            val capturedBodies = mutableListOf<String>()
+            val http =
+                createMockHttp(
+                    ArrayDeque(listOf(HttpStatusCode.OK to interactionJsonResponse("idle-1", promotionReply))),
+                    capturedBodies,
+                )
+            val distiller = createDistiller(store, http, clock)
+
+            // First tick records an empty heat scan (no hot rows, no LLM call).
+            distiller.tick()
+            assertEquals(0, capturedBodies.size, "Idle store must not trigger promotion LLM calls")
+
+            // Heat a row directly in SQLite, bypassing store heat-mutation tracking.
+            db.writeBlocking {
+                jdbcConnection()
+                    .prepareStatement("UPDATE chatter_memories SET heat_score = 5.0, last_accessed_at = ?")
+                    .use { ps ->
+                        ps.setLong(1, clock.millis())
+                        ps.executeUpdate()
+                    }
+            }
+
+            // Subsequent ticks still skip the scan while heat state is unchanged.
+            distiller.tick()
+            distiller.tick()
+            assertEquals(0, capturedBodies.size, "Idle heat scan must stay skipped while no retrieval hit re-arms it")
+            assertEquals(1, store.listUserMemories("g1", "u1").size)
+
+            // A retrieval hit bumps the heat mutation version and re-arms the scan.
+            store.search("g1", queryText = "keyboards", scope = SearchScope.USER, targetUserId = "u1")
+            distiller.tick()
+            assertEquals(1, capturedBodies.size, "Heat scan must run after a retrieval hit re-arms it")
+            assertTrue(store.listUserLtmFacts("g1", "u1").isNotEmpty(), "Expected promoted core fact after re-armed scan")
+            assertTrue(store.listUserMemories("g1", "u1").isEmpty(), "Expected hot source row deleted after promotion")
             http.close()
         }
 }
