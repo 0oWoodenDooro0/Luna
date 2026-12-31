@@ -425,22 +425,6 @@ class UnderstandingPreInjectorTest {
                         fineGrainedCalls += "getUserRelationship"
                         return baseStore.getUserRelationship(guildId, userId, now)
                     }
-
-                    override suspend fun touchUnderstandings(
-                        guildId: String,
-                        ids: List<Long>,
-                    ) {
-                        fineGrainedCalls += "touchUnderstandings"
-                        baseStore.touchUnderstandings(guildId, ids)
-                    }
-
-                    override suspend fun touchLtmFacts(
-                        guildId: String,
-                        ids: List<Long>,
-                    ) {
-                        fineGrainedCalls += "touchLtmFacts"
-                        baseStore.touchLtmFacts(guildId, ids)
-                    }
                 }
 
             val injector = UnderstandingPreInjector(memoryStore = countingStore, maxChars = 4000)

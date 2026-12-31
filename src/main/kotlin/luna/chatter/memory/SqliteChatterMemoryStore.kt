@@ -132,37 +132,6 @@ class SqliteChatterMemoryStore(
             )
         }
 
-    override suspend fun updateMemory(
-        id: Long,
-        guildId: String,
-        content: String,
-        embedding: FloatArray?,
-        expiresAt: Long?,
-        importance: Int,
-        keywords: String,
-    ): Boolean =
-        sqlite.write {
-            updateMemoryInternal(
-                conn = jdbcConnection(),
-                id = id,
-                guildId = guildId,
-                content = content,
-                embedding = embedding,
-                expiresAt = expiresAt,
-                importance = importance,
-                keywords = keywords,
-                now = clock.millis(),
-            )
-        }
-
-    override suspend fun deleteMemory(
-        id: Long,
-        guildId: String,
-    ): Boolean =
-        sqlite.write {
-            SqliteMemorySearchHelper.deleteMemoryRow(jdbcConnection(), id = id, guildId = guildId, vecEnabled = isVectorSearchEnabled)
-        }
-
     override suspend fun applyReconciliation(
         mutations: List<MemoryMutation>,
         cursorUpdate: ChatterMemoryCursor?,
@@ -403,14 +372,6 @@ class SqliteChatterMemoryStore(
             )
         }
 
-    override suspend fun deleteUnderstanding(
-        id: Long,
-        guildId: String,
-    ): Boolean =
-        sqlite.write {
-            SqliteSocialUnderstandingHelper.delete(jdbcConnection(), id = id, guildId = guildId)
-        }
-
     override suspend fun deleteOwnedUserUnderstanding(
         id: Long,
         guildId: String,
@@ -462,21 +423,6 @@ class SqliteChatterMemoryStore(
                 limit = limit,
             )
         }
-
-    override suspend fun touchUnderstandings(
-        guildId: String,
-        ids: List<Long>,
-    ) {
-        if (ids.isEmpty()) return
-        sqlite.write {
-            SqliteSocialUnderstandingHelper.touch(
-                conn = jdbcConnection(),
-                guildId = guildId,
-                ids = ids,
-                now = clock.millis(),
-            )
-        }
-    }
 
     override suspend fun applyUnderstandingMutations(mutations: List<UnderstandingMutation>) {
         if (mutations.isEmpty()) return
@@ -554,14 +500,6 @@ class SqliteChatterMemoryStore(
         guildId: String,
         limit: Int,
     ): List<LtmFactRecord> = sqlite.read { SqliteLtmFactHelper.listGuild(jdbcConnection(), guildId, limit) }
-
-    override suspend fun touchLtmFacts(
-        guildId: String,
-        ids: List<Long>,
-    ) {
-        if (ids.isEmpty()) return
-        sqlite.write { SqliteLtmFactHelper.touch(jdbcConnection(), guildId, ids, clock.millis()) }
-    }
 
     override suspend fun deleteOwnedUserLtmFact(
         id: Long,
