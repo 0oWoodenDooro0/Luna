@@ -2,26 +2,10 @@ package luna.mcp.server
 
 import luna.mcp.data.McpClientRecord
 import luna.mcp.data.McpClientRepository
-import org.jetbrains.exposed.v1.core.Table
-import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.jdbc.SchemaUtils
-import org.jetbrains.exposed.v1.jdbc.deleteWhere
-import org.jetbrains.exposed.v1.jdbc.insert
-import org.jetbrains.exposed.v1.jdbc.selectAll
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
-
-object McpOAuthTokensTable : Table("mcp_oauth_tokens") {
-    val token = varchar("token", 128)
-    val refreshToken = varchar("refresh_token", 128).uniqueIndex()
-    val clientId = varchar("client_id", 64).index()
-    val expiresAt = long("expires_at")
-    val issuedAt = long("issued_at")
-
-    override val primaryKey = PrimaryKey(token)
-}
 
 data class AuthorizationCode(
     val code: String,
@@ -40,32 +24,61 @@ data class AccessToken(
     val issuedAt: Long = System.currentTimeMillis(),
 )
 
-class McpOAuthProvider(
-    val config: McpOAuthConfig = McpOAuthConfig(),
-    clientRepository: McpClientRepository? = null,
-    private val maxCodes: Int = MAX_AUTH_CODES,
-    private val maxTokens: Int = MAX_ACCESS_TOKENS,
+class McpOAuthProvider internal constructor(
+    val config: McpOAuthConfig,
+    clientRepository: McpClientRepository?,
+    private val maxCodes: Int,
+    private val maxTokens: Int,
+    private val nowMillis: () -> Long,
+    private val tokenStoreFactory: (McpClientRepository) -> McpOAuthTokenStore,
 ) {
+    constructor(
+        config: McpOAuthConfig = McpOAuthConfig(),
+        clientRepository: McpClientRepository? = null,
+        maxCodes: Int = MAX_AUTH_CODES,
+        maxTokens: Int = MAX_ACCESS_TOKENS,
+    ) : this(
+        config = config,
+        clientRepository = clientRepository,
+        maxCodes = maxCodes,
+        maxTokens = maxTokens,
+        nowMillis = System::currentTimeMillis,
+        tokenStoreFactory = { repo -> SqliteMcpOAuthTokenStore(repo.sqlite) },
+    )
+
+    private data class PersistenceBinding(
+        val repository: McpClientRepository,
+        val tokenStore: McpOAuthTokenStore,
+    )
+
+    private data class CachedRefreshEntry(
+        val token: String,
+        val writeSequence: Long,
+    )
+
+    private data class CacheLookupSnapshot(
+        val revocationVersion: Long,
+        val invalidationVersion: Long,
+        val token: String?,
+        val accessToken: AccessToken?,
+    )
+
     private val lock = Any()
     private val secureRandom = SecureRandom()
+    private var revocationVersion: Long = 0L
+    private var invalidationVersion: Long = 0L
 
-    var clientRepository: McpClientRepository? = null
+    @Volatile
+    private var persistence: PersistenceBinding? = null
+
+    var clientRepository: McpClientRepository?
+        get() = persistence?.repository
         set(value) {
-            field = value
-            initTokenTable(value)
+            persistence = value?.let { PersistenceBinding(it, tokenStoreFactory(it)) }
         }
 
     init {
         this.clientRepository = clientRepository
-    }
-
-    private fun initTokenTable(repo: McpClientRepository?) {
-        repo?.let {
-            it.sqlite.writeBlocking {
-                @Suppress("DEPRECATION")
-                SchemaUtils.createMissingTablesAndColumns(McpOAuthTokensTable)
-            }
-        }
     }
 
     private val authCodes: MutableMap<String, AuthorizationCode> =
@@ -78,9 +91,9 @@ class McpOAuthProvider(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AccessToken>?): Boolean = size > maxTokens
         }
 
-    private val refreshTokens: MutableMap<String, String> =
-        object : LinkedHashMap<String, String>(maxTokens, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > maxTokens
+    private val refreshTokens: MutableMap<String, CachedRefreshEntry> =
+        object : LinkedHashMap<String, CachedRefreshEntry>(maxTokens, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedRefreshEntry>?): Boolean = size > maxTokens
         }
 
     fun isValidRedirectUri(redirectUri: String?): Boolean {
@@ -109,7 +122,7 @@ class McpOAuthProvider(
         val randomBytes = ByteArray(24)
         secureRandom.nextBytes(randomBytes)
         val code = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
-        val expiresAt = System.currentTimeMillis() + AUTH_CODE_LIFETIME_MS
+        val expiresAt = nowMillis() + AUTH_CODE_LIFETIME_MS
 
         val authCode =
             AuthorizationCode(
@@ -133,7 +146,7 @@ class McpOAuthProvider(
                 authCodes.remove(code)
             } ?: return null
 
-        if (System.currentTimeMillis() > authCode.expiresAt) {
+        if (nowMillis() > authCode.expiresAt) {
             return null
         }
         return authCode
@@ -162,36 +175,20 @@ class McpOAuthProvider(
         }
 
     suspend fun issueAccessToken(clientId: String): AccessToken {
-        val randomBytes = ByteArray(32)
-        secureRandom.nextBytes(randomBytes)
-        val token = "luna_at_" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
-        val refreshBytes = ByteArray(32)
-        secureRandom.nextBytes(refreshBytes)
-        val refreshToken = "luna_rt_" + Base64.getUrlEncoder().withoutPadding().encodeToString(refreshBytes)
-        val expiresAt = System.currentTimeMillis() + (config.tokenExpirationSeconds * 1000L)
-
-        val accessToken =
-            AccessToken(
-                token = token,
-                refreshToken = refreshToken,
-                clientId = clientId,
-                expiresAt = expiresAt,
-            )
-
-        synchronized(lock) {
-            accessTokens[token] = accessToken
-            refreshTokens[refreshToken] = token
+        val accessToken = generateNewTokenPair(clientId)
+        val binding = persistence
+        if (binding == null) {
+            synchronized(lock) {
+                cacheTokenLocked(accessToken, writeSequence = 0L)
+            }
+            return accessToken
         }
 
-        clientRepository?.let { repo ->
-            repo.sqlite.write {
-                McpOAuthTokensTable.insert {
-                    it[McpOAuthTokensTable.token] = token
-                    it[McpOAuthTokensTable.refreshToken] = refreshToken
-                    it[McpOAuthTokensTable.clientId] = clientId
-                    it[McpOAuthTokensTable.expiresAt] = expiresAt
-                    it[McpOAuthTokensTable.issuedAt] = accessToken.issuedAt
-                }
+        val revocationBefore = synchronized(lock) { revocationVersion }
+        val writeSequence = binding.tokenStore.insert(accessToken)
+        synchronized(lock) {
+            if (revocationVersion == revocationBefore) {
+                cacheTokenLocked(accessToken, writeSequence)
             }
         }
 
@@ -202,89 +199,68 @@ class McpOAuthProvider(
         refreshToken: String,
         clientId: String?,
     ): AccessToken? {
-        var oldToken = synchronized(lock) { refreshTokens[refreshToken] }
-        var oldAccessToken = synchronized(lock) { oldToken?.let { accessTokens[it] } }
+        val binding = persistence ?: return refreshInMemoryOnly(refreshToken, clientId)
 
-        if (oldAccessToken == null) {
-            clientRepository?.let { repo ->
-                val stored =
-                    repo.sqlite.read {
-                        McpOAuthTokensTable
-                            .selectAll()
-                            .where { McpOAuthTokensTable.refreshToken eq refreshToken }
-                            .singleOrNull()
-                            ?.let { row ->
-                                AccessToken(
-                                    token = row[McpOAuthTokensTable.token],
-                                    refreshToken = row[McpOAuthTokensTable.refreshToken],
-                                    clientId = row[McpOAuthTokensTable.clientId],
-                                    expiresAt = row[McpOAuthTokensTable.expiresAt],
-                                    issuedAt = row[McpOAuthTokensTable.issuedAt],
-                                )
-                            }
-                    }
-                if (stored != null) {
-                    oldToken = stored.token
-                    oldAccessToken = stored
-                }
+        val snapshot =
+            synchronized(lock) {
+                val cachedRefresh = refreshTokens[refreshToken]
+                CacheLookupSnapshot(
+                    revocationVersion = revocationVersion,
+                    invalidationVersion = invalidationVersion,
+                    token = cachedRefresh?.token,
+                    accessToken = cachedRefresh?.token?.let { accessTokens[it] },
+                )
             }
-        }
 
-        val currentOldToken = oldAccessToken ?: return null
+        val currentOldToken =
+            snapshot.accessToken ?: binding.tokenStore.findByRefreshToken(refreshToken)
+                ?: return null
+        val oldToken = snapshot.token ?: currentOldToken.token
+
         if (clientId != null && clientId != currentOldToken.clientId) {
             return null
         }
 
         val effectiveClientId = currentOldToken.clientId
-
-        val repo = clientRepository
-        if (repo != null) {
-            val clientRecord = repo.findByClientId(effectiveClientId)
-            if (clientRecord == null || currentOldToken.issuedAt < clientRecord.updatedAt) {
-                oldToken?.let { tok ->
-                    synchronized(lock) {
-                        accessTokens.remove(tok)
-                        refreshTokens.remove(refreshToken)
-                    }
-                    repo.sqlite.write {
-                        McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.token eq tok }
-                    }
-                }
-                return null
+        val clientRecord = binding.repository.findByClientId(effectiveClientId)
+        if (clientRecord == null || currentOldToken.issuedAt < clientRecord.updatedAt) {
+            synchronized(lock) {
+                invalidationVersion++
+                evictTokenLocked(oldToken, refreshToken)
             }
+            binding.tokenStore.deleteByRefreshToken(refreshToken)
+            return null
         }
 
-        val randomBytes = ByteArray(32)
-        secureRandom.nextBytes(randomBytes)
-        val newToken = "luna_at_" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
-        val expiresAt = System.currentTimeMillis() + (config.tokenExpirationSeconds * 1000L)
-
-        val newAccessToken =
-            AccessToken(
-                token = newToken,
-                refreshToken = refreshToken,
-                clientId = effectiveClientId,
-                expiresAt = expiresAt,
-            )
+        val newAccessToken = generateRefreshedToken(refreshToken, effectiveClientId)
+        val rotation = binding.tokenStore.rotateAccessToken(refreshToken, newAccessToken)
+        if (rotation == null) {
+            synchronized(lock) {
+                invalidationVersion++
+                evictTokenLocked(oldToken, refreshToken)
+            }
+            return null
+        }
 
         synchronized(lock) {
-            oldToken?.let { accessTokens.remove(it) }
-            accessTokens[newToken] = newAccessToken
-            refreshTokens[refreshToken] = newToken
-        }
-
-        repo?.let {
-            it.sqlite.write {
-                oldToken?.let { tok ->
-                    McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.token eq tok }
-                }
-                McpOAuthTokensTable.insert { row ->
-                    row[McpOAuthTokensTable.token] = newToken
-                    row[McpOAuthTokensTable.refreshToken] = refreshToken
-                    row[McpOAuthTokensTable.clientId] = effectiveClientId
-                    row[McpOAuthTokensTable.expiresAt] = expiresAt
-                    row[McpOAuthTokensTable.issuedAt] = newAccessToken.issuedAt
-                }
+            val existingRefresh = refreshTokens[refreshToken]
+            val canCache =
+                revocationVersion == snapshot.revocationVersion &&
+                    if (existingRefresh != null) {
+                        rotation.writeSequence > existingRefresh.writeSequence
+                    } else {
+                        invalidationVersion == snapshot.invalidationVersion
+                    }
+            invalidationVersion++
+            accessTokens.remove(oldToken)
+            accessTokens.remove(rotation.replacedToken)
+            if (canCache) {
+                cacheTokenLocked(newAccessToken, rotation.writeSequence)
+            } else if (
+                existingRefresh != null &&
+                (existingRefresh.token == oldToken || existingRefresh.token == rotation.replacedToken)
+            ) {
+                refreshTokens.remove(refreshToken)
             }
         }
 
@@ -310,61 +286,60 @@ class McpOAuthProvider(
     suspend fun getClientIdFromToken(token: String?): String? {
         if (token.isNullOrBlank()) return null
 
-        var accessToken = synchronized(lock) { accessTokens[token] }
-        if (accessToken == null) {
-            clientRepository?.let { repo ->
-                accessToken =
-                    repo.sqlite.read {
-                        McpOAuthTokensTable
-                            .selectAll()
-                            .where { McpOAuthTokensTable.token eq token }
-                            .singleOrNull()
-                            ?.let { row ->
-                                AccessToken(
-                                    token = row[McpOAuthTokensTable.token],
-                                    refreshToken = row[McpOAuthTokensTable.refreshToken],
-                                    clientId = row[McpOAuthTokensTable.clientId],
-                                    expiresAt = row[McpOAuthTokensTable.expiresAt],
-                                    issuedAt = row[McpOAuthTokensTable.issuedAt],
-                                )
-                            }
-                    }
-            }
-        }
-
-        val currentToken = accessToken ?: return null
-
-        if (System.currentTimeMillis() > currentToken.expiresAt) {
+        val binding = persistence
+        val snapshot =
             synchronized(lock) {
-                accessTokens.remove(token)
-                refreshTokens.remove(currentToken.refreshToken)
+                CacheLookupSnapshot(
+                    revocationVersion = revocationVersion,
+                    invalidationVersion = invalidationVersion,
+                    token = token,
+                    accessToken = accessTokens[token],
+                )
             }
-            clientRepository?.let { repo ->
-                repo.sqlite.write {
-                    McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.token eq token }
-                }
+
+        val currentToken =
+            snapshot.accessToken ?: binding?.tokenStore?.findByToken(token)
+                ?: return null
+
+        if (nowMillis() > currentToken.expiresAt) {
+            synchronized(lock) {
+                invalidationVersion++
+                evictTokenLocked(token, currentToken.refreshToken)
             }
+            binding?.tokenStore?.deleteByToken(token)
             return null
         }
 
-        val repo = clientRepository
-        if (repo != null) {
-            val clientRecord = repo.findByClientId(currentToken.clientId)
+        if (binding != null) {
+            val clientRecord = binding.repository.findByClientId(currentToken.clientId)
             if (clientRecord == null || currentToken.issuedAt < clientRecord.updatedAt) {
                 synchronized(lock) {
-                    accessTokens.remove(token)
-                    refreshTokens.remove(currentToken.refreshToken)
+                    invalidationVersion++
+                    evictTokenLocked(token, currentToken.refreshToken)
                 }
-                repo.sqlite.write {
-                    McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.token eq token }
-                }
+                binding.tokenStore.deleteByToken(token)
                 return null
             }
-        }
 
-        synchronized(lock) {
-            accessTokens[token] = currentToken
-            refreshTokens[currentToken.refreshToken] = token
+            val invalidatedConcurrently =
+                synchronized(lock) {
+                    if (invalidationVersion != snapshot.invalidationVersion) {
+                        true
+                    } else {
+                        if (snapshot.accessToken == null) {
+                            val existingRefresh = refreshTokens[currentToken.refreshToken]
+                            if (existingRefresh == null || existingRefresh.token == token) {
+                                cacheTokenLocked(currentToken, writeSequence = existingRefresh?.writeSequence ?: 0L)
+                            }
+                        }
+                        false
+                    }
+                }
+            if (invalidatedConcurrently) {
+                if (binding.tokenStore.findByToken(token) == null) {
+                    return null
+                }
+            }
         }
 
         return currentToken.clientId
@@ -374,18 +349,106 @@ class McpOAuthProvider(
 
     suspend fun revokeClientTokens(clientId: String) {
         synchronized(lock) {
-            val tokensToRemove = accessTokens.values.filter { it.clientId == clientId }
-            for (at in tokensToRemove) {
-                accessTokens.remove(at.token)
+            revocationVersion++
+            invalidationVersion++
+            evictClientLocked(clientId)
+        }
+        persistence?.tokenStore?.deleteByClientId(clientId)
+        synchronized(lock) {
+            revocationVersion++
+            invalidationVersion++
+            evictClientLocked(clientId)
+        }
+    }
+
+    private fun refreshInMemoryOnly(
+        refreshToken: String,
+        clientId: String?,
+    ): AccessToken? {
+        val existing =
+            synchronized(lock) {
+                refreshTokens[refreshToken]?.token?.let { accessTokens[it] }
+            } ?: return null
+        if (clientId != null && clientId != existing.clientId) {
+            return null
+        }
+        val newAccessToken = generateRefreshedToken(refreshToken, existing.clientId)
+        return synchronized(lock) {
+            val currentTok = refreshTokens[refreshToken]?.token ?: return@synchronized null
+            val currentEntry = accessTokens[currentTok] ?: return@synchronized null
+            if (clientId != null && clientId != currentEntry.clientId) {
+                return@synchronized null
+            }
+            invalidationVersion++
+            accessTokens.remove(currentTok)
+            cacheTokenLocked(newAccessToken, writeSequence = 0L)
+            newAccessToken
+        }
+    }
+
+    private fun generateNewTokenPair(clientId: String): AccessToken {
+        val randomBytes = ByteArray(32)
+        secureRandom.nextBytes(randomBytes)
+        val token = "luna_at_" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
+        val refreshBytes = ByteArray(32)
+        secureRandom.nextBytes(refreshBytes)
+        val refreshToken = "luna_rt_" + Base64.getUrlEncoder().withoutPadding().encodeToString(refreshBytes)
+        val issuedAt = nowMillis()
+        val expiresAt = issuedAt + (config.tokenExpirationSeconds * 1000L)
+        return AccessToken(
+            token = token,
+            refreshToken = refreshToken,
+            clientId = clientId,
+            expiresAt = expiresAt,
+            issuedAt = issuedAt,
+        )
+    }
+
+    private fun generateRefreshedToken(
+        refreshToken: String,
+        clientId: String,
+    ): AccessToken {
+        val randomBytes = ByteArray(32)
+        secureRandom.nextBytes(randomBytes)
+        val newToken = "luna_at_" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
+        val issuedAt = nowMillis()
+        val expiresAt = issuedAt + (config.tokenExpirationSeconds * 1000L)
+        return AccessToken(
+            token = newToken,
+            refreshToken = refreshToken,
+            clientId = clientId,
+            expiresAt = expiresAt,
+            issuedAt = issuedAt,
+        )
+    }
+
+    private fun cacheTokenLocked(
+        accessToken: AccessToken,
+        writeSequence: Long,
+    ) {
+        accessTokens[accessToken.token] = accessToken
+        refreshTokens[accessToken.refreshToken] = CachedRefreshEntry(accessToken.token, writeSequence)
+    }
+
+    private fun evictTokenLocked(
+        token: String,
+        refreshToken: String,
+    ) {
+        accessTokens.remove(token)
+        if (refreshTokens[refreshToken]?.token == token) {
+            refreshTokens.remove(refreshToken)
+        }
+    }
+
+    private fun evictClientLocked(clientId: String) {
+        val tokensToRemove = accessTokens.values.filter { it.clientId == clientId }
+        for (at in tokensToRemove) {
+            accessTokens.remove(at.token)
+            if (refreshTokens[at.refreshToken]?.token == at.token) {
                 refreshTokens.remove(at.refreshToken)
             }
-            authCodes.entries.removeIf { it.value.clientId == clientId }
         }
-        clientRepository?.let { repo ->
-            repo.sqlite.write {
-                McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.clientId eq clientId }
-            }
-        }
+        authCodes.entries.removeIf { it.value.clientId == clientId }
     }
 
     companion object {

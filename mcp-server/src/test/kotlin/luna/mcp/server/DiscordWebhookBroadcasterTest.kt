@@ -3,14 +3,26 @@ package luna.mcp.server
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutCapability
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.pluginOrNull
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,10 +31,15 @@ import luna.mcp.data.McpWebhookRepository
 import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DiscordWebhookBroadcasterTest {
@@ -221,4 +238,226 @@ class DiscordWebhookBroadcasterTest {
         assertTrue(injected.isActive, "close() must not close a caller-injected HttpClient")
         injected.close()
     }
+
+    @Test
+    fun `broadcasts across multiple webhooks in parallel up to maxConcurrency bound`() =
+        runTest {
+            repeat(5) { idx ->
+                addWebhook("wh-$idx", "chan-$idx", "https://discord.com/api/webhooks/$idx/token")
+            }
+
+            val inFlight = AtomicInteger(0)
+            val maxObservedInFlight = AtomicInteger(0)
+            val twoConcurrentReached = CompletableDeferred<Unit>()
+            val releaseInitialBatch = CompletableDeferred<Unit>()
+
+            val mockEngine =
+                MockEngine { _ ->
+                    val current = inFlight.incrementAndGet()
+                    maxObservedInFlight.accumulateAndGet(current, Math::max)
+                    if (current == 2) {
+                        twoConcurrentReached.complete(Unit)
+                    }
+                    try {
+                        releaseInitialBatch.await()
+                        respond("{}", HttpStatusCode.NoContent)
+                    } finally {
+                        inFlight.decrementAndGet()
+                    }
+                }
+            val client =
+                HttpClient(mockEngine) {
+                    install(ContentNegotiation) { json() }
+                }
+            val broadcaster = DiscordWebhookBroadcaster(repository, client, maxConcurrency = 2)
+
+            val broadcastJob = async { broadcaster.broadcast("Parallel broadcast") }
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) {
+                    twoConcurrentReached.await()
+                }
+                // Let any extra permits try to enter if concurrency were unbounded.
+                delay(50)
+            }
+            assertEquals(2, maxObservedInFlight.get(), "in-flight dispatches must never exceed maxConcurrency")
+
+            releaseInitialBatch.complete(Unit)
+            val result = broadcastJob.await()
+            assertEquals("success", result.status)
+            assertEquals(5, result.deliveredChannels)
+            assertEquals(2, maxObservedInFlight.get(), "peak concurrency must match maxConcurrency cap")
+            client.close()
+        }
+
+    @Test
+    fun `preserves per-channel sequential chunk ordering during parallel multi-channel fan-out`() =
+        runTest {
+            addWebhook("wh-1", "chan-1", "https://discord.com/api/webhooks/1/token")
+            addWebhook("wh-2", "chan-2", "https://discord.com/api/webhooks/2/token")
+            addWebhook("wh-3", "chan-3", "https://discord.com/api/webhooks/3/token")
+
+            val chunk1 = "a".repeat(1500)
+            val chunk2 = "b".repeat(1500)
+            val chunk3 = "c".repeat(1000)
+            val largeMessage = "$chunk1\n$chunk2\n$chunk3"
+
+            val perUrlInFlight = ConcurrentHashMap<String, AtomicInteger>()
+            val perUrlMaxInFlight = ConcurrentHashMap<String, AtomicInteger>()
+            val perUrlChunks = ConcurrentHashMap<String, CopyOnWriteArrayList<String>>()
+
+            val mockEngine =
+                MockEngine { request ->
+                    val url = request.url.toString()
+                    val active = perUrlInFlight.computeIfAbsent(url) { AtomicInteger(0) }.incrementAndGet()
+                    perUrlMaxInFlight.computeIfAbsent(url) { AtomicInteger(0) }.accumulateAndGet(active, Math::max)
+                    try {
+                        val bytes =
+                            (request.body as? io.ktor.http.content.OutgoingContent.ByteArrayContent)?.bytes()
+                                ?: ByteArray(0)
+                        val content =
+                            Json
+                                .parseToJsonElement(bytes.decodeToString())
+                                .jsonObject["content"]
+                                ?.jsonPrimitive
+                                ?.content
+                                .orEmpty()
+                        // Vary delay per webhook so channels interleave while chunks stay ordered per channel.
+                        delay(if (url.endsWith("/1/token")) 30 else 5)
+                        perUrlChunks.computeIfAbsent(url) { CopyOnWriteArrayList() }.add(content)
+                        respond("{}", HttpStatusCode.NoContent)
+                    } finally {
+                        perUrlInFlight.getValue(url).decrementAndGet()
+                    }
+                }
+            val client =
+                HttpClient(mockEngine) {
+                    install(ContentNegotiation) { json() }
+                }
+            val broadcaster = DiscordWebhookBroadcaster(repository, client, maxConcurrency = 3)
+
+            val result = broadcaster.broadcast(largeMessage)
+            assertEquals("success", result.status)
+            assertEquals(3, result.deliveredChannels)
+            for (idx in 1..3) {
+                val url = "https://discord.com/api/webhooks/$idx/token"
+                assertEquals(
+                    listOf(chunk1, chunk2, chunk3),
+                    perUrlChunks[url]?.toList(),
+                    "chunks for $url must arrive in exact order",
+                )
+                assertEquals(
+                    1,
+                    perUrlMaxInFlight[url]?.get(),
+                    "chunks for the same channel $url must never overlap concurrently",
+                )
+            }
+            client.close()
+        }
+
+    @Test
+    fun `rejects non-positive maxConcurrency`() {
+        assertFailsWith<IllegalArgumentException> {
+            DiscordWebhookBroadcaster(repository, maxConcurrency = 0)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DiscordWebhookBroadcaster(repository, maxConcurrency = -2)
+        }
+    }
+
+    @Test
+    fun `rethrows CancellationException instead of swallowing caller cancellation`() =
+        runTest {
+            addWebhook("wh-1", "chan-1", "https://discord.com/api/webhooks/1/token")
+            val started = CompletableDeferred<Unit>()
+            val mockEngine =
+                MockEngine { _ ->
+                    started.complete(Unit)
+                    CompletableDeferred<Unit>().await()
+                    respond("{}", HttpStatusCode.NoContent)
+                }
+            val client =
+                HttpClient(mockEngine) {
+                    install(ContentNegotiation) { json() }
+                }
+            val broadcaster = DiscordWebhookBroadcaster(repository, client)
+
+            val job = async { broadcaster.broadcast("Cancel me") }
+            started.await()
+            job.cancel(CancellationException("caller cancelled"))
+            assertFailsWith<CancellationException> {
+                job.await()
+            }
+            client.close()
+        }
+
+    @Test
+    fun `createDefaultHttpClient installs ContentNegotiation and explicit HttpTimeout defaults`() =
+        runTest {
+            val defaultClient = DiscordWebhookBroadcaster.createDefaultHttpClient()
+            try {
+                assertNotNull(
+                    defaultClient.pluginOrNull(ContentNegotiation),
+                    "default CIO client must install ContentNegotiation",
+                )
+                assertNotNull(
+                    defaultClient.pluginOrNull(HttpTimeout),
+                    "default CIO client must install HttpTimeout",
+                )
+            } finally {
+                defaultClient.close()
+            }
+
+            addWebhook("wh-1", "chan-1", "https://discord.com/api/webhooks/1/token")
+            var capturedTimeout: HttpTimeoutConfig? = null
+            val mockEngine =
+                MockEngine { request ->
+                    capturedTimeout = request.getCapabilityOrNull(HttpTimeoutCapability)
+                    respond("{}", HttpStatusCode.NoContent)
+                }
+            val testClient = DiscordWebhookBroadcaster.createHttpClient(mockEngine)
+            try {
+                val broadcaster = DiscordWebhookBroadcaster(repository, testClient)
+                val result = broadcaster.broadcast("Timeout capability check")
+                assertEquals(1, result.deliveredChannels)
+                val timeout = assertNotNull(capturedTimeout, "HttpTimeout capability must be attached to webhook requests")
+                assertEquals(DiscordWebhookBroadcaster.DEFAULT_REQUEST_TIMEOUT_MS, timeout.requestTimeoutMillis)
+                assertEquals(DiscordWebhookBroadcaster.DEFAULT_CONNECT_TIMEOUT_MS, timeout.connectTimeoutMillis)
+                assertEquals(DiscordWebhookBroadcaster.DEFAULT_SOCKET_TIMEOUT_MS, timeout.socketTimeoutMillis)
+            } finally {
+                testClient.close()
+            }
+        }
+
+    @Test
+    fun `stalled webhook endpoint times out via HttpTimeout without blocking healthy sibling channels`() =
+        runBlocking {
+            addWebhook("wh-slow", "chan-slow", "https://discord.com/api/webhooks/1/slow")
+            addWebhook("wh-fast", "chan-fast", "https://discord.com/api/webhooks/2/fast")
+
+            val mockEngine =
+                MockEngine { request ->
+                    if (request.url.toString().contains("slow")) {
+                        delay(5_000)
+                    }
+                    respond("{}", HttpStatusCode.NoContent)
+                }
+            val testClient =
+                DiscordWebhookBroadcaster.createHttpClient(
+                    engine = mockEngine,
+                    requestTimeoutMs = 100L,
+                    connectTimeoutMs = 100L,
+                    socketTimeoutMs = 100L,
+                )
+            try {
+                val broadcaster = DiscordWebhookBroadcaster(repository, testClient, maxConcurrency = 2)
+                val result =
+                    withTimeout(3_000) {
+                        broadcaster.broadcast("Timeout isolation test")
+                    }
+                assertEquals("success", result.status)
+                assertEquals(1, result.deliveredChannels)
+            } finally {
+                testClient.close()
+            }
+        }
 }
