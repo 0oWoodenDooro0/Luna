@@ -16,6 +16,7 @@ import luna.mcp.data.McpWebhookRepository
 import luna.sqlite.SqliteRuntime
 import org.jetbrains.exposed.v1.jdbc.Database
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -172,7 +173,7 @@ class McpProtocolHandlerTest {
     @Test
     fun `send_discord_message with target tag only delivers to matching tag`() =
         runTest {
-            val dispatchedUrls = mutableListOf<String>()
+            val dispatchedUrls = CopyOnWriteArrayList<String>()
             val client =
                 HttpClient(
                     MockEngine { req ->
@@ -218,7 +219,7 @@ class McpProtocolHandlerTest {
     @Test
     fun `send_discord_message with target all delivers to all client webhooks`() =
         runTest {
-            val dispatchedUrls = mutableListOf<String>()
+            val dispatchedUrls = CopyOnWriteArrayList<String>()
             val client =
                 HttpClient(
                     MockEngine { req ->
@@ -320,7 +321,7 @@ class McpProtocolHandlerTest {
     @Test
     fun `multi-tenant isolation Client A cannot see or deliver to Client B webhooks with same tag`() =
         runTest {
-            val dispatchedUrls = mutableListOf<String>()
+            val dispatchedUrls = CopyOnWriteArrayList<String>()
             val client =
                 HttpClient(
                     MockEngine { req ->
