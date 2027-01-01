@@ -386,40 +386,35 @@ class McpOAuthProvider internal constructor(
         }
     }
 
-    private fun generateNewTokenPair(clientId: String): AccessToken {
-        val randomBytes = ByteArray(32)
-        secureRandom.nextBytes(randomBytes)
-        val token = "luna_at_" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
-        val refreshBytes = ByteArray(32)
-        secureRandom.nextBytes(refreshBytes)
-        val refreshToken = "luna_rt_" + Base64.getUrlEncoder().withoutPadding().encodeToString(refreshBytes)
-        val issuedAt = nowMillis()
-        val expiresAt = issuedAt + (config.tokenExpirationSeconds * 1000L)
-        return AccessToken(
-            token = token,
-            refreshToken = refreshToken,
+    private fun generateNewTokenPair(clientId: String): AccessToken =
+        mintAccessToken(
+            refreshToken = generateRandomToken("luna_rt_"),
             clientId = clientId,
-            expiresAt = expiresAt,
-            issuedAt = issuedAt,
         )
-    }
 
     private fun generateRefreshedToken(
         refreshToken: String,
         clientId: String,
+    ): AccessToken = mintAccessToken(refreshToken = refreshToken, clientId = clientId)
+
+    private fun mintAccessToken(
+        refreshToken: String,
+        clientId: String,
     ): AccessToken {
-        val randomBytes = ByteArray(32)
-        secureRandom.nextBytes(randomBytes)
-        val newToken = "luna_at_" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
         val issuedAt = nowMillis()
-        val expiresAt = issuedAt + (config.tokenExpirationSeconds * 1000L)
         return AccessToken(
-            token = newToken,
+            token = generateRandomToken("luna_at_"),
             refreshToken = refreshToken,
             clientId = clientId,
-            expiresAt = expiresAt,
+            expiresAt = issuedAt + (config.tokenExpirationSeconds * 1000L),
             issuedAt = issuedAt,
         )
+    }
+
+    private fun generateRandomToken(prefix: String): String {
+        val randomBytes = ByteArray(32)
+        secureRandom.nextBytes(randomBytes)
+        return prefix + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
     }
 
     private fun cacheTokenLocked(

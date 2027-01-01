@@ -70,13 +70,7 @@ internal class SqliteMcpOAuthTokenStore(
 
     override suspend fun insert(accessToken: AccessToken): Long =
         sqlite.write {
-            McpOAuthTokensTable.insert { row ->
-                row[McpOAuthTokensTable.token] = accessToken.token
-                row[McpOAuthTokensTable.refreshToken] = accessToken.refreshToken
-                row[McpOAuthTokensTable.clientId] = accessToken.clientId
-                row[McpOAuthTokensTable.expiresAt] = accessToken.expiresAt
-                row[McpOAuthTokensTable.issuedAt] = accessToken.issuedAt
-            }
+            insertRow(accessToken)
             writeSequence.incrementAndGet()
         }
 
@@ -114,13 +108,7 @@ internal class SqliteMcpOAuthTokenStore(
             }
             val replacedToken = existingRow[McpOAuthTokensTable.token]
             McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.refreshToken eq refreshToken }
-            McpOAuthTokensTable.insert { row ->
-                row[McpOAuthTokensTable.token] = newAccessToken.token
-                row[McpOAuthTokensTable.refreshToken] = newAccessToken.refreshToken
-                row[McpOAuthTokensTable.clientId] = newAccessToken.clientId
-                row[McpOAuthTokensTable.expiresAt] = newAccessToken.expiresAt
-                row[McpOAuthTokensTable.issuedAt] = newAccessToken.issuedAt
-            }
+            insertRow(newAccessToken)
             TokenRotationResult(
                 replacedToken = replacedToken,
                 writeSequence = writeSequence.incrementAndGet(),
@@ -142,6 +130,16 @@ internal class SqliteMcpOAuthTokenStore(
     override suspend fun deleteByClientId(clientId: String) {
         sqlite.write {
             McpOAuthTokensTable.deleteWhere { McpOAuthTokensTable.clientId eq clientId }
+        }
+    }
+
+    private fun insertRow(accessToken: AccessToken) {
+        McpOAuthTokensTable.insert { row ->
+            row[McpOAuthTokensTable.token] = accessToken.token
+            row[McpOAuthTokensTable.refreshToken] = accessToken.refreshToken
+            row[McpOAuthTokensTable.clientId] = accessToken.clientId
+            row[McpOAuthTokensTable.expiresAt] = accessToken.expiresAt
+            row[McpOAuthTokensTable.issuedAt] = accessToken.issuedAt
         }
     }
 

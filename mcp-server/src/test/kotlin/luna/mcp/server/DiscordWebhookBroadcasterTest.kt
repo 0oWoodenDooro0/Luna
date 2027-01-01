@@ -365,6 +365,20 @@ class DiscordWebhookBroadcasterTest {
     }
 
     @Test
+    fun `rejects non-positive HttpTimeout values in createHttpClient`() {
+        val engine = MockEngine { respond("{}", HttpStatusCode.NoContent) }
+        assertFailsWith<IllegalArgumentException> {
+            DiscordWebhookBroadcaster.createHttpClient(engine, requestTimeoutMs = 0L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DiscordWebhookBroadcaster.createHttpClient(engine, connectTimeoutMs = -1L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DiscordWebhookBroadcaster.createHttpClient(engine, socketTimeoutMs = 0L)
+        }
+    }
+
+    @Test
     fun `rethrows CancellationException instead of swallowing caller cancellation`() =
         runTest {
             addWebhook("wh-1", "chan-1", "https://discord.com/api/webhooks/1/token")
