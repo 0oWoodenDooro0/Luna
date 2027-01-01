@@ -134,7 +134,7 @@ class DiscordWebhookBroadcasterTest {
             addWebhook("wh-1", "chan-1", "https://discord.com/api/webhooks/111/token1")
             addWebhook("wh-2", "chan-2", "https://discord.com/api/webhooks/222/token2")
 
-            val dispatchedUrls = mutableListOf<String>()
+            val dispatchedUrls = CopyOnWriteArrayList<String>()
             val mockEngine =
                 MockEngine { request ->
                     dispatchedUrls.add(request.url.toString())
